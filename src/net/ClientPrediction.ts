@@ -1,3 +1,4 @@
+import type { Vec3 } from '../core/Types.ts';
 import {
   stepCharacterPhysics,
   type CharacterState,
@@ -17,8 +18,8 @@ export interface PredictedCommand {
 /**
  * Gabriel Gambetta / Valve Source Client-Side Prediction & Reconciliation:
  * Immediately simulates local input, replays unacknowledged inputs on top of each
- * authoritative server snapshot, and smoothly blends small drift (<3m) while snapping
- * large teleports (>3m).
+ * authoritative server snapshot, snaps exact physics state to the replay, and pushes
+ * small drift into a decaying visual camera offset so physics prediction never oscillates.
  */
 export class ClientPrediction {
   private pending: PredictedCommand[] = [];
@@ -28,9 +29,13 @@ export class ClientPrediction {
     return this.nextSeq++;
   }
 
+  getPendingCount(): number {
+    return this.pending.length;
+  }
+
   record(cmd: PredictedCommand): void {
     this.pending.push(cmd);
-    if (this.pending.length > 90) {
+    if (this.pending.length > 120) {
       this.pending.shift();
     }
   }
@@ -43,6 +48,7 @@ export class ClientPrediction {
     localState: CharacterState,
     auth: NetCombatantSnapshot,
     world: WorldCollider,
+    visualErrorOut?: Vec3,
   ): void {
     if (!auth.alive) {
       localState.pos.x = auth.pos.x;
@@ -51,6 +57,13 @@ export class ClientPrediction {
       localState.vel.x = 0;
       localState.vel.y = 0;
       localState.vel.z = 0;
+      localState.mantleTimer = 0;
+      localState.mantling = false;
+      if (visualErrorOut) {
+        visualErrorOut.x = 0;
+        visualErrorOut.y = 0;
+        visualErrorOut.z = 0;
+      }
       this.pending.length = 0;
       return;
     }
@@ -62,6 +75,8 @@ export class ClientPrediction {
       ...localState,
       pos: { x: auth.pos.x, y: auth.pos.y, z: auth.pos.z },
       vel: { x: auth.vel.x, y: auth.vel.y, z: auth.vel.z },
+      mantleStart: { ...localState.mantleStart },
+      mantleEnd: { ...localState.mantleEnd },
       grounded: auth.grounded,
       sliding: auth.sliding,
       sprinting: auth.sprinting,
@@ -76,21 +91,26 @@ export class ClientPrediction {
       lastLandingSpeed: 0,
       hitStunTimer: localState.hitStunTimer,
       mantling: false,
+      stepVisualOffset: localState.stepVisualOffset,
     };
 
-    for (const cmd of this.pending) {
+    for (let i = 0; i < this.pending.length; i++) {
+      const cmd = this.pending[i];
       replay.yaw = cmd.yaw;
       replay.pitch = cmd.pitch;
       stepCharacterPhysics(replay, cmd.move, world, cmd.dt);
     }
 
-    const dx = replay.pos.x - localState.pos.x;
-    const dy = replay.pos.y - localState.pos.y;
-    const dz = replay.pos.z - localState.pos.z;
-    const dist = Math.hypot(dx, dy, dz);
+    const oldX = localState.pos.x;
+    const oldY = localState.pos.y;
+    const oldZ = localState.pos.z;
+    const errX = replay.pos.x - oldX;
+    const errY = replay.pos.y - oldY;
+    const errZ = replay.pos.z - oldZ;
+    const dist = Math.hypot(errX, errY, errZ);
 
-    if (dist > 3.0) {
-      // Respawn / hard desync -> snap cleanly.
+    if (dist > 4.0) {
+      // Respawn / hard teleport -> snap cleanly and clear visual offset.
       localState.pos.x = replay.pos.x;
       localState.pos.y = replay.pos.y;
       localState.pos.z = replay.pos.z;
@@ -98,11 +118,32 @@ export class ClientPrediction {
       localState.vel.y = replay.vel.y;
       localState.vel.z = replay.vel.z;
       localState.grounded = replay.grounded;
-    } else if (dist > 0.06) {
-      const blend = dist > 0.75 ? 0.35 : 0.14;
-      localState.pos.x += dx * blend;
-      localState.pos.y += dy * blend;
-      localState.pos.z += dz * blend;
+      if (visualErrorOut) {
+        visualErrorOut.x = 0;
+        visualErrorOut.y = 0;
+        visualErrorOut.z = 0;
+      }
+    } else if (dist > 0.02) {
+      // Exact authoritative physics state; absorb delta visually over ~100 ms.
+      localState.pos.x = replay.pos.x;
+      localState.pos.y = replay.pos.y;
+      localState.pos.z = replay.pos.z;
+      localState.vel.x = replay.vel.x;
+      localState.vel.y = replay.vel.y;
+      localState.vel.z = replay.vel.z;
+      localState.grounded = replay.grounded;
+      if (visualErrorOut) {
+        visualErrorOut.x -= errX;
+        visualErrorOut.y -= errY;
+        visualErrorOut.z -= errZ;
+        const vLen = Math.hypot(visualErrorOut.x, visualErrorOut.y, visualErrorOut.z);
+        if (vLen > 1.2) {
+          const s = 1.2 / vLen;
+          visualErrorOut.x *= s;
+          visualErrorOut.y *= s;
+          visualErrorOut.z *= s;
+        }
+      }
     }
   }
 }

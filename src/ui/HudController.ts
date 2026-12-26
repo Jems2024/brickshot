@@ -27,10 +27,8 @@ export class HudController {
     hitmarker: HTMLElement;
     killBanner: HTMLElement;
     evoBanner: HTMLElement;
-    snapWrap: HTMLElement;
-    snapWindow: HTMLElement;
-    snapNeedle: HTMLElement;
-    snapFeedback: HTMLElement;
+    reloadWrap: HTMLElement;
+    reloadBar: HTMLElement;
     hpCard: HTMLElement;
     hpAlert: HTMLElement;
     hpVal: HTMLElement;
@@ -38,17 +36,20 @@ export class HudController {
     evoLevel: HTMLElement;
     evoCubes: HTMLElement;
     evoBar: HTMLElement;
-    streak: HTMLElement;
+    streakLabel: HTMLElement;
+    streakState: HTMLElement;
     weaponName: HTMLElement;
-    overclockChip: HTMLElement;
     ammoCur: HTMLElement;
     ammoMax: HTMLElement;
     slots: HTMLElement;
     lockHint: HTMLElement;
   };
 
+  private dmgPool: HTMLDivElement[] = [];
+  private nameplatePool: { root: HTMLDivElement; nameEl: HTMLDivElement; fillEl: HTMLDivElement }[] = [];
   private lastFeedKey = '';
   private lastSlotsKey = '';
+  private lastBoardKey = '';
 
   constructor(root: HTMLElement, onRelockClick: () => void) {
     this.root = root;
@@ -113,15 +114,6 @@ export class HudController {
       <div class="hud-evo-banner" id="hud-evo-banner"></div>
       <div class="hud-center-banner" id="hud-kill-banner"></div>
 
-      <div class="hud-snap-wrap" id="hud-snap-wrap">
-        <div class="snap-label">¡SNAP! [R / CLIC]</div>
-        <div class="snap-track">
-          <div class="snap-window" id="hud-snap-window"></div>
-          <div class="snap-needle" id="hud-snap-needle"></div>
-        </div>
-      </div>
-      <div class="snap-feedback" id="hud-snap-feedback"></div>
-
       <div class="hud-tab-board" id="hud-tab-board">
         <div class="tab-title">TABLA TÁCTICA</div>
         <div id="hud-tab-body"></div>
@@ -144,19 +136,22 @@ export class HudController {
             <span class="evo-cubes" id="hud-evo-cubes">0 / 4 CUBOS</span>
           </div>
           <div class="bar-bg"><div class="bar-fill-evo" id="hud-evo-bar" style="width:0%"></div></div>
-          <div class="streak-pill" id="hud-streak"><span>RACHA: 0</span><span>BRICKBOX</span></div>
+          <div class="streak-pill" id="hud-streak"><span id="hud-streak-lbl">RACHA: 0</span><span id="hud-streak-state">BRICKBOX</span></div>
         </div>
       </div>
 
       <div class="hud-bottom-right">
         <div class="hud-card weapon-panel">
           <div class="weapon-name-row">
-            <span class="overclock-chip" id="hud-overclock">OVERCLOCK</span>
             <span class="weapon-name" id="hud-weapon-name">SNAP-9</span>
           </div>
           <div class="ammo-row">
             <span class="ammo-cur" id="hud-ammo-cur">24</span>
             <span class="ammo-max" id="hud-ammo-max">/ 24</span>
+          </div>
+          <div class="hud-reload-wrap" id="hud-reload-wrap">
+            <div class="hud-reload-label">RECARGANDO...</div>
+            <div class="bar-bg"><div class="bar-fill-reload" id="hud-reload-bar" style="width:0%"></div></div>
           </div>
         </div>
         <div class="weapon-slots" id="hud-slots"></div>
@@ -192,10 +187,8 @@ export class HudController {
       hitmarker: this.root.querySelector('#hud-hitmarker')!,
       killBanner: this.root.querySelector('#hud-kill-banner')!,
       evoBanner: this.root.querySelector('#hud-evo-banner')!,
-      snapWrap: this.root.querySelector('#hud-snap-wrap')!,
-      snapWindow: this.root.querySelector('#hud-snap-window')!,
-      snapNeedle: this.root.querySelector('#hud-snap-needle')!,
-      snapFeedback: this.root.querySelector('#hud-snap-feedback')!,
+      reloadWrap: this.root.querySelector('#hud-reload-wrap')!,
+      reloadBar: this.root.querySelector('#hud-reload-bar')!,
       hpCard: this.root.querySelector('#hud-hp-card')!,
       hpAlert: this.root.querySelector('#hud-hp-alert')!,
       hpVal: this.root.querySelector('#hud-hp-val')!,
@@ -203,14 +196,44 @@ export class HudController {
       evoLevel: this.root.querySelector('#hud-evo-level')!,
       evoCubes: this.root.querySelector('#hud-evo-cubes')!,
       evoBar: this.root.querySelector('#hud-evo-bar')!,
-      streak: this.root.querySelector('#hud-streak')!,
+      streakLabel: this.root.querySelector('#hud-streak-lbl')!,
+      streakState: this.root.querySelector('#hud-streak-state')!,
       weaponName: this.root.querySelector('#hud-weapon-name')!,
-      overclockChip: this.root.querySelector('#hud-overclock')!,
       ammoCur: this.root.querySelector('#hud-ammo-cur')!,
       ammoMax: this.root.querySelector('#hud-ammo-max')!,
       slots: this.root.querySelector('#hud-slots')!,
       lockHint: this.root.querySelector('#hud-lock-hint')!,
     };
+
+    // Pre-allocate pooled DOM nodes for zero per-frame innerHTML churn.
+    for (let i = 0; i < 16; i++) {
+      const el = document.createElement('div');
+      el.className = 'dmg-num dmg-body';
+      el.style.display = 'none';
+      el.style.left = '0';
+      el.style.top = '0';
+      this.els.dmgLayer.appendChild(el);
+      this.dmgPool.push(el);
+    }
+
+    for (let i = 0; i < 12; i++) {
+      const root = document.createElement('div');
+      root.className = 'nameplate np-enemy';
+      root.style.display = 'none';
+      root.style.left = '0';
+      root.style.top = '0';
+      const nameEl = document.createElement('div');
+      nameEl.className = 'np-name';
+      const bar = document.createElement('div');
+      bar.className = 'np-bar';
+      const fillEl = document.createElement('div');
+      fillEl.className = 'np-fill';
+      bar.appendChild(fillEl);
+      root.appendChild(nameEl);
+      root.appendChild(bar);
+      this.els.nameplates.appendChild(root);
+      this.nameplatePool.push({ root, nameEl, fillEl });
+    }
 
     this.els.lockHint.addEventListener('click', () => this.onRelockClick());
     this.setVisible(false);
@@ -251,45 +274,61 @@ export class HudController {
     this.els.hitmarker.classList.toggle('head', s.hitmarkerKind === 'head');
     this.els.hitmarker.classList.toggle('kill', s.hitmarkerKind === 'kill');
 
-    // Floating Damage Numbers!
-    if (s.damageNumbers.length > 0) {
-      this.els.dmgLayer.innerHTML = s.damageNumbers
-        .map((d) => {
-          const cls = d.kill ? 'dmg-kill' : d.cracked ? 'dmg-crack' : d.headshot ? 'dmg-head' : 'dmg-body';
-          const lift = d.age * 46;
-          const opacity = Math.max(0, 1 - d.age / 0.72);
-          const tag = d.cracked ? `CRACK! ${d.amount}` : d.headshot ? `★ ${d.amount}` : String(d.amount);
-          return `<div class="dmg-num ${cls}" style="left:${(d.screenX * 100).toFixed(1)}%;top:calc(${(d.screenY * 100).toFixed(1)}% - ${lift.toFixed(0)}px);opacity:${opacity.toFixed(2)}">${tag}</div>`;
-        })
-        .join('');
-    } else if (this.els.dmgLayer.innerHTML) {
-      this.els.dmgLayer.innerHTML = '';
+    // Floating Damage Numbers (pooled DOM nodes updated via transform/textContent).
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    for (let i = 0; i < this.dmgPool.length; i++) {
+      const el = this.dmgPool[i];
+      const d = s.damageNumbers[i];
+      if (!d) {
+        if (el.style.display !== 'none') el.style.display = 'none';
+        continue;
+      }
+      const cls = d.kill ? 'dmg-num dmg-kill' : d.cracked ? 'dmg-num dmg-crack' : d.headshot ? 'dmg-num dmg-head' : 'dmg-num dmg-body';
+      if (el.className !== cls) el.className = cls;
+      const lift = d.age * 46;
+      const opacity = Math.max(0, 1 - d.age / 0.72);
+      const tag = d.cracked ? `CRACK! ${d.amount}` : d.headshot ? `★ ${d.amount}` : String(d.amount);
+      if (el.textContent !== tag) el.textContent = tag;
+      el.style.transform = `translate3d(${(d.screenX * vw).toFixed(1)}px, ${(d.screenY * vh - lift).toFixed(1)}px, 0) translate(-50%, -50%)`;
+      el.style.opacity = opacity.toFixed(2);
+      if (el.style.display !== 'block') el.style.display = 'block';
     }
 
-    // 3D Projected Tactical Nameplates (Allies + Recently Damaged Enemies)
-    if (s.nameplates.length > 0) {
-      this.els.nameplates.innerHTML = s.nameplates
-        .map((n) => {
-          const pct = Math.max(0, Math.min(100, (n.hp / n.maxHp) * 100));
-          const teamCls = n.isAlly ? 'np-ally' : 'np-enemy';
-          return `<div class="nameplate ${teamCls}" style="left:${(n.screenX * 100).toFixed(1)}%;top:${(n.screenY * 100).toFixed(1)}%"><div class="np-name">${n.name}</div><div class="np-bar"><div class="np-fill" style="width:${pct}%"></div></div></div>`;
-        })
-        .join('');
-    } else if (this.els.nameplates.innerHTML) {
-      this.els.nameplates.innerHTML = '';
+    // 3D Projected Tactical Nameplates (pooled DOM nodes).
+    for (let i = 0; i < this.nameplatePool.length; i++) {
+      const slot = this.nameplatePool[i];
+      const n = s.nameplates[i];
+      if (!n) {
+        if (slot.root.style.display !== 'none') slot.root.style.display = 'none';
+        continue;
+      }
+      const cls = n.isAlly ? 'nameplate np-ally' : 'nameplate np-enemy';
+      if (slot.root.className !== cls) slot.root.className = cls;
+      if (slot.nameEl.textContent !== n.name) slot.nameEl.textContent = n.name;
+      const pct = Math.max(0, Math.min(100, (n.hp / n.maxHp) * 100));
+      slot.fillEl.style.width = `${pct.toFixed(0)}%`;
+      slot.root.style.transform = `translate3d(${(n.screenX * vw).toFixed(1)}px, ${(n.screenY * vh).toFixed(1)}px, 0) translate(-50%, -50%)`;
+      if (slot.root.style.display !== 'block') slot.root.style.display = 'block';
     }
 
-    // Live TAB Scoreboard
+    // Live TAB Scoreboard (rebuild only when key changes).
     this.els.scoreboardModal.classList.toggle('visible', s.scoreboardOpen);
     if (s.scoreboardOpen) {
-      const sorted = [...s.scoreboard].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
-      this.els.scoreboardBody.innerHTML = sorted
-        .map((r) => {
-          const tc = r.team === 'red' ? 'sb-red' : 'sb-blue';
-          const me = r.isLocal ? ' sb-local' : '';
-          return `<div class="sb-row ${tc}${me}"><span>${r.name}${r.isBot ? ' <em style="opacity:0.6">[BOT]</em>' : ''}</span><span>${r.kills}</span><span>${r.deaths}</span><span>${r.cubes}</span><span>${r.pingMs !== null ? `${Math.round(r.pingMs)}ms` : '-'}</span></div>`;
-        })
-        .join('');
+      const boardKey = s.scoreboard
+        .map((r) => `${r.id}:${r.kills}:${r.deaths}:${r.cubes}:${r.pingMs !== null ? Math.round(r.pingMs) : -1}`)
+        .join('|');
+      if (boardKey !== this.lastBoardKey) {
+        this.lastBoardKey = boardKey;
+        const sorted = [...s.scoreboard].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+        this.els.scoreboardBody.innerHTML = sorted
+          .map((r) => {
+            const tc = r.team === 'red' ? 'sb-red' : 'sb-blue';
+            const me = r.isLocal ? ' sb-local' : '';
+            return `<div class="sb-row ${tc}${me}"><span>${r.name}${r.isBot ? ' <em style="opacity:0.6">[BOT]</em>' : ''}</span><span>${r.kills}</span><span>${r.deaths}</span><span>${r.cubes}</span><span>${r.pingMs !== null ? `${Math.round(r.pingMs)}ms` : '-'}</span></div>`;
+          })
+          .join('');
+      }
     }
 
     // Banners
@@ -298,19 +337,11 @@ export class HudController {
     this.els.evoBanner.classList.toggle('visible', s.evoBannerTimer > 0);
     if (s.evoBannerTimer > 0) this.els.evoBanner.textContent = s.evoBannerText;
 
-    // Snap Reload bar
-    this.els.snapWrap.classList.toggle('visible', s.reload.active);
+    // Classic clean reload indicator underneath ammo counter (Ref Image 3).
+    this.els.reloadWrap.classList.toggle('visible', s.reload.active);
     if (s.reload.active) {
-      this.els.snapWindow.style.left = `${s.reload.windowStart * 100}%`;
-      this.els.snapWindow.style.width = `${(s.reload.windowEnd - s.reload.windowStart) * 100}%`;
-      this.els.snapNeedle.style.left = `${s.reload.progress * 100}%`;
+      this.els.reloadBar.style.width = `${(s.reload.progress * 100).toFixed(1)}%`;
     }
-
-    this.els.snapFeedback.classList.toggle('visible', s.reload.feedbackTimer > 0 && s.reload.feedback !== 'none');
-    this.els.snapFeedback.classList.toggle('perfect', s.reload.feedback === 'perfect');
-    this.els.snapFeedback.classList.toggle('jammed', s.reload.feedback === 'jammed');
-    if (s.reload.feedback === 'perfect') this.els.snapFeedback.textContent = '¡SNAP PERFECTO! OVERCLOCK';
-    else if (s.reload.feedback === 'jammed') this.els.snapFeedback.textContent = '¡TRABADO!';
 
     this.els.lockHint.classList.toggle('visible', !s.pointerLocked && !s.matchEnded);
 
@@ -335,14 +366,11 @@ export class HudController {
       this.els.evoCubes.textContent = `${s.cubes} / ${s.nextEvoCubes} CUBOS`;
       this.els.evoBar.style.width = `${pct}%`;
     }
-    this.els.streak.innerHTML = `<span>RACHA: ${s.streak}</span><span>${s.isSliding ? 'SLIDE' : s.isSprinting ? 'SPRINT' : 'BRICKBOX'}</span>`;
+    this.els.streakLabel.textContent = `RACHA: ${s.streak}`;
+    this.els.streakState.textContent = s.isSliding ? 'SLIDE' : s.isSprinting ? 'SPRINT' : 'BRICKBOX';
 
     // Active weapon
     this.els.weaponName.textContent = s.weaponName;
-    this.els.overclockChip.classList.toggle('visible', s.overclockCharges > 0);
-    if (s.overclockCharges > 0) {
-      this.els.overclockChip.textContent = `OVERCLOCK ×${s.overclockCharges}`;
-    }
     this.els.ammoCur.textContent = s.activeWeapon === 'sword' ? '∞' : String(s.ammo);
     this.els.ammoCur.classList.toggle('low', s.activeWeapon !== 'sword' && s.ammo <= Math.ceil(s.maxAmmo * 0.25));
     this.els.ammoMax.textContent = s.activeWeapon === 'sword' ? 'HOJA' : `/ ${s.maxAmmo}`;

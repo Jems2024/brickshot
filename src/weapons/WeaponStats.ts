@@ -13,8 +13,6 @@ export interface WeaponBaseStats {
   adsSpreadDeg: number;
   magSize: number;
   reloadSec: number;
-  snapWindowStart: number;
-  snapWindowEnd: number;
   adsTimeSec: number;
   recoilKickZ: number;
   recoilPitchRad: number;
@@ -46,9 +44,7 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     hipSpreadDeg: 2.3,
     adsSpreadDeg: 0.45,
     magSize: 24,
-    reloadSec: 1.75,
-    snapWindowStart: 0.40,
-    snapWindowEnd: 0.62,
+    reloadSec: 1.55,
     adsTimeSec: 0.13,
     recoilKickZ: 0.036,
     recoilPitchRad: 0.022,
@@ -69,9 +65,7 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     hipSpreadDeg: 2.0,
     adsSpreadDeg: 0.35,
     magSize: 12,
-    reloadSec: 2.15,
-    snapWindowStart: 0.38,
-    snapWindowEnd: 0.60,
+    reloadSec: 1.9,
     adsTimeSec: 0.17,
     recoilKickZ: 0.056,
     recoilPitchRad: 0.044,
@@ -92,9 +86,7 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     hipSpreadDeg: 5.2,
     adsSpreadDeg: 0.65,
     magSize: 8,
-    reloadSec: 2.25,
-    snapWindowStart: 0.42,
-    snapWindowEnd: 0.64,
+    reloadSec: 2.0,
     adsTimeSec: 0.19,
     recoilKickZ: 0.072,
     recoilPitchRad: 0.064,
@@ -115,9 +107,7 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     hipSpreadDeg: 0,
     adsSpreadDeg: 0,
     magSize: 3,
-    reloadSec: 1.15,
-    snapWindowStart: 0.36,
-    snapWindowEnd: 0.64,
+    reloadSec: 1.0,
     adsTimeSec: 0.12,
     recoilKickZ: 0.04,
     recoilPitchRad: 0.01,
@@ -155,7 +145,6 @@ export function getNextEvoCubes(cubes: number): number | null {
 export function getEffectiveStats(
   id: WeaponId,
   evo: WeaponEvolutionLevel,
-  overclock: boolean,
 ): EffectiveWeaponStats {
   const base = WEAPON_STATS[id];
   const dmgMult = evo === 3 ? 1.24 : evo === 2 ? 1.12 : 1.0;
@@ -164,12 +153,9 @@ export function getEffectiveStats(
   const recoilMult = evo === 3 ? 0.72 : evo === 2 ? 0.85 : 1.0;
   const reachBonus = base.isMelee ? (evo === 3 ? 0.9 : evo === 2 ? 0.45 : 0) : 0;
 
-  const ocDmg = overclock ? (base.isMelee ? 1.45 : 1.28) : 1.0;
-  const ocRpm = overclock ? 1.25 : 1.0;
-
-  const rpm = base.rpm * rpmMult * ocRpm;
+  const rpm = base.rpm * rpmMult;
   return {
-    damage: Math.round(base.damage * dmgMult * ocDmg),
+    damage: Math.round(base.damage * dmgMult),
     rpm,
     magSize: base.magSize + magBonus,
     recoilMult,

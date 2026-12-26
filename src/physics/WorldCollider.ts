@@ -8,6 +8,7 @@ export interface ColliderBox extends AABB {
   maxHp?: number;
   color?: PlasticColorName;
   active: boolean;
+  queryStamp: number;
 }
 
 export interface RayHit {
@@ -26,9 +27,18 @@ export interface BrickDamageResult {
   center: Vec3;
 }
 
+const CELL_SIZE = 2.0;
+const INV_CELL_SIZE = 1 / CELL_SIZE;
+
+function cellKey(cx: number, cz: number): number {
+  return ((cx + 512) << 10) | ((cz + 512) & 1023);
+}
+
 export class WorldCollider {
   private boxes: ColliderBox[] = [];
   private brickMap = new Map<number, ColliderBox>();
+  private grid = new Map<number, ColliderBox[]>();
+  private stampCounter = 1;
   private nextId = 1;
   private onBrickDestroyed: ((brickId: number, center: Vec3, color: PlasticColorName) => void) | null = null;
 
@@ -41,7 +51,27 @@ export class WorldCollider {
   clear(): void {
     this.boxes.length = 0;
     this.brickMap.clear();
+    this.grid.clear();
     this.nextId = 1;
+    this.stampCounter = 1;
+  }
+
+  private insertIntoGrid(box: ColliderBox): void {
+    const minCx = Math.floor(box.minX * INV_CELL_SIZE);
+    const maxCx = Math.floor(box.maxX * INV_CELL_SIZE);
+    const minCz = Math.floor(box.minZ * INV_CELL_SIZE);
+    const maxCz = Math.floor(box.maxZ * INV_CELL_SIZE);
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const key = cellKey(cx, cz);
+        let bucket = this.grid.get(key);
+        if (!bucket) {
+          bucket = [];
+          this.grid.set(key, bucket);
+        }
+        bucket.push(box);
+      }
+    }
   }
 
   addStaticBox(aabb: AABB): ColliderBox {
@@ -49,9 +79,11 @@ export class WorldCollider {
       id: this.nextId++,
       kind: 'static',
       active: true,
+      queryStamp: 0,
       ...aabb,
     };
     this.boxes.push(box);
+    this.insertIntoGrid(box);
     return box;
   }
 
@@ -69,11 +101,30 @@ export class WorldCollider {
       maxHp: hp,
       color,
       active: true,
+      queryStamp: 0,
       ...aabb,
     };
     this.boxes.push(box);
     this.brickMap.set(brickId, box);
+    this.insertIntoGrid(box);
     return box;
+  }
+
+  /** Deactivates a brick without emitting destroyed events (online sync). */
+  deactivateBrick(brickId: number): boolean {
+    const box = this.brickMap.get(brickId);
+    if (!box || !box.active) return false;
+    box.active = false;
+    if (box.hp !== undefined) box.hp = 0;
+    return true;
+  }
+
+  /** Restores all destructible bricks to full HP and active state for arena reuse. */
+  resetDestructibles(): void {
+    for (const box of this.brickMap.values()) {
+      box.active = true;
+      if (box.maxHp !== undefined) box.hp = box.maxHp;
+    }
   }
 
   getActiveBoxes(): readonly ColliderBox[] {
@@ -86,6 +137,52 @@ export class WorldCollider {
       if (b.active) n++;
     }
     return n;
+  }
+
+  /** Collects active boxes overlapping the query AABB using the XZ spatial grid (zero Set allocations). */
+  collectOverlappingBoxes(
+    minX: number,
+    minY: number,
+    minZ: number,
+    maxX: number,
+    maxY: number,
+    maxZ: number,
+    out: ColliderBox[],
+  ): ColliderBox[] {
+    out.length = 0;
+    const stamp = ++this.stampCounter;
+    if (this.stampCounter > 0x3fffffff) {
+      this.stampCounter = 1;
+      for (let i = 0; i < this.boxes.length; i++) this.boxes[i].queryStamp = 0;
+    }
+
+    const minCx = Math.floor(minX * INV_CELL_SIZE);
+    const maxCx = Math.floor(maxX * INV_CELL_SIZE);
+    const minCz = Math.floor(minZ * INV_CELL_SIZE);
+    const maxCz = Math.floor(maxZ * INV_CELL_SIZE);
+
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const bucket = this.grid.get(cellKey(cx, cz));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const b = bucket[i];
+          if (!b.active || b.queryStamp === stamp) continue;
+          b.queryStamp = stamp;
+          if (
+            maxX > b.minX &&
+            minX < b.maxX &&
+            maxY > b.minY &&
+            minY < b.maxY &&
+            maxZ > b.minZ &&
+            minZ < b.maxZ
+          ) {
+            out.push(b);
+          }
+        }
+      }
+    }
+    return out;
   }
 
   damageBrick(brickId: number, damage: number): BrickDamageResult | null {
@@ -218,20 +315,31 @@ export class WorldCollider {
     return hit === null;
   }
 
-  /** Tests if an axis-aligned character box overlaps any active collider. */
+  /** Tests if an axis-aligned character box overlaps any active collider via the spatial grid. */
   intersects(minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number): boolean {
-    for (let i = 0; i < this.boxes.length; i++) {
-      const b = this.boxes[i];
-      if (!b.active) continue;
-      if (
-        maxX > b.minX &&
-        minX < b.maxX &&
-        maxY > b.minY &&
-        minY < b.maxY &&
-        maxZ > b.minZ &&
-        minZ < b.maxZ
-      ) {
-        return true;
+    const minCx = Math.floor(minX * INV_CELL_SIZE);
+    const maxCx = Math.floor(maxX * INV_CELL_SIZE);
+    const minCz = Math.floor(minZ * INV_CELL_SIZE);
+    const maxCz = Math.floor(maxZ * INV_CELL_SIZE);
+
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const bucket = this.grid.get(cellKey(cx, cz));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const b = bucket[i];
+          if (!b.active) continue;
+          if (
+            maxX > b.minX &&
+            minX < b.maxX &&
+            maxY > b.minY &&
+            minY < b.maxY &&
+            maxZ > b.minZ &&
+            minZ < b.maxZ
+          ) {
+            return true;
+          }
+        }
       }
     }
     return false;

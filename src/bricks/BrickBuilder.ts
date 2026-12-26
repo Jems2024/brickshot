@@ -35,6 +35,7 @@ export interface BrickSpec {
 export interface BuiltBrickModel {
   root: THREE.Group;
   parts: Record<BrickPartGroup, THREE.Group>;
+  reticleMaterials: THREE.MeshBasicMaterial[];
   brickCount: number;
   studCount: number;
 }
@@ -72,6 +73,7 @@ export class BrickBuilder {
     }
 
     const studGeom = this.geomFactory.getStudGeometry();
+    const reticleMaterials: THREE.MeshBasicMaterial[] = [];
     let brickCount = 0;
     let studCount = 0;
 
@@ -83,57 +85,25 @@ export class BrickBuilder {
       brickCount++;
 
       if (kind === 'holoSight') {
+        // Pure floating translucent cyan holographic reticle — ZERO black box or solid frame!
         const pieceGroup = new THREE.Group();
         pieceGroup.position.set(spec.gx * U, spec.y, spec.gz * U);
 
-        const metalMat = this.palette.get('gunmetal');
-        const neonMat = this.palette.get('neonCyan');
-
-        // Compact tactical reflex base & angled protective hood.
-        const base = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.24, 1.38), metalMat);
-        base.position.set(0, 0.12, 0);
-        base.castShadow = castShadow;
-        pieceGroup.add(base);
-
-        const pillarGeom = new THREE.BoxGeometry(0.14, 0.96, 0.62);
-        const leftPillar = new THREE.Mesh(pillarGeom, metalMat);
-        leftPillar.position.set(-0.56, 0.70, 0);
-        leftPillar.castShadow = castShadow;
-        pieceGroup.add(leftPillar);
-
-        const rightPillar = new THREE.Mesh(pillarGeom, metalMat);
-        rightPillar.position.set(0.56, 0.70, 0);
-        rightPillar.castShadow = castShadow;
-        pieceGroup.add(rightPillar);
-
-        const topBar = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.14, 0.60), metalMat);
-        topBar.position.set(0, 1.18, 0);
-        topBar.castShadow = castShadow;
-        pieceGroup.add(topBar);
-
-        // Glowing cyan accent pips flanking the optic frame.
-        const pipGeom = new THREE.BoxGeometry(0.06, 0.42, 0.14);
-        const leftPip = new THREE.Mesh(pipGeom, neonMat);
-        leftPip.position.set(-0.65, 0.72, 0);
-        pieceGroup.add(leftPip);
-        const rightPip = new THREE.Mesh(pipGeom, neonMat);
-        rightPip.position.set(0.65, 0.72, 0);
-        pieceGroup.add(rightPip);
-
-        // Translucent glowing cyan holographic reticle plane centered at (0, 0.78, 0).
         const reticleMat = new THREE.MeshBasicMaterial({
           map: this.palette.getHoloReticleTexture(),
           color: 0x00f2fe,
           transparent: true,
-          opacity: 0.96,
+          opacity: 0.0,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
+          depthTest: false,
           side: THREE.DoubleSide,
         });
-        const reticle = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.74), reticleMat);
-        reticle.position.set(0, 0.78, 0);
+        const reticle = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 1.12), reticleMat);
         reticle.name = 'holoReticle';
+        reticle.renderOrder = 20;
         pieceGroup.add(reticle);
+        reticleMaterials.push(reticleMat);
 
         targetGroup.add(pieceGroup);
         continue;
@@ -244,7 +214,7 @@ export class BrickBuilder {
     parts.evo3.visible = false;
     parts.energyCore.visible = false;
 
-    return { root, parts, brickCount, studCount };
+    return { root, parts, reticleMaterials, brickCount, studCount };
   }
 
   /** Helper exposing stud height for sight calibration tests. */

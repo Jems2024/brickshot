@@ -86,6 +86,14 @@ export class InputManager {
     }
   }
 
+  /** Consumes accumulated mouse delta on every render frame (decoupled from fixed physics & hitstop). */
+  consumeLookDelta(): { yawDelta: number; pitchDelta: number } {
+    const out = { yawDelta: this.yawDelta, pitchDelta: this.pitchDelta };
+    this.yawDelta = 0;
+    this.pitchDelta = 0;
+    return out;
+  }
+
   sampleFrame(): PlayerInputFrame {
     const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
     const right = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);

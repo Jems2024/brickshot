@@ -80,15 +80,19 @@ export class BotAI {
   private lastPosX = 0;
   private lastPosZ = 0;
   private targetId: string | null = null;
+  private losTimer = 0;
+  private losCache = new Map<string, boolean>();
 
   constructor(difficulty: Difficulty, weaponId: WeaponId, seedIdx: number) {
     this.profile = BOT_PROFILES[difficulty];
     this.weaponId = weaponId;
     this.waypointIdx = seedIdx;
     this.strafeDir = seedIdx % 2 === 0 ? 1 : -1;
+    // Stagger LOS raycasts across bots so they don't all spike the same tick.
+    this.losTimer = (seedIdx % 4) * 0.04;
   }
 
-  /** Selects closest valid opposing target with team awareness. */
+  /** Selects closest valid opposing target with team awareness and staggered LOS caching. */
   pickTarget(
     selfId: string,
     selfTeam: TeamId,
@@ -97,6 +101,11 @@ export class BotAI {
     ffa: boolean,
     world: WorldCollider,
   ): { target: BotTargetCandidate | null; hasLos: boolean } {
+    const refreshLos = this.losTimer <= 0;
+    if (refreshLos) {
+      this.losTimer = 0.15;
+    }
+
     let best: BotTargetCandidate | null = null;
     let bestDist = Infinity;
     let bestLos = false;
@@ -106,7 +115,17 @@ export class BotAI {
       if (!ffa && c.team === selfTeam) continue;
 
       const dist = Math.hypot(c.pos.x - selfEye.x, c.pos.z - selfEye.z);
-      const los = dist < 42 && world.hasLineOfSight(selfEye, { x: c.pos.x, y: c.eyeY, z: c.pos.z });
+      let los = false;
+      if (dist < 42) {
+        if (refreshLos || !this.losCache.has(c.id)) {
+          los = world.hasLineOfSight(selfEye, { x: c.pos.x, y: c.eyeY, z: c.pos.z });
+          this.losCache.set(c.id, los);
+        } else {
+          los = this.losCache.get(c.id) ?? false;
+        }
+      } else {
+        this.losCache.set(c.id, false);
+      }
       const score = los ? dist : dist + 100;
       if (score < bestDist) {
         bestDist = score;
@@ -130,6 +149,7 @@ export class BotAI {
     ffa: boolean,
     world: WorldCollider,
   ): BotDecision {
+    this.losTimer -= dt;
     const selfEye: Vec3 = { x: selfPos.x, y: selfEyeY, z: selfPos.z };
     const { target, hasLos } = this.pickTarget(selfId, selfTeam, selfEye, candidates, ffa, world);
 

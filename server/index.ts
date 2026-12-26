@@ -190,20 +190,47 @@ export function createGameServer(options: { staticDir?: string } = {}): GameServ
         case 'c:input': {
           if (!abuse.inputPackets.consume(socketId)) return;
           const room = socketRooms.get(ws);
+          if (!room) return;
+          if (Array.isArray(parsed.cmds)) {
+            const limit = Math.min(8, parsed.cmds.length);
+            for (let i = 0; i < limit; i++) {
+              const item = parsed.cmds[i];
+              if (!isPlainPayload(item) || !isValidWeaponId(item.weaponId)) continue;
+              room.enqueueInput(ws, {
+                seq: Number(item.seq) || 0,
+                dt: Number(item.dt) || 1 / 60,
+                forward: Number(item.forward) || 0,
+                right: Number(item.right) || 0,
+                jump: Boolean(item.jump),
+                sprint: Boolean(item.sprint),
+                crouch: Boolean(item.crouch),
+                ads: Boolean(item.ads),
+                yaw: Number(item.yaw) || 0,
+                pitch: Number(item.pitch) || 0,
+                weaponId: item.weaponId,
+              });
+            }
+          } else if (isValidWeaponId(parsed.weaponId)) {
+            room.enqueueInput(ws, {
+              seq: Number(parsed.seq) || 0,
+              dt: Number(parsed.dt) || 1 / 30,
+              forward: Number(parsed.forward) || 0,
+              right: Number(parsed.right) || 0,
+              jump: Boolean(parsed.jump),
+              sprint: Boolean(parsed.sprint),
+              crouch: Boolean(parsed.crouch),
+              ads: Boolean(parsed.ads),
+              yaw: Number(parsed.yaw) || 0,
+              pitch: Number(parsed.pitch) || 0,
+              weaponId: parsed.weaponId,
+            });
+          }
+          break;
+        }
+        case 'c:reload': {
+          const room = socketRooms.get(ws);
           if (!room || !isValidWeaponId(parsed.weaponId)) return;
-          room.enqueueInput(ws, {
-            seq: Number(parsed.seq) || 0,
-            dt: Number(parsed.dt) || 1 / 30,
-            forward: Number(parsed.forward) || 0,
-            right: Number(parsed.right) || 0,
-            jump: Boolean(parsed.jump),
-            sprint: Boolean(parsed.sprint),
-            crouch: Boolean(parsed.crouch),
-            ads: Boolean(parsed.ads),
-            yaw: Number(parsed.yaw) || 0,
-            pitch: Number(parsed.pitch) || 0,
-            weaponId: parsed.weaponId,
-          });
+          room.handleReload(ws, parsed.weaponId);
           break;
         }
         case 'c:fire': {
@@ -219,12 +246,6 @@ export function createGameServer(options: { staticDir?: string } = {}): GameServ
             heavy: Boolean(parsed.heavy),
             shotServerTime: Number(parsed.shotServerTime) || Date.now(),
           });
-          break;
-        }
-        case 'c:reload_snap': {
-          const room = socketRooms.get(ws);
-          if (!room || !isValidWeaponId(parsed.weaponId)) return;
-          room.handleReloadSnap(ws, parsed.weaponId, Boolean(parsed.perfect));
           break;
         }
         case 'c:select_team': {

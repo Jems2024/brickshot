@@ -109,6 +109,20 @@ export interface NetCubeSnapshot {
   colorIndex: number;
 }
 
+export interface NetInputCommand {
+  seq: number;
+  dt: number;
+  forward: number;
+  right: number;
+  jump: boolean;
+  sprint: boolean;
+  crouch: boolean;
+  ads: boolean;
+  yaw: number;
+  pitch: number;
+  weaponId: WeaponId;
+}
+
 // Client -> Server packets
 export type ClientPacket =
   | { type: 'c:list_rooms' }
@@ -129,17 +143,7 @@ export type ClientPacket =
     }
   | {
       type: 'c:input';
-      seq: number;
-      dt: number;
-      forward: number;
-      right: number;
-      jump: boolean;
-      sprint: boolean;
-      crouch: boolean;
-      ads: boolean;
-      yaw: number;
-      pitch: number;
-      weaponId: WeaponId;
+      cmds: NetInputCommand[];
     }
   | {
       type: 'c:fire';
@@ -152,9 +156,8 @@ export type ClientPacket =
       shotServerTime: number;
     }
   | {
-      type: 'c:reload_snap';
+      type: 'c:reload';
       weaponId: WeaponId;
-      perfect: boolean;
     }
   | {
       type: 'c:select_team';

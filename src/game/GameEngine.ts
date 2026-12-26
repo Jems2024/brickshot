@@ -26,7 +26,7 @@ import { RemoteCombatants } from '../net/RemoteCombatants.ts';
 import { createCharacterState, stepCharacterPhysics } from '../physics/CharacterPhysics.ts';
 import { DebrisPhysics } from '../physics/DebrisPhysics.ts';
 import { WorldCollider } from '../physics/WorldCollider.ts';
-import type { NetCubeSnapshot, ServerPacket } from '../shared/Protocol.ts';
+import type { NetCubeSnapshot, NetInputCommand, ServerPacket } from '../shared/Protocol.ts';
 import {
   createShotSeed,
   generatePelletDirections,
@@ -44,6 +44,8 @@ const FIXED_DT = 1 / 60;
 const BASE_FOV = 78;
 const SPRINT_FOV = 85;
 const ADS_FOV = 56;
+const VM_HIP_FOV = 58;
+const VM_ADS_FOV = 50;
 
 interface WorldDamagePopup {
   id: number;
@@ -60,7 +62,9 @@ export class GameEngine {
   private renderer!: THREE.WebGPURenderer;
   private backend = 'WebGPU';
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.02, 260);
+  private camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.06, 260);
+  private vmScene = new THREE.Scene();
+  private vmCamera = new THREE.PerspectiveCamera(VM_HIP_FOV, window.innerWidth / window.innerHeight, 0.01, 10);
 
   private bus = new EventBus();
   private palette = new PlasticPalette();
@@ -86,7 +90,12 @@ export class GameEngine {
   private isOnline = false;
   private roomCode: string | null = null;
   private localNetId: string | null = null;
-  private netInputTimer = 0;
+  private netInputStep = 0;
+  private pendingSendCmds: NetInputCommand[] = [];
+  private recentSentCmds: NetInputCommand[] = [];
+  private visualCorrectionOffset: Vec3 = { x: 0, y: 0, z: 0 };
+  private prevPlayerPos: Vec3 = { x: 0, y: 0, z: 0 };
+  private prevEyeHeight = 1.62;
   private nextFireSeq = 1;
   private netCubes: NetCubeSnapshot[] = [];
   private netRedScore = 0;
@@ -128,6 +137,19 @@ export class GameEngine {
   private dmgPopups: WorldDamagePopup[] = [];
   private nextDmgId = 1;
   private projVec = new THREE.Vector3();
+  private tmpEye = new THREE.Vector3();
+  private tmpFwd = new THREE.Vector3();
+  private tmpRight = new THREE.Vector3();
+  private tmpDir = new THREE.Vector3();
+  private tmpEnd = new THREE.Vector3();
+  private tmpOrigin = new THREE.Vector3();
+  private tmpNamePos = new THREE.Vector3();
+  private tmpVel = new THREE.Vector3();
+  private tmpUp = new THREE.Vector3(0, 2.2, 0);
+  private debugEl: HTMLDivElement | null = null;
+  private lastPhysSteps = 0;
+  private lastFrameMs = 0;
+  private debugAccum = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -190,8 +212,30 @@ export class GameEngine {
     const bundle = await createRenderer(this.canvas);
     this.renderer = bundle.renderer;
     this.backend = bundle.backend;
+    this.renderer.autoClear = false;
 
     this.entities.setupMatch(this.config.mode, this.config.difficulty, this.config.playerTeam, this.world);
+    this.prevPlayerPos = { ...this.entities.player.state.pos };
+    this.prevEyeHeight = this.entities.player.state.eyeHeight;
+
+    // Precompile WebGPU/WebGL2 shader pipelines for both world and viewmodel scenes at startup.
+    try {
+      const prevVis = this.weapons.viewModelRoot.visible;
+      this.weapons.viewModelRoot.visible = true;
+      await this.renderer.compileAsync(this.scene, this.camera);
+      await this.renderer.compileAsync(this.vmScene, this.vmCamera);
+      this.weapons.viewModelRoot.visible = prevVis;
+    } catch {
+      // Safe fallback if backend doesn't support compileAsync.
+    }
+
+    if (new URLSearchParams(window.location.search).get('debug') === '1') {
+      const el = document.createElement('div');
+      el.style.cssText = 'position:fixed;left:12px;top:156px;z-index:99;padding:6px 10px;background:rgba(6,10,18,0.82);border:1px solid rgba(0,242,254,0.45);color:#7dd3fc;font:700 11px/1.35 monospace;pointer-events:none;white-space:pre;';
+      document.body.appendChild(el);
+      this.debugEl = el;
+    }
+
     this.menu.showStartMenu();
     this.lastTimeMs = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
@@ -207,7 +251,15 @@ export class GameEngine {
     this.scene.add(this.vfx.root);
 
     this.scene.add(this.camera);
-    this.camera.add(this.weapons.viewModelRoot);
+
+    // Dedicated viewmodel pass (FOV 58 -> 50, never clips into walls or distorts with sprint FOV).
+    this.vmScene.environment = this.palette.getEnvironmentTexture();
+    this.vmScene.add(new THREE.HemisphereLight(0x9ea8ff, 0x221a30, 1.05));
+    const vmKey = new THREE.DirectionalLight(0xffaa6a, 2.2);
+    vmKey.position.set(-4, 5, 3);
+    this.vmScene.add(vmKey);
+    this.vmScene.add(this.vmCamera);
+    this.vmCamera.add(this.weapons.viewModelRoot);
     this.weapons.viewModelRoot.visible = false;
   }
 
@@ -248,12 +300,6 @@ export class GameEngine {
       if (isPlayer) {
         this.evoBannerTimer = 1.9;
         this.evoBannerText = `¡ARMA EVOLUCIONADA A NV. ${level}!`;
-      }
-    });
-
-    this.bus.on('reloadSnap', ({ weaponId, result }) => {
-      if (this.isOnline) {
-        this.net.send({ type: 'c:reload_snap', weaponId, perfect: result === 'perfect' });
       }
     });
 
@@ -336,16 +382,20 @@ export class GameEngine {
         this.config.difficulty = pkt.difficulty;
         this.config.playerTeam = pkt.team;
 
-        // Clean world, hide local bots, show remote combatants group.
+        // Reuse persistent arena & reset destructible bricks (zero VRAM leak).
         this.buildWorld();
         for (const bid of pkt.destroyedBricks) {
           this.arenaBuilder.hideDestructibleBrick(bid);
+          this.world.deactivateBrick(bid);
         }
         this.entities.botRoot.visible = false;
         this.remotes.clear();
         this.remotes.root.visible = true;
         this.debris.clear();
         this.prediction.clear();
+        this.pendingSendCmds.length = 0;
+        this.recentSentCmds.length = 0;
+        this.visualCorrectionOffset = { x: 0, y: 0, z: 0 };
         this.recoil.reset();
         this.weapons.resetForNewMatch();
         this.dmgPopups.length = 0;
@@ -354,6 +404,8 @@ export class GameEngine {
         this.entities.player.id = pkt.playerId;
         this.entities.player.team = pkt.team;
         this.entities.player.state = createCharacterState(pkt.spawn, pkt.yaw);
+        this.prevPlayerPos = { ...pkt.spawn };
+        this.prevEyeHeight = this.entities.player.state.eyeHeight;
         this.entities.player.hp = 100;
         this.entities.player.alive = true;
 
@@ -388,10 +440,15 @@ export class GameEngine {
           this.entities.player.deaths = me.deaths;
           this.entities.player.streak = me.streak;
           this.entities.player.cubesCollected = me.cubes;
-          this.prediction.reconcile(this.entities.player.state, me, this.world);
+          this.prediction.reconcile(
+            this.entities.player.state,
+            me,
+            this.world,
+            this.visualCorrectionOffset,
+          );
         }
 
-        this.remotes.pushSnapshot(pkt.players, this.localNetId, this.debris);
+        this.remotes.pushSnapshot(pkt.players, this.localNetId, this.debris, pkt.serverTime);
         if (pkt.matchEnded && this.phase === 'playing') {
           this.finishMatch(pkt.winnerTeam ?? 'draw');
         }
@@ -402,17 +459,17 @@ export class GameEngine {
         if (!this.isOnline) return;
         const isMe = pkt.shooterId === this.localNetId;
         const originVec = isMe
-          ? this.weapons.getMuzzleWorldPosition()
-          : (this.remotes.getMuzzleWorldPos(pkt.shooterId) ?? new THREE.Vector3(pkt.origin.x, pkt.origin.y, pkt.origin.z));
+          ? this.getPlayerMuzzleWorld()
+          : (this.remotes.getMuzzleWorldPos(pkt.shooterId) ?? this.tmpOrigin.set(pkt.origin.x, pkt.origin.y, pkt.origin.z));
         const col = WEAPON_STATS[pkt.weaponId].tracerColor;
         const firstEnd = pkt.ends[0];
         if (firstEnd) {
-          const dir = new THREE.Vector3(firstEnd.x, firstEnd.y, firstEnd.z).sub(originVec).normalize();
+          const dir = this.tmpDir.set(firstEnd.x, firstEnd.y, firstEnd.z).sub(originVec).normalize();
           if (pkt.weaponId !== 'sword') this.vfx.flashMuzzle(originVec, col, dir);
           else this.vfx.spawnSlashArc(originVec, dir, 3.6, col);
         }
         for (const end of pkt.ends) {
-          const eVec = new THREE.Vector3(end.x, end.y, end.z);
+          const eVec = this.tmpEnd.set(end.x, end.y, end.z);
           if (pkt.weaponId !== 'sword') this.vfx.spawnTracer(originVec, eVec, col, 0.09);
           this.vfx.spawnImpactSparks(eVec, pkt.headshot ? 0xffd029 : pkt.damage > 0 ? 0xffffff : 0xe2e8f0, pkt.damage > 0 ? 7 : 4);
         }
@@ -427,7 +484,7 @@ export class GameEngine {
             distance: 10,
           });
         } else if (!isMe && pkt.weaponId !== 'sword') {
-          this.bus.emit('shot', { weaponId: pkt.weaponId, isPlayer: false, overclock: false });
+          this.bus.emit('shot', { weaponId: pkt.weaponId, isPlayer: false });
         }
         break;
       }
@@ -450,6 +507,7 @@ export class GameEngine {
 
       case 's:brick_break':
         this.arenaBuilder.hideDestructibleBrick(pkt.brickId);
+        this.world.deactivateBrick(pkt.brickId);
         this.debris.spawnBrickBurst(pkt.position, 7, pkt.color, 5.2, 0.28);
         this.bus.emit('brickBreak', pkt);
         break;
@@ -506,6 +564,9 @@ export class GameEngine {
     this.recoil.reset();
     this.weapons.resetForNewMatch();
     this.entities.setupMatch(cfg.mode, cfg.difficulty, cfg.playerTeam, this.world);
+    this.prevPlayerPos = { ...this.entities.player.state.pos };
+    this.prevEyeHeight = this.entities.player.state.eyeHeight;
+    this.visualCorrectionOffset = { x: 0, y: 0, z: 0 };
     this.dmgPopups.length = 0;
 
     this.timeRemainingSec = cfg.timeLimitSec;
@@ -578,11 +639,15 @@ export class GameEngine {
       deaths: this.entities.player.deaths,
       maxStreak: this.entities.player.maxStreak,
       cubesCollected: this.entities.player.cubesCollected,
-      snapReloads: this.weapons.getSnapReloadCount(),
       mode: this.config.mode,
       difficulty: this.config.difficulty,
       playerTeam: pTeam,
     });
+  }
+
+  private getPlayerMuzzleWorld(): THREE.Vector3 {
+    this.camera.updateMatrixWorld();
+    return this.tmpOrigin.copy(this.weapons.getMuzzleLocalVmPosition()).applyMatrix4(this.camera.matrixWorld);
   }
 
   private onResize = (): void => {
@@ -590,6 +655,8 @@ export class GameEngine {
     const h = window.innerHeight;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.vmCamera.aspect = w / h;
+    this.vmCamera.updateProjectionMatrix();
     if (this.renderer) {
       this.renderer.setSize(w, h, false);
     }
@@ -598,18 +665,59 @@ export class GameEngine {
   private loop = (nowMs: number): void => {
     const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastTimeMs) / 1000));
     this.lastTimeMs = nowMs;
+    this.lastFrameMs = this.lastFrameMs * 0.85 + rawDt * 1000 * 0.15;
     this.fpsSmoothed = this.fpsSmoothed * 0.9 + (1 / rawDt) * 0.1;
 
     if (this.phase === 'playing') {
-      // Crisp 36 ms melee hitstop slowdown for heavy sword impacts!
+      const p = this.entities.player;
+      // Per-frame decoupled mouse look (full refresh rate, unaffected by hitstop).
+      if (p.alive) {
+        const look = this.input.consumeLookDelta();
+        p.state.yaw += look.yawDelta;
+        p.state.pitch = THREE.MathUtils.clamp(
+          p.state.pitch + look.pitchDelta,
+          -Math.PI * 0.48,
+          Math.PI * 0.48,
+        );
+      }
+
+      // Crisp 36 ms melee hitstop slowdown for heavy sword impacts.
       const timeScale = this.hitstopTimer > 0 ? 0.12 : 1.0;
       if (this.hitstopTimer > 0) this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
 
       this.accumulator += rawDt * timeScale;
+      let steps = 0;
       while (this.accumulator >= FIXED_DT) {
+        this.prevPlayerPos.x = p.state.pos.x;
+        this.prevPlayerPos.y = p.state.pos.y;
+        this.prevPlayerPos.z = p.state.pos.z;
+        this.prevEyeHeight = p.state.eyeHeight;
         this.fixedStep(FIXED_DT);
         this.accumulator -= FIXED_DT;
+        steps++;
       }
+      this.lastPhysSteps = steps;
+
+      // Render-rate camera interpolation + decaying online error offset + step smoothing.
+      const alpha = this.accumulator / FIXED_DT;
+      const corrDecay = Math.exp(-rawDt * 12);
+      this.visualCorrectionOffset.x *= corrDecay;
+      this.visualCorrectionOffset.y *= corrDecay;
+      this.visualCorrectionOffset.z *= corrDecay;
+      if (Math.abs(this.visualCorrectionOffset.x) < 0.001) this.visualCorrectionOffset.x = 0;
+      if (Math.abs(this.visualCorrectionOffset.y) < 0.001) this.visualCorrectionOffset.y = 0;
+      if (Math.abs(this.visualCorrectionOffset.z) < 0.001) this.visualCorrectionOffset.z = 0;
+
+      const rx = this.prevPlayerPos.x + (p.state.pos.x - this.prevPlayerPos.x) * alpha + this.visualCorrectionOffset.x;
+      const ry = this.prevPlayerPos.y + (p.state.pos.y - this.prevPlayerPos.y) * alpha + this.visualCorrectionOffset.y;
+      const rz = this.prevPlayerPos.z + (p.state.pos.z - this.prevPlayerPos.z) * alpha + this.visualCorrectionOffset.z;
+      const rEye = this.prevEyeHeight + (p.state.eyeHeight - this.prevEyeHeight) * alpha + p.state.stepVisualOffset;
+      this.camera.position.set(rx, ry + rEye, rz);
+      this.camera.rotation.order = 'YXZ';
+      this.camera.rotation.y = p.state.yaw;
+      this.camera.rotation.x = p.state.pitch;
+      this.camera.rotation.z = (p.state.sliding ? 0.045 : 0) + this.recoil.cameraRoll;
+
       this.hud.update(this.buildHudState());
     } else if (this.phase === 'menu' || this.phase === 'ended') {
       this.menuOrbitAngle += rawDt * 0.18;
@@ -626,8 +734,28 @@ export class GameEngine {
     this.arenaBuilder.update(rawDt, this.simTime + this.menuOrbitAngle);
 
     if (this.renderer) {
+      this.renderer.clear();
       this.renderer.render(this.scene, this.camera);
+      if (this.phase === 'playing') {
+        this.renderer.clearDepth();
+        this.renderer.render(this.vmScene, this.vmCamera);
+      }
     }
+
+    if (this.debugEl) {
+      this.debugAccum += rawDt;
+      if (this.debugAccum >= 0.2) {
+        this.debugAccum = 0;
+        const info = (this.renderer as unknown as { info?: { render?: { calls?: number; triangles?: number } } }).info?.render;
+        const ping = this.isOnline && this.net.pingMs !== null ? `${Math.round(this.net.pingMs)}ms` : 'local';
+        this.debugEl.textContent =
+          `FRAME: ${this.lastFrameMs.toFixed(1)} ms (${Math.round(this.fpsSmoothed)} FPS)\n` +
+          `DRAWS: ${info?.calls ?? '-'} | TRIS: ${info?.triangles ?? '-'}\n` +
+          `PHYS : ${this.lastPhysSteps} step | PEND: ${this.prediction.getPendingCount()}\n` +
+          `NET  : ${ping} | ${this.backend}`;
+      }
+    }
+
     this.rafId = requestAnimationFrame(this.loop);
   };
 
@@ -677,24 +805,32 @@ export class GameEngine {
 
       if (this.isOnline) {
         const seq = this.prediction.getNextSeq();
+        const cmd: NetInputCommand = {
+          seq,
+          dt,
+          forward: frame.forward,
+          right: frame.right,
+          jump: frame.jump,
+          sprint: frame.sprint,
+          crouch: frame.crouch,
+          ads: moveInput.adsHeld,
+          yaw: p.state.yaw,
+          pitch: p.state.pitch,
+          weaponId: activeWId,
+        };
         this.prediction.record({ seq, dt, move: moveInput, yaw: p.state.yaw, pitch: p.state.pitch });
-        this.netInputTimer += dt;
-        if (this.netInputTimer >= 1 / 30 || frame.jump) {
-          this.netInputTimer = 0;
-          this.net.send({
-            type: 'c:input',
-            seq,
-            dt,
-            forward: frame.forward,
-            right: frame.right,
-            jump: frame.jump,
-            sprint: frame.sprint,
-            crouch: frame.crouch,
-            ads: moveInput.adsHeld,
-            yaw: p.state.yaw,
-            pitch: p.state.pitch,
-            weaponId: activeWId,
-          });
+        this.pendingSendCmds.push(cmd);
+        this.netInputStep++;
+        if (this.netInputStep >= 2 || frame.jump) {
+          this.netInputStep = 0;
+          const batch = [...this.recentSentCmds, ...this.pendingSendCmds];
+          this.net.send({ type: 'c:input', cmds: batch });
+          // Keep last 2 commands as packet-loss redundancy.
+          this.recentSentCmds = batch.slice(-2);
+          this.pendingSendCmds.length = 0;
+        }
+        if (frame.reload) {
+          this.net.send({ type: 'c:reload', weaponId: activeWId });
         }
       }
 
@@ -754,12 +890,19 @@ export class GameEngine {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 14));
       this.camera.updateProjectionMatrix();
     }
+    const targetVmFov = THREE.MathUtils.lerp(VM_HIP_FOV, VM_ADS_FOV, adsBlend);
+    if (Math.abs(this.vmCamera.fov - targetVmFov) > 0.05) {
+      this.vmCamera.fov = THREE.MathUtils.lerp(this.vmCamera.fov, targetVmFov, Math.min(1, dt * 16));
+      this.vmCamera.updateProjectionMatrix();
+    }
 
     const eject = this.weapons.consumeEjectEvent();
     if (eject) {
-      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
-      const vel = right.multiplyScalar(2.4 + Math.random()).add(new THREE.Vector3(0, 2.2, 0));
-      this.debris.spawnReloadPiece(eject.positionWorld, vel, eject.color);
+      this.camera.updateMatrixWorld();
+      const ejectWorld = eject.positionLocalVm.clone().applyMatrix4(this.camera.matrixWorld);
+      this.tmpRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
+      this.tmpVel.copy(this.tmpRight).multiplyScalar(2.4 + Math.random()).add(this.tmpUp);
+      this.debris.spawnReloadPiece(ejectWorld, this.tmpVel, eject.color);
     }
 
     if (fireRes && fireRes.fired) {
@@ -771,12 +914,13 @@ export class GameEngine {
       this.bus.emit('shot', {
         weaponId: fireRes.weaponId,
         isPlayer: true,
-        overclock: fireRes.overclock,
       });
 
       const fireSeq = this.nextFireSeq++;
-      const eyeOrigin = this.camera.position.clone();
-      const baseFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+      this.camera.updateMatrixWorld();
+      const muzzleWorld = fireRes.muzzleLocalVm.clone().applyMatrix4(this.camera.matrixWorld);
+      const eyeOrigin = this.tmpEye.copy(this.camera.position);
+      const baseFwd = this.tmpFwd.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
 
       if (this.isOnline) {
         if (fireRes.isMelee && fireRes.isHeavy) {
@@ -812,7 +956,7 @@ export class GameEngine {
             this.hitstopTimer = 0.036;
           }
         } else {
-          this.vfx.flashMuzzle(fireRes.muzzleWorld, fireRes.tracerColor, baseFwd);
+          this.vfx.flashMuzzle(muzzleWorld, fireRes.tracerColor, baseFwd);
           const seed = createShotSeed(fireRes.weaponId, fireSeq, 0);
           const dirs = generatePelletDirections(
             { x: baseFwd.x, y: baseFwd.y, z: baseFwd.z },
@@ -821,14 +965,15 @@ export class GameEngine {
             seed,
           );
           for (const d of dirs) {
+            this.tmpDir.set(d.x, d.y, d.z);
             this.entities.handlePlayerShotRay(
               eyeOrigin,
-              new THREE.Vector3(d.x, d.y, d.z),
+              this.tmpDir,
               fireRes.range,
               fireRes.damage,
               fireRes.headshotMult,
               fireRes.weaponId,
-              fireRes.muzzleWorld,
+              muzzleWorld,
               fireRes.tracerColor,
               this.world,
               this.debris,
@@ -840,7 +985,7 @@ export class GameEngine {
     }
 
     if (this.isOnline) {
-      this.remotes.update(dt);
+      this.remotes.update(dt, this.net.getEstimatedServerTime());
       this.debris.update(dt, this.world, [], () => {});
     } else {
       this.entities.updateBots(dt, this.world, this.debris, this.vfx);
@@ -946,7 +1091,8 @@ export class GameEngine {
         radarBlips.push({ x: st.pos.x, z: st.pos.z, team: st.team, isPlayer: false });
         const isAlly = this.config.mode === 'tdm' && st.team === p.team;
         if (isAlly || entry.recentlyHitTimer > 0) {
-          const sp = this.projectToScreen(new THREE.Vector3(st.pos.x, st.pos.y + 2.25, st.pos.z));
+          this.tmpNamePos.set(st.pos.x, st.pos.y + 2.25, st.pos.z);
+          const sp = this.projectToScreen(this.tmpNamePos);
           if (sp.visible) {
             nameplates.push({
               id: st.id,
@@ -982,7 +1128,8 @@ export class GameEngine {
         if (!bot.alive) continue;
         const isAlly = this.config.mode === 'tdm' && bot.team === p.team;
         if (isAlly || bot.recentlyHitTimer > 0) {
-          const sp = this.projectToScreen(new THREE.Vector3(bot.state.pos.x, bot.state.pos.y + 2.25, bot.state.pos.z));
+          this.tmpNamePos.set(bot.state.pos.x, bot.state.pos.y + 2.25, bot.state.pos.z);
+          const sp = this.projectToScreen(this.tmpNamePos);
           if (sp.visible) {
             nameplates.push({
               id: bot.id,
@@ -1016,7 +1163,6 @@ export class GameEngine {
       cubes: this.weapons.getCubes(),
       nextEvoCubes: getNextEvoCubes(this.weapons.getCubes()),
       streak: p.streak,
-      overclockCharges: activeState.overclockCharges,
       isAds: this.weapons.getAdsBlend() > 0.55,
       isSprinting: p.state.sprinting,
       isSliding: p.state.sliding,
@@ -1061,8 +1207,10 @@ export class GameEngine {
   dispose(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResize);
+    this.debugEl?.remove();
     this.net.disconnect();
     this.input.dispose();
+    this.arenaBuilder.dispose();
     this.palette.dispose();
     this.geomFactory.dispose();
     this.renderer?.dispose();

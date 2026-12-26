@@ -29,6 +29,7 @@ interface SparkSlot {
 }
 
 interface SlashEntry {
+  active: boolean;
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
   age: number;
@@ -38,6 +39,7 @@ interface SlashEntry {
 const TRACER_POOL_SIZE = 28;
 const FLASH_POOL_SIZE = 12;
 const SPARK_POOL_SIZE = 96;
+const SLASH_POOL_SIZE = 6;
 
 /**
  * Zero-churn pooled combat VFX designed for WebGPU stability at 60-120 FPS:
@@ -131,6 +133,22 @@ export class CombatVFX {
       this.root.add(mesh);
       this.sparks.push({ active: false, mesh, mat, vel: new THREE.Vector3(), age: 0, life: 0.35, isChip });
     }
+
+    // Pre-allocate pooled sword slash arcs (zero per-swing material churn).
+    for (let i = 0; i < SLASH_POOL_SIZE; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x84cc16,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(this.slashGeom, mat);
+      mesh.visible = false;
+      this.root.add(mesh);
+      this.slashes.push({ active: false, mesh, mat, age: 0, life: 0.22 });
+    }
   }
 
   spawnTracer(start: THREE.Vector3, end: THREE.Vector3, color: number, life = 0.09): void {
@@ -198,23 +216,21 @@ export class CombatVFX {
   }
 
   spawnSlashArc(origin: THREE.Vector3, forward: THREE.Vector3, range: number, color: number): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(this.slashGeom, mat);
-    mesh.position.copy(origin).addScaledVector(forward, range * 0.45);
-    mesh.position.y -= 0.12;
-    mesh.lookAt(origin.clone().addScaledVector(forward, 10));
-    mesh.rotateX(Math.PI * 0.48);
-    mesh.rotateZ(-0.25);
-    mesh.scale.setScalar(range * 0.42);
-    this.root.add(mesh);
-    this.slashes.push({ mesh, mat, age: 0, life: 0.22 });
+    const slot = this.slashes.find((s) => !s.active) ?? this.slashes[0];
+    if (!slot) return;
+    slot.active = true;
+    slot.age = 0;
+    slot.life = 0.22;
+    slot.mat.color.setHex(color);
+    slot.mat.opacity = 0.9;
+    slot.mesh.position.copy(origin).addScaledVector(forward, range * 0.45);
+    slot.mesh.position.y -= 0.12;
+    this.tmpLook.copy(origin).addScaledVector(forward, 10);
+    slot.mesh.lookAt(this.tmpLook);
+    slot.mesh.rotateX(Math.PI * 0.48);
+    slot.mesh.rotateZ(-0.25);
+    slot.mesh.scale.setScalar(range * 0.42);
+    slot.mesh.visible = true;
   }
 
   update(dt: number): void {
@@ -275,13 +291,13 @@ export class CombatVFX {
       if (!s.isChip) s.mesh.scale.setScalar(k);
     }
 
-    for (let i = this.slashes.length - 1; i >= 0; i--) {
+    for (let i = 0; i < SLASH_POOL_SIZE; i++) {
       const s = this.slashes[i];
+      if (!s.active) continue;
       s.age += dt;
       if (s.age >= s.life) {
-        this.root.remove(s.mesh);
-        s.mat.dispose();
-        this.slashes.splice(i, 1);
+        s.active = false;
+        s.mesh.visible = false;
       } else {
         const k = 1 - s.age / s.life;
         s.mat.opacity = k * 0.9;

@@ -108,26 +108,34 @@ describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
     expect(found?.humans).toBe(2);
     expect(found?.bots).toBe(6); // 2 bots yielded seats cleanly!
 
-    // Send input from Alpha and verify lastInputSeq acknowledgement.
+    // Send batched 60 Hz commands from Alpha and verify lastInputSeq acknowledgement of the full batch.
+    const alphaBefore = snapA.players.find((pl) => pl.id === welcomeA.playerId)!;
     a.ws.send(JSON.stringify({
       type: 'c:input',
-      seq: 1,
-      dt: 1 / 30,
-      forward: 1,
-      right: 0,
-      jump: false,
-      sprint: true,
-      crouch: false,
-      ads: false,
-      yaw: 0,
-      pitch: 0,
-      weaponId: 'pistol',
+      cmds: [1, 2, 3, 4].map((seq) => ({
+        seq,
+        dt: 1 / 60,
+        forward: 1,
+        right: 0,
+        jump: false,
+        sprint: true,
+        crouch: false,
+        ads: false,
+        yaw: 0,
+        pitch: 0,
+        weaponId: 'pistol',
+      })),
     }));
 
     const afterMove = await a.waitFor(
-      (p) => p.type === 's:snapshot' && p.players.some((pl) => pl.id === welcomeA.playerId && pl.lastInputSeq >= 1),
+      (p) => p.type === 's:snapshot' && p.players.some((pl) => pl.id === welcomeA.playerId && pl.lastInputSeq >= 4),
     );
     expect(afterMove.type).toBe('s:snapshot');
+    if (afterMove.type === 's:snapshot') {
+      const alphaAfter = afterMove.players.find((pl) => pl.id === welcomeA.playerId)!;
+      const moved = Math.hypot(alphaAfter.pos.x - alphaBefore.pos.x, alphaAfter.pos.z - alphaBefore.pos.z);
+      expect(moved).toBeGreaterThan(0.05);
+    }
 
     // Send a lag-compensated shot from Alpha and confirm server broadcasts s:hit.
     a.ws.send(JSON.stringify({
@@ -142,6 +150,23 @@ describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
     }));
     const hitEvent = await a.waitFor((p) => p.type === 's:hit' && p.shooterId === welcomeA.playerId);
     expect(hitEvent.type).toBe('s:hit');
+
+    // Authoritative reload blocks firing until reload completes.
+    a.ws.send(JSON.stringify({ type: 'c:reload', weaponId: 'pistol' }));
+    await new Promise((r) => setTimeout(r, 80));
+    a.ws.send(JSON.stringify({
+      type: 'c:fire',
+      fireSeq: 2,
+      weaponId: 'pistol',
+      yaw: 0,
+      pitch: 0,
+      ads: true,
+      heavy: false,
+      shotServerTime: Date.now(),
+    }));
+    await new Promise((r) => setTimeout(r, 120));
+    const hitsFromAlpha = a.packets.filter((p) => p.type === 's:hit' && p.shooterId === welcomeA.playerId);
+    expect(hitsFromAlpha.length).toBe(1);
 
     a.ws.close();
     b.ws.close();

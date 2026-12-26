@@ -83,6 +83,11 @@ export class EntityManager {
   private bus: EventBus;
   private mode: GameMode = 'tdm';
   private difficulty: Difficulty = 'normal';
+  private tmpOrigin = new THREE.Vector3();
+  private tmpDir = new THREE.Vector3();
+  private tmpEnd = new THREE.Vector3();
+  private tmpToBot = new THREE.Vector3();
+  private tmpHitPt = new THREE.Vector3();
 
   constructor(
     arena: ArenaBlueprint,
@@ -350,19 +355,19 @@ export class EntityManager {
     debris: DebrisPhysics,
     vfx: CombatVFX,
   ): void {
-    const origin = new THREE.Vector3(
+    const origin = this.tmpOrigin.set(
       bot.state.pos.x,
       bot.state.pos.y + bot.state.eyeHeight - 0.12,
       bot.state.pos.z,
     );
-    const dir = new THREE.Vector3(aimDir.x, aimDir.y, aimDir.z).normalize();
+    const dir = this.tmpDir.set(aimDir.x, aimDir.y, aimDir.z).normalize();
     const wStats = WEAPON_STATS[bot.weaponId];
     const maxRange = bot.weaponId === 'sword' ? 3.2 : 52;
     const wallHit = world.raycast(origin, dir, maxRange);
     let bestDist = wallHit ? wallHit.distance : maxRange;
     let endPoint = wallHit
-      ? new THREE.Vector3(wallHit.point.x, wallHit.point.y, wallHit.point.z)
-      : origin.clone().addScaledVector(dir, maxRange);
+      ? this.tmpEnd.set(wallHit.point.x, wallHit.point.y, wallHit.point.z)
+      : this.tmpEnd.copy(origin).addScaledVector(dir, maxRange);
 
     const botDmg = Math.max(
       9,
@@ -400,7 +405,7 @@ export class EntityManager {
     const tracerCol = bot.team === 'red' ? 0xff7300 : 0x00f2fe;
     vfx.flashMuzzle(muzzlePos, tracerCol, dir);
     vfx.spawnTracer(muzzlePos, endPoint, tracerCol, 0.085);
-    this.bus.emit('shot', { weaponId: bot.weaponId, isPlayer: false, overclock: false });
+    this.bus.emit('shot', { weaponId: bot.weaponId, isPlayer: false });
 
     if (hitPlayer) {
       this.damagePlayer(botDmg, bot, debris);
@@ -430,8 +435,8 @@ export class EntityManager {
     const wallHit = world.raycast(origin, dir, maxDist);
     let bestDist = wallHit ? wallHit.distance : maxDist;
     let endPoint = wallHit
-      ? new THREE.Vector3(wallHit.point.x, wallHit.point.y, wallHit.point.z)
-      : origin.clone().addScaledVector(dir, maxDist);
+      ? this.tmpEnd.set(wallHit.point.x, wallHit.point.y, wallHit.point.z)
+      : this.tmpEnd.copy(origin).addScaledVector(dir, maxDist);
 
     let hitBot: BotEntity | null = null;
     let headshot = false;
@@ -506,7 +511,7 @@ export class EntityManager {
       if (!bot.alive) continue;
       if (!ffa && bot.team === this.player.team) continue;
 
-      const toBot = new THREE.Vector3(
+      const toBot = this.tmpToBot.set(
         bot.state.pos.x - eyeOrigin.x,
         bot.state.pos.y + 1.0 - eyeOrigin.y,
         bot.state.pos.z - eyeOrigin.z,
@@ -518,7 +523,7 @@ export class EntityManager {
 
       hitAny = true;
       const prevHp = bot.hp;
-      const hitPt = new THREE.Vector3(bot.state.pos.x, bot.state.pos.y + 1.2, bot.state.pos.z);
+      const hitPt = this.tmpHitPt.set(bot.state.pos.x, bot.state.pos.y + 1.2, bot.state.pos.z);
       vfx.spawnImpactSparks(hitPt, 0xffd029, 10);
       const killed = this.damageBot(
         bot,

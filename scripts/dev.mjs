@@ -1,17 +1,16 @@
 import { spawn } from 'node:child_process';
+import { resolve } from 'node:path';
 
-const isWin = process.platform === 'win32';
-const npmCmd = isWin ? 'npm.cmd' : 'npm';
+const tsxCli = resolve(process.cwd(), 'node_modules/tsx/dist/cli.mjs');
+const viteCli = resolve(process.cwd(), 'node_modules/vite/bin/vite.js');
 
-const serverProc = spawn(npmCmd, ['run', 'dev:server'], {
+const serverProc = spawn(process.execPath, [tsxCli, 'watch', 'server/index.ts'], {
   stdio: 'inherit',
-  shell: isWin,
   env: { ...process.env, PORT: process.env.PORT ?? '8080' },
 });
 
-const clientProc = spawn(npmCmd, ['run', 'dev:client'], {
+const clientProc = spawn(process.execPath, [viteCli, '--port', '5173'], {
   stdio: 'inherit',
-  shell: isWin,
   env: { ...process.env },
 });
 

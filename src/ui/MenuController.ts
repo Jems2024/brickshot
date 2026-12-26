@@ -464,7 +464,7 @@ export class MenuController {
             <div class="stat-box"><div class="stat-num">${summary.kills}</div><div class="stat-lbl">BAJAS</div></div>
             <div class="stat-box"><div class="stat-num">${summary.deaths}</div><div class="stat-lbl">MUERTES</div></div>
             <div class="stat-box"><div class="stat-num">${summary.cubesCollected}</div><div class="stat-lbl">CUBOS</div></div>
-            <div class="stat-box"><div class="stat-num">${summary.snapReloads}</div><div class="stat-lbl">SNAPS</div></div>
+            <div class="stat-box"><div class="stat-num">${summary.maxStreak}</div><div class="stat-lbl">RACHA MÁX</div></div>
           </div>
 
           <div class="cta-row">

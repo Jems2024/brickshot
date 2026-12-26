@@ -5,7 +5,7 @@ import { EventBus } from '../core/EventBus.ts';
 import type {
   PlasticColorName,
   ReloadHudState,
-  SnapReloadPhase,
+  ReloadPhase,
   WeaponEvolutionLevel,
   WeaponHudSlot,
   WeaponId,
@@ -24,16 +24,12 @@ export const WEAPON_ORDER: WeaponId[] = ['pistol', 'blaster', 'rifle', 'sword'];
 export interface WeaponRuntimeState {
   id: WeaponId;
   ammo: number;
-  overclockCharges: number;
 }
 
-export interface SnapReloadState {
-  phase: SnapReloadPhase;
+export interface ClassicReloadState {
+  phase: ReloadPhase;
   elapsed: number;
   duration: number;
-  attempted: boolean;
-  feedback: 'none' | 'perfect' | 'jammed';
-  feedbackTimer: number;
 }
 
 export interface FireResult {
@@ -41,30 +37,29 @@ export interface FireResult {
   weaponId: WeaponId;
   isMelee: boolean;
   isHeavy: boolean;
-  overclock: boolean;
   damage: number;
   headshotMult: number;
   pellets: number;
   spreadDeg: number;
   range: number;
-  muzzleWorld: THREE.Vector3;
+  muzzleLocalVm: THREE.Vector3;
   tracerColor: number;
 }
 
 export interface EjectEvent {
-  positionWorld: THREE.Vector3;
+  positionLocalVm: THREE.Vector3;
   color: PlasticColorName;
 }
 
 export class WeaponSystem {
   readonly viewModelRoot = new THREE.Group();
   readonly weaponMount = new THREE.Group();
+  readonly hands: FirstPersonHands | null = null;
 
   private bus: EventBus;
   private models = new Map<WeaponId, BuiltBrickModel>();
   private states = new Map<WeaponId, WeaponRuntimeState>();
   private animator = new SpringAnimator();
-  private hands: FirstPersonHands | null = null;
 
   private activeId: WeaponId = 'pistol';
   private cubes = 0;
@@ -78,21 +73,19 @@ export class WeaponSystem {
   private inspectElapsed = 0;
   private meleeSwingElapsed = -1;
   private meleeHeavy = false;
-  private snapReloadCount = 0;
   private lastFireHeld = false;
   private lastRightHeld = false;
 
-  private reload: SnapReloadState = {
+  private reload: ClassicReloadState = {
     phase: 'idle',
     elapsed: 0,
-    duration: 1.5,
-    attempted: false,
-    feedback: 'none',
-    feedbackTimer: 0,
+    duration: 1.55,
   };
 
   private pendingEject: EjectEvent | null = null;
   private ejectFiredForReload = false;
+  private magInFiredForReload = false;
+  private scratchMuzzle = new THREE.Vector3();
 
   constructor(brickBuilder: BrickBuilder, bus: EventBus, palette?: PlasticPalette) {
     this.bus = bus;
@@ -110,12 +103,8 @@ export class WeaponSystem {
       this.models.set(id, model);
       this.weaponMount.add(model.root);
 
-      const eff = getEffectiveStats(id, 1, false);
-      this.states.set(id, {
-        id,
-        ammo: eff.magSize,
-        overclockCharges: 0,
-      });
+      const eff = getEffectiveStats(id, 1);
+      this.states.set(id, { id, ammo: eff.magSize });
     }
 
     const activeBp = WEAPON_BLUEPRINTS[this.activeId];
@@ -143,12 +132,13 @@ export class WeaponSystem {
     return this.cubes;
   }
 
-  getSnapReloadCount(): number {
-    return this.snapReloadCount;
-  }
-
   getAdsBlend(): number {
     return this.adsBlend;
+  }
+
+  getReticleOpacity(id: WeaponId = this.activeId): number {
+    const mats = this.models.get(id)?.reticleMaterials;
+    return mats && mats.length > 0 ? mats[0].opacity : 0;
   }
 
   consumeEjectEvent(): EjectEvent | null {
@@ -160,27 +150,21 @@ export class WeaponSystem {
   resetForNewMatch(): void {
     this.cubes = 0;
     this.evolution = 1;
-    this.snapReloadCount = 0;
     this.fireCooldown = 0;
     this.adsBlend = 0;
     this.inspectActive = false;
     this.meleeSwingElapsed = -1;
-    this.switchDip = 0.65;
-    this.reload = {
-      phase: 'idle',
-      elapsed: 0,
-      duration: 1.5,
-      attempted: false,
-      feedback: 'none',
-      feedbackTimer: 0,
-    };
+    this.switchDip = 0.6;
+    this.reload = { phase: 'idle', elapsed: 0, duration: 1.55 };
+    this.ejectFiredForReload = false;
+    this.magInFiredForReload = false;
 
     for (const id of WEAPON_ORDER) {
       const model = this.models.get(id)!;
       model.parts.evo2.visible = false;
       model.parts.evo3.visible = false;
-      const eff = getEffectiveStats(id, 1, false);
-      this.states.set(id, { id, ammo: eff.magSize, overclockCharges: 0 });
+      const eff = getEffectiveStats(id, 1);
+      this.states.set(id, { id, ammo: eff.magSize });
     }
     this.switchWeapon('pistol');
   }
@@ -202,7 +186,6 @@ export class WeaponSystem {
     this.meleeSwingElapsed = -1;
     this.reload.phase = 'idle';
     this.reload.elapsed = 0;
-    this.reload.attempted = false;
     return true;
   }
 
@@ -219,10 +202,10 @@ export class WeaponSystem {
         model.parts.evo2.visible = next >= 2;
         model.parts.evo3.visible = next >= 3;
         const st = this.states.get(id)!;
-        const eff = getEffectiveStats(id, next, false);
+        const eff = getEffectiveStats(id, next);
         st.ammo = eff.magSize;
       }
-      this.animator.addSnapPunch();
+      this.animator.addEvoPunch();
       this.bus.emit('weaponEvolve', {
         weaponId: this.activeId,
         level: next,
@@ -242,61 +225,32 @@ export class WeaponSystem {
     this.inspectElapsed = 0;
   }
 
-  /** Starts a Snap Reload or resolves the active-reload snap attempt. */
-  triggerReloadOrSnap(): 'started' | 'perfect' | 'jammed' | 'ignored' {
+  /** Starts a classic magazine reload (no active-reload minigame). */
+  triggerReload(): 'started' | 'ignored' {
     const base = WEAPON_STATS[this.activeId];
+    if (base.isMelee || this.reload.phase !== 'idle') return 'ignored';
     const st = this.states.get(this.activeId)!;
-    const eff = getEffectiveStats(this.activeId, this.evolution, false);
+    const eff = getEffectiveStats(this.activeId, this.evolution);
+    if (st.ammo >= eff.magSize) return 'ignored';
 
-    if (this.reload.phase === 'idle') {
-      if (!base.isMelee && st.ammo >= eff.magSize) return 'ignored';
-      if (base.isMelee && st.overclockCharges >= 3) return 'ignored';
-
-      this.inspectActive = false;
-      this.reload.phase = 'disassembling';
-      this.reload.elapsed = 0;
-      this.reload.duration = base.reloadSec;
-      this.reload.attempted = false;
-      this.ejectFiredForReload = false;
-      this.bus.emit('reloadStart', { weaponId: this.activeId });
-      return 'started';
-    }
-
-    if (this.reload.attempted) return 'ignored';
-
-    const progress = this.reload.elapsed / this.reload.duration;
-    // Ignore accidental instant double-tap during the first 12%.
-    if (progress < 0.12) return 'ignored';
-
-    this.reload.attempted = true;
-    if (progress >= base.snapWindowStart && progress <= base.snapWindowEnd) {
-      // PERFECT ¡SNAP! Halves remaining reload time and grants Overclock charges!
-      this.reload.feedback = 'perfect';
-      this.reload.feedbackTimer = 1.25;
-      this.reload.phase = 'finishing';
-      this.reload.duration = Math.max(0.25, this.reload.elapsed + (this.reload.duration - this.reload.elapsed) * 0.2);
-      st.overclockCharges = base.isMelee ? 3 : Math.min(eff.magSize, Math.max(4, Math.ceil(eff.magSize * 0.35)));
-      this.snapReloadCount++;
-      this.animator.addSnapPunch();
-      this.bus.emit('reloadSnap', { weaponId: this.activeId, result: 'perfect' });
-      return 'perfect';
-    }
-
-    // Missed snap window -> brief jam penalty.
-    this.reload.feedback = 'jammed';
-    this.reload.feedbackTimer = 0.9;
-    this.reload.phase = 'jammed';
-    this.reload.duration += 0.42;
-    this.bus.emit('reloadSnap', { weaponId: this.activeId, result: 'jammed' });
-    return 'jammed';
+    this.inspectActive = false;
+    this.reload.phase = 'reloading';
+    this.reload.elapsed = 0;
+    this.reload.duration = base.reloadSec;
+    this.ejectFiredForReload = false;
+    this.magInFiredForReload = false;
+    this.bus.emit('reloadStart', { weaponId: this.activeId });
+    return 'started';
   }
 
-  getMuzzleWorldPosition(): THREE.Vector3 {
+  /** Returns muzzle position in viewmodel-camera local space (transformed to world by GameEngine). */
+  getMuzzleLocalVmPosition(): THREE.Vector3 {
     const bp = WEAPON_BLUEPRINTS[this.activeId];
     const model = this.models.get(this.activeId)!;
-    const v = new THREE.Vector3(bp.muzzleLocal.x, bp.muzzleLocal.y, bp.muzzleLocal.z);
-    model.root.localToWorld(v);
-    return v;
+    this.viewModelRoot.updateMatrixWorld(true);
+    this.scratchMuzzle.set(bp.muzzleLocal.x, bp.muzzleLocal.y, bp.muzzleLocal.z);
+    model.root.localToWorld(this.scratchMuzzle);
+    return this.scratchMuzzle;
   }
 
   update(
@@ -321,11 +275,6 @@ export class WeaponSystem {
       this.switchWeapon(opts.switchTo);
     }
 
-    if (this.reload.feedbackTimer > 0) {
-      this.reload.feedbackTimer = Math.max(0, this.reload.feedbackTimer - dt);
-      if (this.reload.feedbackTimer === 0) this.reload.feedback = 'none';
-    }
-
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     this.switchDip = Math.max(0, this.switchDip - dt * 4.5);
     this.evoPopScale = THREE.MathUtils.lerp(this.evoPopScale, 1.0, Math.min(1, dt * 11));
@@ -334,56 +283,41 @@ export class WeaponSystem {
     const base = WEAPON_STATS[this.activeId];
     const st = this.states.get(this.activeId)!;
 
-    // Reload / Snap progression.
     if (opts.alive && opts.reloadPressed) {
-      this.triggerReloadOrSnap();
+      this.triggerReload();
     }
 
     const fireJustPressed = opts.fireHeld && !this.lastFireHeld;
     const rightJustPressed = opts.adsHeld && !this.lastRightHeld;
 
-    // Clicking Left Mouse during the active reload window also triggers ¡SNAP!
-    if (
-      opts.alive &&
-      fireJustPressed &&
-      this.reload.phase !== 'idle' &&
-      !this.reload.attempted &&
-      this.reload.elapsed / this.reload.duration >= 0.14
-    ) {
-      this.triggerReloadOrSnap();
-    }
-
-    if (this.reload.phase !== 'idle') {
+    // Classic reload timeline: eject spent block (0.26) -> snap fresh block in (0.72) -> finish (1.0).
+    if (this.reload.phase === 'reloading') {
       this.reload.elapsed += dt;
       const p = this.reload.elapsed / this.reload.duration;
 
-      if (!this.ejectFiredForReload && p >= 0.24 && !bp.isMelee) {
+      if (!this.ejectFiredForReload && p >= 0.26 && !bp.isMelee) {
         this.ejectFiredForReload = true;
+        this.viewModelRoot.updateMatrixWorld(true);
         const pos = new THREE.Vector3(bp.ejectLocal.x, bp.ejectLocal.y, bp.ejectLocal.z);
         this.models.get(this.activeId)!.root.localToWorld(pos);
         const ejectColor: PlasticColorName =
           bp.id === 'pistol' ? 'cyan' : bp.id === 'blaster' ? 'energyGold' : 'purple';
-        this.pendingEject = { positionWorld: pos, color: ejectColor };
+        this.pendingEject = { positionLocalVm: pos, color: ejectColor };
       }
 
-      if (this.reload.phase !== 'jammed' && this.reload.phase !== 'finishing') {
-        if (p >= base.snapWindowStart && p <= base.snapWindowEnd) {
-          this.reload.phase = 'snapWindow';
-        } else if (p > base.snapWindowEnd) {
-          this.reload.phase = 'finishing';
-        }
+      if (!this.magInFiredForReload && p >= 0.72 && !bp.isMelee) {
+        this.magInFiredForReload = true;
+        this.bus.emit('reloadMagIn', { weaponId: this.activeId });
       }
 
       if (p >= 1.0) {
-        const eff = getEffectiveStats(this.activeId, this.evolution, false);
-        const hadOverclock = st.overclockCharges > 0;
+        const eff = getEffectiveStats(this.activeId, this.evolution);
         if (!base.isMelee) {
           st.ammo = eff.magSize;
         }
         this.reload.phase = 'idle';
         this.reload.elapsed = 0;
-        this.reload.attempted = false;
-        this.bus.emit('reloadComplete', { weaponId: this.activeId, overclock: hadOverclock });
+        this.bus.emit('reloadComplete', { weaponId: this.activeId });
       }
     }
 
@@ -422,9 +356,7 @@ export class WeaponSystem {
 
       if (bp.isMelee && (wantFire || wantHeavyMelee)) {
         const isHeavy = wantHeavyMelee;
-        const oc = st.overclockCharges > 0;
-        if (oc) st.overclockCharges--;
-        const eff = getEffectiveStats(this.activeId, this.evolution, oc);
+        const eff = getEffectiveStats(this.activeId, this.evolution);
 
         this.meleeSwingElapsed = 0;
         this.meleeHeavy = isHeavy;
@@ -436,22 +368,18 @@ export class WeaponSystem {
           weaponId: this.activeId,
           isMelee: true,
           isHeavy,
-          overclock: oc,
-          damage: isHeavy ? Math.round((base.heavyDamage ?? 110) * (this.evolution === 3 ? 1.24 : this.evolution === 2 ? 1.12 : 1) * (oc ? 1.45 : 1)) : eff.damage,
+          damage: isHeavy ? Math.round((base.heavyDamage ?? 110) * (this.evolution === 3 ? 1.24 : this.evolution === 2 ? 1.12 : 1)) : eff.damage,
           headshotMult: base.headshotMult,
           pellets: 1,
           spreadDeg: 0,
           range: isHeavy ? (base.heavyRange ?? 4.1) + (this.evolution - 1) * 0.45 : eff.reach,
-          muzzleWorld: this.getMuzzleWorldPosition(),
-          tracerColor: oc ? 0xffd029 : base.tracerColor,
+          muzzleLocalVm: this.getMuzzleLocalVmPosition().clone(),
+          tracerColor: base.tracerColor,
         };
       } else if (!bp.isMelee && wantFire) {
         if (st.ammo > 0) {
-          const oc = st.overclockCharges > 0;
-          if (oc) st.overclockCharges--;
           st.ammo--;
-
-          const eff = getEffectiveStats(this.activeId, this.evolution, oc);
+          const eff = getEffectiveStats(this.activeId, this.evolution);
           this.fireCooldown = eff.fireIntervalSec;
           const recoilScale = (this.adsBlend > 0.5 ? 0.58 : 1.0) * eff.recoilMult;
           this.animator.addRecoil(
@@ -465,17 +393,16 @@ export class WeaponSystem {
             weaponId: this.activeId,
             isMelee: false,
             isHeavy: false,
-            overclock: oc,
             damage: eff.damage,
             headshotMult: base.headshotMult,
             pellets: base.pellets,
             spreadDeg: THREE.MathUtils.lerp(base.hipSpreadDeg, base.adsSpreadDeg, this.adsBlend),
             range: base.range,
-            muzzleWorld: this.getMuzzleWorldPosition(),
-            tracerColor: oc ? 0xffd029 : this.evolution === 3 ? 0x22e8ff : base.tracerColor,
+            muzzleLocalVm: this.getMuzzleLocalVmPosition().clone(),
+            tracerColor: this.evolution === 3 ? 0x22e8ff : base.tracerColor,
           };
         } else {
-          this.triggerReloadOrSnap();
+          this.triggerReload();
         }
       }
     }
@@ -485,6 +412,8 @@ export class WeaponSystem {
 
     const swingDur = this.meleeHeavy ? 0.42 : 0.28;
     const activeModel = this.models.get(this.activeId)!;
+    const reloadProgress = this.reload.phase === 'idle' ? 0 : Math.min(1, this.reload.elapsed / this.reload.duration);
+
     this.animator.update(this.weaponMount, {
       dt,
       time,
@@ -499,7 +428,7 @@ export class WeaponSystem {
       yawDelta: opts.yawDelta,
       pitchDelta: opts.pitchDelta,
       reloadPhase: this.reload.phase,
-      reloadProgress: this.reload.phase === 'idle' ? 0 : Math.min(1, this.reload.elapsed / this.reload.duration),
+      reloadProgress,
       inspectActive: this.inspectActive,
       inspectProgress: Math.min(1, this.inspectElapsed / 2.2),
       meleeSwingProgress: this.meleeSwingElapsed >= 0 ? Math.min(1, this.meleeSwingElapsed / swingDur) : 0,
@@ -508,11 +437,17 @@ export class WeaponSystem {
       evoPopScale: this.evoPopScale,
     });
 
+    // Smoothly fade floating cyan ADS holographic reticle (0 in hip-fire -> 0.95 in ADS).
+    const retOpacity = THREE.MathUtils.clamp((this.adsBlend - 0.15) / 0.65, 0, 1) * 0.95;
+    for (const m of activeModel.reticleMaterials) {
+      m.opacity = retOpacity;
+    }
+
     this.hands?.update(
       bp,
       activeModel.parts,
       this.reload.phase,
-      this.reload.phase === 'idle' ? 0 : Math.min(1, this.reload.elapsed / this.reload.duration),
+      reloadProgress,
       this.adsBlend,
       this.inspectActive,
     );
@@ -521,15 +456,9 @@ export class WeaponSystem {
   }
 
   getReloadHudState(): ReloadHudState {
-    const base = WEAPON_STATS[this.activeId];
     return {
       active: this.reload.phase !== 'idle',
-      phase: this.reload.phase,
       progress: this.reload.phase === 'idle' ? 0 : Math.min(1, this.reload.elapsed / this.reload.duration),
-      windowStart: base.snapWindowStart,
-      windowEnd: base.snapWindowEnd,
-      feedback: this.reload.feedback,
-      feedbackTimer: this.reload.feedbackTimer,
     };
   }
 
@@ -537,7 +466,7 @@ export class WeaponSystem {
     return WEAPON_ORDER.map((id) => {
       const bp = WEAPON_BLUEPRINTS[id];
       const st = this.states.get(id)!;
-      const eff = getEffectiveStats(id, this.evolution, false);
+      const eff = getEffectiveStats(id, this.evolution);
       return {
         id,
         label: bp.displayName,
@@ -545,7 +474,6 @@ export class WeaponSystem {
         ammo: st.ammo,
         maxAmmo: eff.magSize,
         evolution: this.evolution,
-        overclock: st.overclockCharges,
       };
     });
   }

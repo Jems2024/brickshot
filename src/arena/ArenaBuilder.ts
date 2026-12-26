@@ -28,13 +28,21 @@ export class ArenaBuilder {
   private dummy = new THREE.Object3D();
   private geomFactory: BrickGeometryFactory;
   private palette: PlasticPalette;
+  private built = false;
+  private ownedResources: { dispose: () => void }[] = [];
 
   constructor(geomFactory: BrickGeometryFactory, palette: PlasticPalette) {
     this.geomFactory = geomFactory;
     this.palette = palette;
   }
 
+  /** Builds the static arena once; subsequent calls just reset destructible bricks cleanly. */
   build(blueprint: ArenaBlueprint, world: WorldCollider): void {
+    if (this.built) {
+      this.resetDestructibles(blueprint, world);
+      return;
+    }
+    this.built = true;
     this.root.clear();
     this.drones.length = 0;
     world.clear();
@@ -163,8 +171,9 @@ export class ArenaBuilder {
       this.root.add(nMesh);
     }
 
-    // Towering cyberpunk skyscrapers + instanced glowing windows & neon signs.
+    // Towering cyberpunk skyscrapers + instanced glowing windows, neon signs & overhead cables.
     this.addSkyscrapers(blueprint.skyscrapers, flatBoxGeom);
+    this.addUtilityCables(blueprint.halfSize);
 
     // Ambient flying quad-rotor cyberpunk drones.
     this.addDrones();
@@ -209,6 +218,45 @@ export class ArenaBuilder {
       this.destructibleMesh = dMesh;
       this.root.add(dMesh);
     }
+  }
+
+  /** Resets destructible brick visuals & colliders without reallocating the arena or leaking VRAM. */
+  resetDestructibles(blueprint: ArenaBlueprint, world: WorldCollider): void {
+    world.resetDestructibles();
+    if (!this.destructibleMesh) return;
+    const dBlocks = blueprint.destructibleBlocks;
+    for (let idx = 0; idx < dBlocks.length; idx++) {
+      const b = dBlocks[idx];
+      const half = b.size * 0.5;
+      this.dummy.position.set(b.x, b.y + half, b.z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.setScalar(b.size);
+      this.dummy.updateMatrix();
+      this.destructibleMesh.setMatrixAt(idx, this.dummy.matrix);
+    }
+    this.destructibleMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  dispose(): void {
+    for (const r of this.ownedResources) r.dispose();
+    this.ownedResources.length = 0;
+    this.root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const m = obj as THREE.Mesh;
+        const mat = m.material;
+        if (Array.isArray(mat)) {
+          for (const entry of mat) {
+            if ('map' in entry && entry.map && typeof (entry.map as THREE.Texture).dispose === 'function') {
+              (entry.map as THREE.Texture).dispose();
+            }
+          }
+        }
+      }
+    });
+    this.root.clear();
+    this.destructibleMesh = null;
+    this.drones.length = 0;
+    this.built = false;
   }
 
   update(dt: number, time: number): void {
@@ -457,7 +505,7 @@ export class ArenaBuilder {
         // Dark wet slate-asphalt baseplate tiles.
         cctx.fillStyle = '#252f3d';
         cctx.fillRect(0, 0, res, res);
-        rctx.fillStyle = '#8b8b8b'; // moderate dampness
+        rctx.fillStyle = '#a8a8a8'; // crisp contrast against mirror-wet puddles
         rctx.fillRect(0, 0, res, res);
         bctx.fillStyle = '#808080';
         bctx.fillRect(0, 0, res, res);
@@ -545,12 +593,12 @@ export class ArenaBuilder {
         map: colorTex,
         roughnessMap: roughTex,
         bumpMap: bumpTex,
-        bumpScale: 0.022,
-        roughness: 0.92,
-        metalness: 0.24,
-        clearcoat: 0.94,
-        clearcoatRoughness: 0.08,
-        envMapIntensity: 1.65,
+        bumpScale: 0.028,
+        roughness: 0.94,
+        metalness: 0.28,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        envMapIntensity: 1.85,
       });
     } else {
       floorMat = new THREE.MeshPhysicalMaterial({
@@ -574,6 +622,34 @@ export class ArenaBuilder {
     outerFloor.rotation.x = -Math.PI / 2;
     outerFloor.position.y = -0.18;
     this.root.add(outerFloor);
+  }
+
+  private addUtilityCables(halfSize: number): void {
+    const spans: [number, number, number, number, number, number][] = [
+      [-halfSize, 10.5, -10, halfSize, 11.2, -7],
+      [-halfSize, 9.8, -11, halfSize, 10.4, -8],
+      [-halfSize, 11.0, 9, halfSize, 10.2, 6],
+      [-8, 11.5, -halfSize, -4, 10.8, halfSize],
+      [7, 10.6, -halfSize, 10, 11.4, halfSize],
+    ];
+    const verts: number[] = [];
+    const segs = 12;
+    for (const [x1, y1, z1, x2, y2, z2] of spans) {
+      for (let i = 0; i < segs; i++) {
+        const t0 = i / segs;
+        const t1 = (i + 1) / segs;
+        const sag0 = Math.sin(t0 * Math.PI) * 1.45;
+        const sag1 = Math.sin(t1 * Math.PI) * 1.45;
+        verts.push(
+          x1 + (x2 - x1) * t0, y1 + (y2 - y1) * t0 - sag0, z1 + (z2 - z1) * t0,
+          x1 + (x2 - x1) * t1, y1 + (y2 - y1) * t1 - sag1, z1 + (z2 - z1) * t1,
+        );
+      }
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    const mat = new THREE.LineBasicMaterial({ color: 0x151b26, transparent: true, opacity: 0.85 });
+    this.root.add(new THREE.LineSegments(geom, mat));
   }
 
   private addSkyAndLighting(): void {
@@ -631,8 +707,8 @@ export class ArenaBuilder {
     const hemi = new THREE.HemisphereLight(0x818cf8, 0x1a1526, 0.9);
     this.root.add(hemi);
 
-    // Warm fiery sunset key light casting sharp shadows across the wet arena.
-    const sun = new THREE.DirectionalLight(0xff9d5c, 2.6);
+    // Warm fiery sunset key light casting sharp shadows across the wet arena (2 global lights total).
+    const sun = new THREE.DirectionalLight(0xff9d5c, 2.75);
     sun.position.set(-26, 20, 20);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
@@ -645,15 +721,5 @@ export class ArenaBuilder {
     sun.shadow.camera.bottom = -26;
     sun.shadow.bias = -0.0005;
     this.root.add(sun);
-
-    // Cool cyberpunk cyan rim fill separating dark gunmetal armor & beveled edges.
-    const cyanRim = new THREE.DirectionalLight(0x22d3ee, 1.15);
-    cyanRim.position.set(24, 20, -22);
-    this.root.add(cyanRim);
-
-    // Subtle magenta neon bounce light.
-    const magentaRim = new THREE.DirectionalLight(0xd946ef, 0.5);
-    magentaRim.position.set(0, 14, -30);
-    this.root.add(magentaRim);
   }
 }

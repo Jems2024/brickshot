@@ -24,22 +24,27 @@ function lerpAngle(a: number, b: number, t: number): number {
 }
 
 /**
- * Renders remote human players and server-side bots smoothly using a 100 ms
- * entity interpolation snapshot buffer.
+ * Renders remote human players and server-side bots smoothly using a serverTime-indexed
+ * 100 ms interpolation buffer with bounded 100 ms extrapolation under packet jitter.
  */
 export class RemoteCombatants {
   readonly root = new THREE.Group();
   private entries = new Map<string, RemoteEntry>();
   private brickBuilder: BrickBuilder;
   private palette: PlasticPalette;
+  private scratchPos: Vec3 = { x: 0, y: 0, z: 0 };
 
   constructor(brickBuilder: BrickBuilder, palette: PlasticPalette) {
     this.brickBuilder = brickBuilder;
     this.palette = palette;
   }
 
-  pushSnapshot(players: NetCombatantSnapshot[], localId: string, debris: DebrisPhysics): void {
-    const now = performance.now();
+  pushSnapshot(
+    players: NetCombatantSnapshot[],
+    localId: string,
+    debris: DebrisPhysics,
+    serverTimeMs: number,
+  ): void {
     const seen = new Set<string>();
 
     for (const p of players) {
@@ -82,8 +87,11 @@ export class RemoteCombatants {
       entry.mesh.root.visible = p.alive;
       entry.mesh.setEvolutionVisual(p.evolution);
 
-      entry.buffer.push({ time: now, state: p });
-      while (entry.buffer.length > 8) entry.buffer.shift();
+      const last = entry.buffer[entry.buffer.length - 1];
+      if (!last || serverTimeMs >= last.time) {
+        entry.buffer.push({ time: serverTimeMs, state: p });
+        while (entry.buffer.length > 10) entry.buffer.shift();
+      }
     }
 
     for (const [id, entry] of this.entries) {
@@ -95,33 +103,44 @@ export class RemoteCombatants {
     }
   }
 
-  update(dt: number): void {
-    const renderTime = performance.now() - NET_CONFIG.INTERPOLATION_DELAY_MS;
+  update(dt: number, estimatedServerTimeMs: number): void {
+    const renderTime = estimatedServerTimeMs - NET_CONFIG.INTERPOLATION_DELAY_MS;
 
     for (const entry of this.entries.values()) {
       entry.recentlyHitTimer = Math.max(0, entry.recentlyHitTimer - dt);
-      if (!entry.latest.alive || entry.buffer.length === 0) continue;
+      const buf = entry.buffer;
+      if (!entry.latest.alive || buf.length === 0) continue;
 
-      let older = entry.buffer[0];
-      let newer = entry.buffer[entry.buffer.length - 1];
-      for (let i = 0; i < entry.buffer.length - 1; i++) {
-        if (entry.buffer[i].time <= renderTime && entry.buffer[i + 1].time >= renderTime) {
-          older = entry.buffer[i];
-          newer = entry.buffer[i + 1];
+      const last = buf[buf.length - 1];
+      if (renderTime >= last.time) {
+        // Bounded velocity extrapolation (up to 100 ms) so jitter doesn't freeze rivals.
+        const extSec = Math.min(0.1, Math.max(0, (renderTime - last.time) / 1000));
+        this.scratchPos.x = last.state.pos.x + last.state.vel.x * extSec;
+        this.scratchPos.y = last.state.pos.y + last.state.vel.y * extSec;
+        this.scratchPos.z = last.state.pos.z + last.state.vel.z * extSec;
+        const speed = Math.hypot(last.state.vel.x, last.state.vel.z);
+        entry.mesh.updateVisual(dt, this.scratchPos, last.state.yaw, speed);
+        continue;
+      }
+
+      let older = buf[0];
+      let newer = last;
+      for (let i = 0; i < buf.length - 1; i++) {
+        if (buf[i].time <= renderTime && buf[i + 1].time >= renderTime) {
+          older = buf[i];
+          newer = buf[i + 1];
           break;
         }
       }
 
       const span = Math.max(1, newer.time - older.time);
       const t = Math.max(0, Math.min(1, (renderTime - older.time) / span));
-      const pos: Vec3 = {
-        x: older.state.pos.x + (newer.state.pos.x - older.state.pos.x) * t,
-        y: older.state.pos.y + (newer.state.pos.y - older.state.pos.y) * t,
-        z: older.state.pos.z + (newer.state.pos.z - older.state.pos.z) * t,
-      };
+      this.scratchPos.x = older.state.pos.x + (newer.state.pos.x - older.state.pos.x) * t;
+      this.scratchPos.y = older.state.pos.y + (newer.state.pos.y - older.state.pos.y) * t;
+      this.scratchPos.z = older.state.pos.z + (newer.state.pos.z - older.state.pos.z) * t;
       const yaw = lerpAngle(older.state.yaw, newer.state.yaw, t);
       const speed = Math.hypot(newer.state.vel.x, newer.state.vel.z);
-      entry.mesh.updateVisual(dt, pos, yaw, speed);
+      entry.mesh.updateVisual(dt, this.scratchPos, yaw, speed);
     }
   }
 

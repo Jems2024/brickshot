@@ -1,7 +1,7 @@
 import type { PlasticColorName, TeamId, Vec3, WeaponEvolutionLevel, WeaponId } from './Types.ts';
 
 export interface GameEvents {
-  shot: { weaponId: WeaponId; isPlayer: boolean; overclock: boolean };
+  shot: { weaponId: WeaponId; isPlayer: boolean };
   hit: { headshot: boolean; kill: boolean; distance: number; cracked?: boolean; amount?: number; point?: Vec3 };
   kill: {
     killerId: string;
@@ -14,8 +14,8 @@ export interface GameEvents {
     headshot: boolean;
   };
   reloadStart: { weaponId: WeaponId };
-  reloadSnap: { weaponId: WeaponId; result: 'perfect' | 'jammed' | 'normal' };
-  reloadComplete: { weaponId: WeaponId; overclock: boolean };
+  reloadMagIn: { weaponId: WeaponId };
+  reloadComplete: { weaponId: WeaponId };
   cubePickup: { entityId: string; totalCubes: number; isPlayer: boolean };
   weaponEvolve: { weaponId: WeaponId; level: WeaponEvolutionLevel; isPlayer: boolean };
   brickBreak: { brickId: number; position: Vec3; color: PlasticColorName };

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import type { BrickPartGroup, SnapReloadPhase, WeaponId } from '../core/Types.ts';
+import type { BrickPartGroup, ReloadPhase, WeaponId } from '../core/Types.ts';
 import type { WeaponBlueprint } from './WeaponBlueprints.ts';
 
 interface Spring3 {
@@ -33,7 +33,7 @@ export interface AnimatorContext {
   adsBlend: number;
   yawDelta: number;
   pitchDelta: number;
-  reloadPhase: SnapReloadPhase;
+  reloadPhase: ReloadPhase;
   reloadProgress: number;
   inspectActive: boolean;
   inspectProgress: number;
@@ -45,9 +45,9 @@ export interface AnimatorContext {
 
 export class SpringAnimator {
   private posSpring: Spring3 = {
-    val: new THREE.Vector3(0.165, -0.145, -0.28),
+    val: new THREE.Vector3(0.145, -0.125, -0.255),
     vel: new THREE.Vector3(),
-    target: new THREE.Vector3(0.165, -0.145, -0.28),
+    target: new THREE.Vector3(0.145, -0.125, -0.255),
   };
   private rotSpring: Spring3 = {
     val: new THREE.Vector3(),
@@ -66,7 +66,6 @@ export class SpringAnimator {
   };
   private bobPhase = 0;
 
-  // Saved rest offsets for movable sub-parts.
   private sightHingeNode = new THREE.Group();
   private boundWeaponId: WeaponId | null = null;
 
@@ -74,7 +73,7 @@ export class SpringAnimator {
     this.boundWeaponId = bp.id;
     this.resetSubParts(parts);
 
-    // Mount curved yellow sight inside a hinge pivot for Weapon 2 reload flip.
+    // Mount curved yellow sight inside a hinge pivot for ARC-BLASTER classic reload flip.
     if (bp.id === 'blaster' && bp.sightHingePivot && parts.sightHinge.parent) {
       const parent = parts.sightHinge.parent;
       if (parts.sightHinge.parent !== this.sightHingeNode) {
@@ -109,10 +108,10 @@ export class SpringAnimator {
     this.kickRotSpring.vel.x -= Math.min(1.5, strength * 0.35);
   }
 
-  addSnapPunch(): void {
+  addEvoPunch(): void {
     this.kickPosSpring.vel.y += 1.1;
     this.kickPosSpring.vel.z -= 0.7;
-    this.kickRotSpring.vel.z += 2.6;
+    this.kickRotSpring.vel.z += 2.2;
   }
 
   private resetSubParts(parts: Record<BrickPartGroup, THREE.Group>): void {
@@ -131,7 +130,6 @@ export class SpringAnimator {
   update(weaponMount: THREE.Group, ctx: AnimatorContext): void {
     const {
       dt,
-      time,
       blueprint,
       parts,
       speedRatio,
@@ -155,7 +153,7 @@ export class SpringAnimator {
       this.bindBlueprint(blueprint, parts);
     }
 
-    // Target position: lerp smoothly between Hip and real-stud ADS alignment.
+    // Smooth blend between comfortable hip-fire and real-stud ADS alignment.
     const s = blueprint.scale;
     const adsPosX = -blueprint.adsSightLocal.x * s;
     const adsPosY = -blueprint.adsSightLocal.y * s;
@@ -169,107 +167,110 @@ export class SpringAnimator {
     let ry = THREE.MathUtils.lerp(blueprint.hipRot.y, blueprint.adsRot.y, adsBlend);
     let rz = THREE.MathUtils.lerp(blueprint.hipRot.z, blueprint.adsRot.z, adsBlend);
 
-    // Subtle breathing / walk bobbing (greatly dampened when aiming down studs!).
+    // Subtle breathing / walk bobbing (greatly dampened in ADS).
     if (isGrounded && speedRatio > 0.05) {
       this.bobPhase += dt * (isSprinting ? 13.5 : 8.5);
     } else {
       this.bobPhase += dt * 1.9;
     }
     const bobScale = (1 - adsBlend * 0.85) * (isGrounded ? Math.min(1, speedRatio + 0.12) : 0.2);
-    const bobAmp = isSprinting ? 0.018 : 0.008;
+    const bobAmp = isSprinting ? 0.016 : 0.0075;
     tx += Math.sin(this.bobPhase) * bobAmp * bobScale;
     ty += Math.abs(Math.cos(this.bobPhase)) * bobAmp * 1.15 * bobScale;
 
-    // Tactical Sprint cant (CoD style!).
+    // Tactical sprint cant.
     if (isSprinting && !isSliding && adsBlend < 0.2 && !inspectActive && reloadPhase === 'idle') {
       if (blueprint.isMelee) {
-        tx -= 0.05;
+        tx -= 0.045;
         ty -= 0.02;
         rx += 0.22;
         ry += 0.35;
       } else {
-        tx -= 0.065;
-        ty += 0.032;
-        tz += 0.02;
-        rx += 0.42;
-        ry += 0.38;
-        rz -= 0.24;
+        tx -= 0.055;
+        ty += 0.028;
+        tz += 0.018;
+        rx += 0.4;
+        ry += 0.36;
+        rz -= 0.22;
       }
     }
 
     // Slide tactical tilt.
     if (isSliding && adsBlend < 0.5) {
-      ty -= 0.03;
-      rz += 0.38;
-      ry += 0.1;
+      ty -= 0.025;
+      rz += 0.36;
+      ry += 0.08;
     }
 
     // Mouse inertia sway.
     const swayAmt = 1 - adsBlend * 0.72;
-    tx += THREE.MathUtils.clamp(yawDelta * 1.8, -0.045, 0.045) * swayAmt;
-    ty += THREE.MathUtils.clamp(-pitchDelta * 1.8, -0.035, 0.035) * swayAmt;
-    ry += THREE.MathUtils.clamp(yawDelta * 2.2, -0.1, 0.1) * swayAmt;
-    rx += THREE.MathUtils.clamp(pitchDelta * 1.6, -0.08, 0.08) * swayAmt;
+    tx += THREE.MathUtils.clamp(yawDelta * 1.8, -0.042, 0.042) * swayAmt;
+    ty += THREE.MathUtils.clamp(-pitchDelta * 1.8, -0.032, 0.032) * swayAmt;
+    ry += THREE.MathUtils.clamp(yawDelta * 2.2, -0.095, 0.095) * swayAmt;
+    rx += THREE.MathUtils.clamp(pitchDelta * 1.6, -0.075, 0.075) * swayAmt;
 
-    // Weapon inspection (F) rotating showcase similar to user photos.
+    // Weapon inspection (F).
     if (inspectActive) {
       const p = inspectProgress;
       const bell = Math.sin(p * Math.PI);
       tx = THREE.MathUtils.lerp(tx, 0.02, bell);
-      ty = THREE.MathUtils.lerp(ty, -0.05, bell);
-      tz = THREE.MathUtils.lerp(tz, -0.25, bell);
-      ry += Math.sin(p * Math.PI * 2) * 0.95;
-      rz += bell * 0.58;
-      rx += Math.sin(p * Math.PI) * 0.22;
+      ty = THREE.MathUtils.lerp(ty, -0.04, bell);
+      tz = THREE.MathUtils.lerp(tz, -0.24, bell);
+      ry += Math.sin(p * Math.PI * 2) * 0.9;
+      rz += bell * 0.54;
+      rx += Math.sin(p * Math.PI) * 0.2;
     }
 
-    // Melee slash arc choreography (Weapon 4).
+    // Melee slash arc choreography (BLOK-BLADE).
     if (blueprint.isMelee && meleeSwingProgress > 0) {
       const p = meleeSwingProgress;
       const slashCurve = Math.sin(p * Math.PI);
       if (meleeHeavy) {
-        tx -= slashCurve * 0.28;
-        ty += Math.sin(p * Math.PI * 2) * 0.06;
-        tz -= slashCurve * 0.16;
-        rx -= slashCurve * 1.15;
-        ry += slashCurve * 1.05;
-        rz += slashCurve * 0.95;
+        tx -= slashCurve * 0.26;
+        ty += Math.sin(p * Math.PI * 2) * 0.05;
+        tz -= slashCurve * 0.14;
+        rx -= slashCurve * 1.1;
+        ry += slashCurve * 1.0;
+        rz += slashCurve * 0.9;
       } else {
-        tx -= slashCurve * 0.34;
+        tx -= slashCurve * 0.3;
         ty -= Math.sin(p * Math.PI) * 0.04;
-        tz -= slashCurve * 0.08;
-        rx -= slashCurve * 0.52;
-        ry += slashCurve * 1.15;
-        rz += slashCurve * 0.72;
+        tz -= slashCurve * 0.07;
+        rx -= slashCurve * 0.5;
+        ry += slashCurve * 1.1;
+        rz += slashCurve * 0.68;
       }
     }
 
-    // Reload whole-weapon cant & sub-part choreography!
+    // Classic reload foreground choreography (unmistakable & readable like Reference Image 3!).
     this.resetSubParts(parts);
-    if (reloadPhase !== 'idle') {
+    if (reloadPhase === 'reloading') {
       const p = reloadProgress;
       const cant = Math.sin(Math.min(1, p) * Math.PI);
-      const jamJitter = reloadPhase === 'jammed' ? Math.sin(time * 55) * 0.035 : 0;
 
       if (blueprint.id === 'pistol') {
-        rz += cant * 0.62 + jamJitter;
-        ry += cant * 0.25;
-        ty -= cant * 0.035;
-        if (p < 0.36) {
-          const drop = p / 0.36;
-          parts.magazine.position.y = -drop * 7.5;
+        rz += cant * 0.58;
+        ry += cant * 0.34;
+        tx -= cant * 0.045;
+        ty += cant * 0.015;
+        if (p < 0.28) {
+          const drop = p / 0.28;
+          parts.magazine.position.y = -drop * 7.8;
           parts.magazine.visible = drop < 0.85;
         } else if (p < 0.72) {
-          const ins = (p - 0.36) / 0.36;
-          parts.magazine.position.y = -(1 - ins) * 6.5;
+          parts.magazine.visible = false;
+        } else if (p < 0.82) {
+          const ins = (p - 0.72) / 0.10;
+          parts.magazine.visible = true;
+          parts.magazine.position.y = -(1 - ins) * 4.5;
         } else {
-          // Rack the orange/red top slide back and slam forward!
-          const rack = Math.sin(((p - 0.72) / 0.28) * Math.PI);
+          // Firm rack of the orange/red top slide.
+          const rack = Math.sin(((p - 0.82) / 0.18) * Math.PI);
           parts.slide.position.z = rack * 1.45;
         }
       } else if (blueprint.id === 'blaster') {
-        rz += cant * 0.42 + jamJitter;
-        tx -= cant * 0.03;
+        rz += cant * 0.44;
+        tx -= cant * 0.032;
         const openAmt = p < 0.25 ? p / 0.25 : p < 0.75 ? 1 : 1 - (p - 0.75) / 0.25;
         this.sightHingeNode.rotation.x = openAmt * 1.32;
         parts.energyCore.visible = openAmt > 0.15;
@@ -279,24 +280,18 @@ export class SpringAnimator {
           parts.energyCore.rotation.y = coreCycle * Math.PI * 2;
         }
       } else if (blueprint.id === 'rifle') {
-        rz += cant * 0.36 + jamJitter;
+        rz += cant * 0.38;
         ry -= cant * 0.18;
-        ty -= cant * 0.025;
+        ty -= cant * 0.02;
         const pumpCycle = p < 0.35 ? p / 0.35 : p < 0.65 ? 1 : 1 - (p - 0.65) / 0.35;
-        parts.pump.position.z = pumpCycle * 1.65;
+        parts.pump.position.z = pumpCycle * 1.75;
         parts.pump.position.y = -pumpCycle * 0.16;
-      } else if (blueprint.id === 'sword') {
-        // Dramatic spin to tighten blocks and charge an empowered slash!
-        ry += p * Math.PI * 2;
-        rz += Math.sin(p * Math.PI) * 0.48;
-        const sep = Math.sin(p * Math.PI) * 1.05;
-        parts.bladeUpper.position.y = sep;
       }
     }
 
-    // Equip/switch vertical dip.
-    ty -= switchDip * 0.28;
-    rx -= switchDip * 0.65;
+    // Equip/switch dip.
+    ty -= switchDip * 0.26;
+    rx -= switchDip * 0.6;
 
     this.posSpring.target.set(tx, ty, tz);
     this.rotSpring.target.set(rx, ry, rz);
@@ -318,11 +313,7 @@ export class SpringAnimator {
     );
 
     // Pop animation on newly unlocked Evo Lv2 / Lv3 bricks.
-    if (parts.evo2.visible) {
-      parts.evo2.scale.setScalar(evoPopScale);
-    }
-    if (parts.evo3.visible) {
-      parts.evo3.scale.setScalar(evoPopScale);
-    }
+    if (parts.evo2.visible) parts.evo2.scale.setScalar(evoPopScale);
+    if (parts.evo3.visible) parts.evo3.scale.setScalar(evoPopScale);
   }
 }

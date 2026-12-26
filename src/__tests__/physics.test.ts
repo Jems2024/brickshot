@@ -107,18 +107,75 @@ describe('Character Physics & World Collider', () => {
     expect(state.grounded).toBe(false);
     expect(Math.hypot(state.vel.x, state.vel.z)).toBeGreaterThan(10.0);
 
-    // Contextual auto-mantle onto a 1.15m crate.
+    // Contextual safe jump-mantle onto a 1.15m crate (requires jump and completes cleanly on top).
     const crateWorld = new WorldCollider();
     crateWorld.addStaticBox({ minX: -1, minY: 0, minZ: -2.0, maxX: 1, maxY: 1.15, maxZ: -0.9 });
-    const climber = createCharacterState({ x: 0, y: 0, z: -0.45 }, 0);
+    const climber = createCharacterState({ x: 0, y: 0, z: -0.52 }, 0);
     climber.vel.z = -6;
     stepCharacterPhysics(
       climber,
-      { forward: 1, right: 0, jump: false, sprint: false, crouch: false, moveSpeedMult: 1, adsHeld: false },
+      { forward: 1, right: 0, jump: true, sprint: false, crouch: false, moveSpeedMult: 1, adsHeld: false },
       crateWorld,
       1 / 60,
     );
     expect(climber.mantling).toBe(true);
-    expect(climber.pos.y).toBeGreaterThan(0.5);
+    for (let i = 0; i < 20; i++) {
+      stepCharacterPhysics(
+        climber,
+        { forward: 1, right: 0, jump: false, sprint: false, crouch: false, moveSpeedMult: 1, adsHeld: false },
+        crateWorld,
+        1 / 60,
+      );
+    }
+    expect(climber.mantling).toBe(false);
+    expect(climber.pos.y).toBeGreaterThanOrEqual(1.14);
+    expect(climber.grounded).toBe(true);
+  });
+
+  it('depenetrates embedded players cleanly via MTV without getting stuck', () => {
+    const world = new WorldCollider();
+    world.addStaticBox({ minX: -1, minY: 0, minZ: -2, maxX: 1, maxY: 2.5, maxZ: -1 });
+    // Place player partially embedded inside the +Z face of the wall.
+    const state = createCharacterState({ x: 0, y: 0, z: -0.82 }, 0);
+    stepCharacterPhysics(
+      state,
+      { forward: 0, right: 0, jump: false, sprint: false, crouch: false, moveSpeedMult: 1, adsHeld: false },
+      world,
+      1 / 60,
+    );
+    expect(state.pos.z).toBeGreaterThan(-0.65);
+
+    // Player can still walk backward freely.
+    const zBefore = state.pos.z;
+    for (let i = 0; i < 10; i++) {
+      stepCharacterPhysics(
+        state,
+        { forward: -1, right: 0, jump: false, sprint: false, crouch: false, moveSpeedMult: 1, adsHeld: false },
+        world,
+        1 / 60,
+      );
+    }
+    expect(state.pos.z).toBeGreaterThan(zBefore + 0.3);
+  });
+
+  it('keeps player crouched under low ceilings instead of standing into the block', () => {
+    const world = new WorldCollider();
+    // Low overhang at y = 1.38m (above crouch height 1.12m, below stand height 1.82m).
+    world.addStaticBox({ minX: -2, minY: 1.38, minZ: -2, maxX: 2, maxY: 2.2, maxZ: 2 });
+    const state = createCharacterState({ x: 0, y: 0, z: 0 }, 0);
+    state.crouching = true;
+    state.height = 1.12;
+    state.eyeHeight = 0.88;
+
+    for (let i = 0; i < 20; i++) {
+      stepCharacterPhysics(
+        state,
+        { forward: 0, right: 0, jump: false, sprint: false, crouch: false, moveSpeedMult: 1, adsHeld: false },
+        world,
+        1 / 60,
+      );
+    }
+    expect(state.crouching).toBe(true);
+    expect(state.height).toBeLessThanOrEqual(1.17);
   });
 });

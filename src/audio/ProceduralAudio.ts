@@ -35,8 +35,8 @@ export class ProceduralAudio {
   }
 
   attachBus(bus: EventBus): void {
-    bus.on('shot', ({ weaponId, isPlayer, overclock }) => {
-      this.playShot(weaponId, isPlayer ? 1.0 : 0.25, overclock);
+    bus.on('shot', ({ weaponId, isPlayer }) => {
+      this.playShot(weaponId, isPlayer ? 1.0 : 0.25);
     });
     bus.on('hit', ({ headshot, kill, cracked }) => {
       this.playHitmarker(headshot, kill);
@@ -44,12 +44,9 @@ export class ProceduralAudio {
         this.playArmorCrack();
       }
     });
-    bus.on('reloadStart', () => this.playPlasticClack(0.55, 720));
-    bus.on('reloadSnap', ({ result }) => {
-      if (result === 'perfect') this.playSnapSuccess();
-      else if (result === 'jammed') this.playJamBuzz();
-    });
-    bus.on('reloadComplete', () => this.playPlasticClack(0.45, 980));
+    bus.on('reloadStart', () => this.playPlasticClack(0.55, 660));
+    bus.on('reloadMagIn', () => this.playPlasticClack(0.68, 960));
+    bus.on('reloadComplete', () => this.playPlasticClack(0.48, 1120));
     bus.on('cubePickup', ({ isPlayer }) => {
       if (isPlayer) this.playCubePickup();
     });
@@ -80,7 +77,7 @@ export class ProceduralAudio {
     return buf;
   }
 
-  private playShot(weaponId: WeaponId, volScale: number, overclock: boolean): void {
+  private playShot(weaponId: WeaponId, volScale: number): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const t = this.ctx.currentTime;
 
@@ -106,7 +103,7 @@ export class ProceduralAudio {
     const osc = this.ctx.createOscillator();
     osc.type = weaponId === 'blaster' ? 'sawtooth' : 'triangle';
     const baseFreq = weaponId === 'pistol' ? 260 : weaponId === 'blaster' ? 190 : 145;
-    osc.frequency.setValueAtTime(overclock ? baseFreq * 1.25 : baseFreq, t);
+    osc.frequency.setValueAtTime(baseFreq, t);
     osc.frequency.exponentialRampToValueAtTime(48, t + (weaponId === 'rifle' ? 0.18 : 0.11));
 
     const og = this.ctx.createGain();
@@ -211,39 +208,6 @@ export class ProceduralAudio {
       osc.start(t + i * 0.02);
       osc.stop(t + 0.2);
     });
-  }
-
-  private playSnapSuccess(): void {
-    if (!this.ctx || !this.masterGain) return;
-    this.playPlasticClack(0.75, 1320);
-    const t = this.ctx.currentTime;
-    const notes = [659.25, 987.77, 1318.5];
-    notes.forEach((freq, idx) => {
-      const osc = this.ctx!.createOscillator();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t + idx * 0.035);
-      const g = this.ctx!.createGain();
-      g.gain.setValueAtTime(0.18, t + idx * 0.035);
-      g.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.035 + 0.14);
-      osc.connect(g).connect(this.masterGain!);
-      osc.start(t + idx * 0.035);
-      osc.stop(t + idx * 0.035 + 0.16);
-    });
-  }
-
-  private playJamBuzz(): void {
-    if (!this.ctx || !this.masterGain) return;
-    const t = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(140, t);
-    osc.frequency.linearRampToValueAtTime(95, t + 0.14);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.18, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-    osc.connect(g).connect(this.masterGain);
-    osc.start(t);
-    osc.stop(t + 0.18);
   }
 
   private playCubePickup(): void {

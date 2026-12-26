@@ -78,21 +78,11 @@ export interface PlayerInputFrame {
   pitchDelta: number;
 }
 
-export type SnapReloadPhase =
-  | 'idle'
-  | 'disassembling'
-  | 'snapWindow'
-  | 'finishing'
-  | 'jammed';
+export type ReloadPhase = 'idle' | 'reloading';
 
 export interface ReloadHudState {
   active: boolean;
-  phase: SnapReloadPhase;
   progress: number;     // 0..1
-  windowStart: number;  // 0..1
-  windowEnd: number;    // 0..1
-  feedback: 'none' | 'perfect' | 'jammed';
-  feedbackTimer: number;
 }
 
 export interface KillFeedEntry {
@@ -122,7 +112,6 @@ export interface WeaponHudSlot {
   ammo: number;
   maxAmmo: number;
   evolution: WeaponEvolutionLevel;
-  overclock: number;
 }
 
 export interface DamageNumberPopup {
@@ -175,7 +164,6 @@ export interface HudState {
   cubes: number;
   nextEvoCubes: number | null;
   streak: number;
-  overclockCharges: number;
   isAds: boolean;
   isSprinting: boolean;
   isSliding: boolean;
@@ -225,7 +213,6 @@ export interface MatchSummary {
   deaths: number;
   maxStreak: number;
   cubesCollected: number;
-  snapReloads: number;
   mode: GameMode;
   difficulty: Difficulty;
   playerTeam: TeamId;
