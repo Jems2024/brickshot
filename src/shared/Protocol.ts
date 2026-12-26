@@ -1,0 +1,233 @@
+import type {
+  Difficulty,
+  GameMode,
+  PlasticColorName,
+  TeamId,
+  Vec3,
+  WeaponEvolutionLevel,
+  WeaponId,
+} from '../core/Types.ts';
+
+export const NET_CONFIG = {
+  SERVER_TICK_HZ: 30,
+  SNAPSHOT_HZ: 20,
+  CLIENT_INPUT_HZ: 30,
+  INTERPOLATION_DELAY_MS: 100,
+  LAG_COMP_WINDOW_MS: 400,
+  HISTORY_RETENTION_MS: 1200,
+  MAX_ROOMS: 32,
+  MAX_PLAYERS_TDM: 8,
+  MAX_PLAYERS_FFA: 6,
+  EMPTY_ROOM_GRACE_MS: 30_000,
+  SCORE_LIMIT: 30,
+  TIME_LIMIT_SEC: 240,
+} as const;
+
+export const VALID_WEAPONS: readonly WeaponId[] = ['pistol', 'blaster', 'rifle', 'sword'];
+
+export function sanitizeCallsign(raw: unknown): string {
+  if (typeof raw !== 'string') return `OPERADOR-${Math.floor(10 + Math.random() * 89)}`;
+  const cleaned = raw.replace(/[^a-zA-Z0-9 _áéíóúÁÉÍÓÚñÑ-]/g, '').trim().slice(0, 16);
+  return cleaned || `OPERADOR-${Math.floor(10 + Math.random() * 89)}`;
+}
+
+export function normalizeRoomCode(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+}
+
+const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export function generateRoomCode(): string {
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += ROOM_ALPHABET[(Math.random() * ROOM_ALPHABET.length) | 0];
+  }
+  return code;
+}
+
+export function isValidWeaponId(v: unknown): v is WeaponId {
+  return typeof v === 'string' && (VALID_WEAPONS as readonly string[]).includes(v);
+}
+
+export function isValidTeam(v: unknown): v is TeamId {
+  return v === 'red' || v === 'blue';
+}
+
+export function isValidMode(v: unknown): v is GameMode {
+  return v === 'tdm' || v === 'ffa';
+}
+
+export function isValidDifficulty(v: unknown): v is Difficulty {
+  return v === 'easy' || v === 'normal' || v === 'veteran';
+}
+
+export interface RoomSummary {
+  roomCode: string;
+  mode: GameMode;
+  difficulty: Difficulty;
+  fillBots: boolean;
+  humans: number;
+  bots: number;
+  maxPlayers: number;
+  redScore: number;
+  blueScore: number;
+  timeRemainingSec: number;
+}
+
+export interface NetCombatantSnapshot {
+  id: string;
+  name: string;
+  team: TeamId;
+  isBot: boolean;
+  alive: boolean;
+  hp: number;
+  maxHp: number;
+  pos: Vec3;
+  vel: Vec3;
+  yaw: number;
+  pitch: number;
+  eyeHeight: number;
+  height: number;
+  grounded: boolean;
+  sliding: boolean;
+  sprinting: boolean;
+  weaponId: WeaponId;
+  evolution: WeaponEvolutionLevel;
+  cubes: number;
+  kills: number;
+  deaths: number;
+  streak: number;
+  lastInputSeq: number;
+  pingMs: number;
+  hitFlashSeq: number;
+  respawnTimer: number;
+}
+
+export interface NetCubeSnapshot {
+  id: number;
+  pos: Vec3;
+  colorIndex: number;
+}
+
+// Client -> Server packets
+export type ClientPacket =
+  | { type: 'c:list_rooms' }
+  | {
+      type: 'c:create_room';
+      name: string;
+      team?: TeamId;
+      mode: GameMode;
+      difficulty: Difficulty;
+      fillBots: boolean;
+      roomCode?: string;
+    }
+  | {
+      type: 'c:join_room';
+      roomCode: string;
+      name: string;
+      team?: TeamId;
+    }
+  | {
+      type: 'c:input';
+      seq: number;
+      dt: number;
+      forward: number;
+      right: number;
+      jump: boolean;
+      sprint: boolean;
+      crouch: boolean;
+      ads: boolean;
+      yaw: number;
+      pitch: number;
+      weaponId: WeaponId;
+    }
+  | {
+      type: 'c:fire';
+      fireSeq: number;
+      weaponId: WeaponId;
+      yaw: number;
+      pitch: number;
+      ads: boolean;
+      heavy: boolean;
+      shotServerTime: number;
+    }
+  | {
+      type: 'c:reload_snap';
+      weaponId: WeaponId;
+      perfect: boolean;
+    }
+  | {
+      type: 'c:select_team';
+      team: TeamId;
+    }
+  | {
+      type: 'c:ping';
+      clientTime: number;
+    };
+
+// Server -> Client packets
+export type ServerPacket =
+  | { type: 's:rooms'; rooms: RoomSummary[] }
+  | {
+      type: 's:welcome';
+      playerId: string;
+      roomCode: string;
+      team: TeamId;
+      mode: GameMode;
+      difficulty: Difficulty;
+      fillBots: boolean;
+      spawn: Vec3;
+      yaw: number;
+      serverTime: number;
+      destroyedBricks: number[];
+    }
+  | {
+      type: 's:snapshot';
+      tick: number;
+      serverTime: number;
+      redScore: number;
+      blueScore: number;
+      timeRemainingSec: number;
+      matchEnded: boolean;
+      winnerTeam: TeamId | 'draw' | null;
+      players: NetCombatantSnapshot[];
+      cubes: NetCubeSnapshot[];
+    }
+  | {
+      type: 's:hit';
+      shooterId: string;
+      victimId: string | null;
+      weaponId: WeaponId;
+      origin: Vec3;
+      ends: Vec3[];
+      damage: number;
+      headshot: boolean;
+      cracked: boolean;
+      killed: boolean;
+    }
+  | {
+      type: 's:kill';
+      killerId: string;
+      killerName: string;
+      killerTeam: TeamId;
+      victimId: string;
+      victimName: string;
+      victimTeam: TeamId;
+      weaponId: WeaponId;
+      headshot: boolean;
+    }
+  | {
+      type: 's:brick_break';
+      brickId: number;
+      position: Vec3;
+      color: PlasticColorName;
+    }
+  | {
+      type: 's:cube_pickup';
+      collectorId: string;
+      cubeId: number;
+      cubes: number;
+      evolution: WeaponEvolutionLevel;
+    }
+  | { type: 's:pong'; clientTime: number; serverTime: number }
+  | { type: 's:error'; message: string };

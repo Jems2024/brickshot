@@ -1,0 +1,145 @@
+import * as THREE from 'three/webgpu';
+import type { BrickBuilder } from '../bricks/BrickBuilder.ts';
+import type { PlasticPalette } from '../bricks/PlasticPalette.ts';
+import type { Vec3 } from '../core/Types.ts';
+import { BlockCharacterMesh } from '../entities/BlockCharacterMesh.ts';
+import type { DebrisPhysics } from '../physics/DebrisPhysics.ts';
+import { NET_CONFIG, type NetCombatantSnapshot } from '../shared/Protocol.ts';
+
+interface RemoteEntry {
+  id: string;
+  mesh: BlockCharacterMesh;
+  buffer: { time: number; state: NetCombatantSnapshot }[];
+  latest: NetCombatantSnapshot;
+  lastFlashSeq: number;
+  wasAlive: boolean;
+  recentlyHitTimer: number;
+}
+
+function lerpAngle(a: number, b: number, t: number): number {
+  let diff = b - a;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * t;
+}
+
+/**
+ * Renders remote human players and server-side bots smoothly using a 100 ms
+ * entity interpolation snapshot buffer.
+ */
+export class RemoteCombatants {
+  readonly root = new THREE.Group();
+  private entries = new Map<string, RemoteEntry>();
+  private brickBuilder: BrickBuilder;
+  private palette: PlasticPalette;
+
+  constructor(brickBuilder: BrickBuilder, palette: PlasticPalette) {
+    this.brickBuilder = brickBuilder;
+    this.palette = palette;
+  }
+
+  pushSnapshot(players: NetCombatantSnapshot[], localId: string, debris: DebrisPhysics): void {
+    const now = performance.now();
+    const seen = new Set<string>();
+
+    for (const p of players) {
+      if (p.id === localId) continue;
+      seen.add(p.id);
+
+      let entry = this.entries.get(p.id);
+      if (!entry) {
+        const mesh = new BlockCharacterMesh(p.team, p.weaponId, this.brickBuilder, this.palette);
+        mesh.setEvolutionVisual(p.evolution);
+        this.root.add(mesh.root);
+        entry = {
+          id: p.id,
+          mesh,
+          buffer: [],
+          latest: p,
+          lastFlashSeq: p.hitFlashSeq,
+          wasAlive: p.alive,
+          recentlyHitTimer: 0,
+        };
+        this.entries.set(p.id, entry);
+      }
+
+      if (p.hitFlashSeq !== entry.lastFlashSeq) {
+        entry.lastFlashSeq = p.hitFlashSeq;
+        entry.recentlyHitTimer = 1.6;
+        entry.mesh.triggerHitFlash(false);
+      }
+
+      if (entry.wasAlive && !p.alive) {
+        debris.spawnBrickBurst(
+          { x: p.pos.x, y: p.pos.y + 0.9, z: p.pos.z },
+          18,
+          undefined,
+          7.5,
+        );
+      }
+      entry.wasAlive = p.alive;
+      entry.latest = p;
+      entry.mesh.root.visible = p.alive;
+      entry.mesh.setEvolutionVisual(p.evolution);
+
+      entry.buffer.push({ time: now, state: p });
+      while (entry.buffer.length > 8) entry.buffer.shift();
+    }
+
+    for (const [id, entry] of this.entries) {
+      if (!seen.has(id)) {
+        entry.mesh.dispose();
+        this.root.remove(entry.mesh.root);
+        this.entries.delete(id);
+      }
+    }
+  }
+
+  update(dt: number): void {
+    const renderTime = performance.now() - NET_CONFIG.INTERPOLATION_DELAY_MS;
+
+    for (const entry of this.entries.values()) {
+      entry.recentlyHitTimer = Math.max(0, entry.recentlyHitTimer - dt);
+      if (!entry.latest.alive || entry.buffer.length === 0) continue;
+
+      let older = entry.buffer[0];
+      let newer = entry.buffer[entry.buffer.length - 1];
+      for (let i = 0; i < entry.buffer.length - 1; i++) {
+        if (entry.buffer[i].time <= renderTime && entry.buffer[i + 1].time >= renderTime) {
+          older = entry.buffer[i];
+          newer = entry.buffer[i + 1];
+          break;
+        }
+      }
+
+      const span = Math.max(1, newer.time - older.time);
+      const t = Math.max(0, Math.min(1, (renderTime - older.time) / span));
+      const pos: Vec3 = {
+        x: older.state.pos.x + (newer.state.pos.x - older.state.pos.x) * t,
+        y: older.state.pos.y + (newer.state.pos.y - older.state.pos.y) * t,
+        z: older.state.pos.z + (newer.state.pos.z - older.state.pos.z) * t,
+      };
+      const yaw = lerpAngle(older.state.yaw, newer.state.yaw, t);
+      const speed = Math.hypot(newer.state.vel.x, newer.state.vel.z);
+      entry.mesh.updateVisual(dt, pos, yaw, speed);
+    }
+  }
+
+  getMuzzleWorldPos(id: string): THREE.Vector3 | null {
+    const entry = this.entries.get(id);
+    if (!entry) return null;
+    return entry.mesh.getMuzzleWorldPos();
+  }
+
+  getAll(): RemoteEntry[] {
+    return Array.from(this.entries.values());
+  }
+
+  clear(): void {
+    for (const entry of this.entries.values()) {
+      entry.mesh.dispose();
+    }
+    this.entries.clear();
+    this.root.clear();
+  }
+}

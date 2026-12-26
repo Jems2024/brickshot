@@ -1,0 +1,13 @@
+import './ui/styles.css';
+import { GameEngine } from './game/GameEngine.ts';
+
+const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const hudRoot = document.getElementById('hud-root') as HTMLElement;
+const menuRoot = document.getElementById('menu-root') as HTMLElement;
+
+const engine = new GameEngine(canvas, hudRoot, menuRoot);
+engine.init().catch((err) => {
+  console.error('BRICKSHOT init failed:', err);
+  menuRoot.classList.remove('hidden');
+  menuRoot.innerHTML = `<div class="menu-backdrop"><div class="menu-card"><h2 style="color:#ff5e0e">Error al iniciar el motor 3D</h2><pre style="white-space:pre-wrap;color:#e2e8f0;font-size:12px">${String(err)}</pre></div></div>`;
+});
