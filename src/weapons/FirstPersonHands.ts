@@ -84,6 +84,16 @@ export class FirstPersonHands {
     this.root.add(this.rightRig.root, this.leftRig.root);
   }
 
+  /** Replaces the procedural spare magazine block with a real Kenney GLB magazine prop. */
+  setSpareMagModel(model: THREE.Group): void {
+    this.spareMagBody.visible = false;
+    this.spareMagStud.visible = false;
+    const prev = this.spareMagMesh.getObjectByName('spareMagGlb');
+    if (prev) this.spareMagMesh.remove(prev);
+    model.name = 'spareMagGlb';
+    this.spareMagMesh.add(model);
+  }
+
   private buildHandRig(
     isLeft: boolean,
     carbon: THREE.MeshPhysicalNodeMaterial,

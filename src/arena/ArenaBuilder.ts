@@ -12,6 +12,7 @@ import {
   reflector,
   smoothstep,
 } from 'three/tsl';
+import type { AssetLibrary } from '../assets/AssetLibrary.ts';
 import type { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PLASTIC_HEX, type PlasticPalette } from '../bricks/PlasticPalette.ts';
 import type { GraphicsQuality, PlasticColorName } from '../core/Types.ts';
@@ -46,6 +47,7 @@ export class ArenaBuilder {
   private sunLight: THREE.DirectionalLight | null = null;
   private goldenHourSky: GoldenHourSky | null = null;
   private citySkyline: CitySkylineBuilder | null = null;
+  private propRoot = new THREE.Group();
   private moteMesh: THREE.InstancedMesh | null = null;
   private moteOffsets = new Float32Array(MOTE_COUNT * 3);
   private moteSpeeds = new Float32Array(MOTE_COUNT);
@@ -199,6 +201,8 @@ export class ArenaBuilder {
     // Realistic multi-tier Golden Hour city skyline + utility cables, drones & dust motes.
     this.citySkyline = new CitySkylineBuilder();
     this.citySkyline.build(blueprint.skyscrapers, this.root);
+    this.propRoot.name = 'cc0_props_root';
+    this.root.add(this.propRoot);
     this.addUtilityCables(blueprint.halfSize);
     this.addDrones();
     this.addDustMotes();
@@ -289,11 +293,85 @@ export class ArenaBuilder {
     this.destructibleMesh.instanceMatrix.needsUpdate = true;
   }
 
+  /**
+   * Integrates Poly Haven CC0 concrete floor textures and Kenney/Quaternius CC0 GLB
+   * tactical props & mid-ground industrial buildings adapted to the Golden Hour art direction.
+   */
+  applyAssets(assets: AssetLibrary): void {
+    const floorTex = assets.getPbrTexture('concreteFloor');
+    if (floorTex && this.floorStandardMat && this.floorUltraMat) {
+      const tile = 9.0;
+      for (const tex of [floorTex.map, floorTex.roughnessMap, floorTex.normalMap]) {
+        tex.repeat.set(tile, tile);
+      }
+      for (const mat of [this.floorStandardMat, this.floorUltraMat]) {
+        mat.map = floorTex.map;
+        mat.roughnessMap = floorTex.roughnessMap;
+        mat.normalMap = floorTex.normalMap;
+        mat.normalScale.set(0.42, 0.42);
+        mat.color.setHex(0x88847c);
+        mat.needsUpdate = true;
+      }
+    }
+
+    this.propRoot.clear();
+
+    const place = (
+      key: Parameters<AssetLibrary['cloneProp']>[0],
+      maxDim: number,
+      x: number,
+      y: number,
+      z: number,
+      ry = 0,
+      role: 'prop' | 'building' = 'prop',
+    ): void => {
+      const prop = assets.cloneProp(key, maxDim, role);
+      if (!prop) return;
+      prop.position.set(x, y, z);
+      prop.rotation.y = ry;
+      this.propRoot.add(prop);
+    };
+
+    // Kenney Blaster Kit tactical crates placed near spawn wings, deck corners & flanks.
+    place('crateWide', 1.45, -8.8, 0, 14.2, 0.25);
+    place('crateSmall', 0.92, -8.5, 0.42, 14.1, -0.18);
+    place('crateMedium', 1.15, 8.8, 0, -14.2, Math.PI - 0.2);
+    place('crateSmall', 0.9, 8.6, 0.4, -14.1, 0.45);
+    place('crateMedium', 1.15, -2.9, 2.75, 1.8, 0.12);
+    place('crateSmall', 0.85, 2.8, 2.75, -1.8, -0.35);
+    place('crateWide', 1.4, 15.6, 0, 8.6, Math.PI * 0.5);
+    place('crateWide', 1.4, -15.6, 0, -8.6, Math.PI * 0.5);
+
+    // Quaternius Cyberpunk tactical props (AC units, field terminal, antennas).
+    place('ac', 1.05, -5.5, 0.85, 11.4, Math.PI);
+    place('ac', 1.05, 5.5, 0.85, -11.4, 0);
+    place('acStacked', 1.35, 11.0, 0, 7.2, -Math.PI * 0.5);
+    place('acStacked', 1.35, -11.0, 0, -7.2, Math.PI * 0.5);
+    place('computer', 1.15, 0, 2.75, 0, 0);
+    place('antenna', 3.4, -18.8, 5.95, -16.5, 0.4);
+    place('antenna', 3.4, 18.8, 5.95, 16.5, -0.4);
+
+    // Kenney City Kit Industrial rooftop tanks & chimneys on perimeter parapets.
+    place('detailTank', 2.4, -12.5, 5.95, -19.8, 0);
+    place('detailTank', 2.4, 12.5, 5.95, 19.8, Math.PI);
+    place('chimneyMedium', 4.6, 19.8, 5.95, -10.0, 0);
+    place('chimneyMedium', 4.6, -19.8, 5.95, 10.0, Math.PI);
+
+    // Mid-ground Kenney Industrial buildings framing the arena perimeter cleanly (keeping NW sun open).
+    place('indBuildingA', 18.0, 28.5, -0.18, -14.0, -Math.PI * 0.5, 'building');
+    place('indBuildingD', 16.0, -29.0, -0.18, 13.5, Math.PI * 0.5, 'building');
+    place('indBuildingH', 15.0, 14.0, -0.18, -28.0, 0, 'building');
+    place('indBuildingD', 16.0, -14.5, -0.18, 28.5, Math.PI, 'building');
+    place('indBuildingA', 18.0, 28.0, -0.18, 18.0, -Math.PI * 0.5, 'building');
+    place('indBuildingH', 14.5, 3.0, -0.18, 29.0, Math.PI, 'building');
+  }
+
   dispose(): void {
     this.goldenHourSky?.dispose();
     this.goldenHourSky = null;
     this.citySkyline?.dispose();
     this.citySkyline = null;
+    this.propRoot.clear();
     for (const r of this.ownedResources) r.dispose();
     this.ownedResources.length = 0;
     this.root.clear();

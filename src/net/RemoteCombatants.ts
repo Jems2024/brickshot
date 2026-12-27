@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import type { AssetLibrary } from '../assets/AssetLibrary.ts';
 import type { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import type { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import type { Vec3 } from '../core/Types.ts';
@@ -32,11 +33,16 @@ export class RemoteCombatants {
   private entries = new Map<string, RemoteEntry>();
   private brickBuilder: BrickBuilder;
   private palette: PlasticPalette;
+  private assets: AssetLibrary | null = null;
   private scratchPos: Vec3 = { x: 0, y: 0, z: 0 };
 
   constructor(brickBuilder: BrickBuilder, palette: PlasticPalette) {
     this.brickBuilder = brickBuilder;
     this.palette = palette;
+  }
+
+  setAssetLibrary(assets: AssetLibrary): void {
+    this.assets = assets;
   }
 
   pushSnapshot(
@@ -53,7 +59,7 @@ export class RemoteCombatants {
 
       let entry = this.entries.get(p.id);
       if (!entry) {
-        const mesh = new BlockCharacterMesh(p.team, p.weaponId, this.brickBuilder, this.palette);
+        const mesh = new BlockCharacterMesh(p.team, p.weaponId, this.brickBuilder, this.palette, this.assets ?? undefined);
         mesh.setEvolutionVisual(p.evolution);
         this.root.add(mesh.root);
         entry = {
@@ -75,16 +81,19 @@ export class RemoteCombatants {
       }
 
       if (entry.wasAlive && !p.alive) {
+        entry.mesh.triggerDeath();
         debris.spawnBrickBurst(
           { x: p.pos.x, y: p.pos.y + 0.9, z: p.pos.z },
           18,
           undefined,
           7.5,
         );
+      } else if (!entry.wasAlive && p.alive) {
+        entry.mesh.resetAlive();
       }
       entry.wasAlive = p.alive;
       entry.latest = p;
-      entry.mesh.root.visible = p.alive;
+      entry.mesh.root.visible = p.alive || Boolean(this.assets?.getUalCharacter());
       entry.mesh.setEvolutionVisual(p.evolution);
 
       const last = entry.buffer[entry.buffer.length - 1];

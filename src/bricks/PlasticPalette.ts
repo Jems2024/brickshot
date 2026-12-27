@@ -14,6 +14,7 @@ import {
   smoothstep,
 } from 'three/tsl';
 import { GOLDEN_HOUR_SUN_DIR } from '../arena/GoldenHourSky.ts';
+import type { PbrTextureBundle } from '../assets/AssetLibrary.ts';
 import type { PlasticColorName } from '../core/Types.ts';
 
 export const PLASTIC_HEX: Record<PlasticColorName, number> = {
@@ -522,6 +523,32 @@ export class PlasticPalette {
     });
     applyMoldedBrickShading(mat, 0.18, 0.5);
     return mat;
+  }
+
+  /**
+   * Upgrades structural materials (`slate`, `gunmetal`, `darkGray`, `silver`, `sand`)
+   * with real Poly Haven CC0 concrete & brushed-metal PBR maps once loaded in browser.
+   */
+  applyExternalPbrMaps(pbr: {
+    concreteWall?: PbrTextureBundle | null;
+    brushedMetal?: PbrTextureBundle | null;
+  }): void {
+    const applySet = (
+      names: PlasticColorName[],
+      bundle: PbrTextureBundle | null | undefined,
+      normalStrength: number,
+    ): void => {
+      if (!bundle) return;
+      for (const name of names) {
+        const mat = this.get(name);
+        mat.roughnessMap = bundle.roughnessMap;
+        mat.normalMap = bundle.normalMap;
+        mat.normalScale.set(normalStrength, normalStrength);
+        mat.needsUpdate = true;
+      }
+    };
+    applySet(['slate', 'sand'], pbr.concreteWall, 0.42);
+    applySet(['gunmetal', 'darkGray', 'silver'], pbr.brushedMetal, 0.36);
   }
 
   dispose(): void {

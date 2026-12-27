@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import type { AssetLibrary } from '../assets/AssetLibrary.ts';
 import type { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import { createRoundedBoxGeometry } from '../bricks/BrickGeometryFactory.ts';
 import type { PlasticPalette } from '../bricks/PlasticPalette.ts';
@@ -46,13 +47,79 @@ export class BlockCharacterMesh {
   private bodyMaterials: THREE.MeshPhysicalNodeMaterial[] = [];
   private currentEvoParts: { evo2: THREE.Group; evo3: THREE.Group } | null = null;
   private muzzleScratch = new THREE.Vector3();
+  private mixer: THREE.AnimationMixer | null = null;
+  private actions = new Map<string, THREE.AnimationAction>();
+  private currentClipName = '';
+  private glbMuzzleAnchor: THREE.Object3D | null = null;
+  private isDead = false;
+  private isSkeletal = false;
 
   constructor(
     team: TeamId,
     weaponId: WeaponId,
     brickBuilder: BrickBuilder,
     palette: PlasticPalette,
+    assets?: AssetLibrary,
   ) {
+    // Prefer Quaternius CC0 Universal Animation Library (53 bones, 46 clips) when loaded.
+    const ual = assets?.cloneAnimatedCharacter(team);
+    if (ual) {
+      this.isSkeletal = true;
+      const charRoot = ual.scene;
+      charRoot.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(charRoot);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const scale = 1.82 / Math.max(0.1, size.y);
+      charRoot.scale.setScalar(scale);
+      charRoot.position.y = -box.min.y * scale;
+      // Quaternius UAL faces +Z by default; rotate 180° so front aligns with -Z.
+      charRoot.rotation.y = Math.PI;
+      this.root.add(charRoot);
+
+      // Collect cloned Standard materials for crisp hit flash feedback.
+      charRoot.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.isMesh && mesh.material && !Array.isArray(mesh.material)) {
+          const mat = mesh.material as THREE.MeshStandardMaterial;
+          if (!this.bodyMaterials.includes(mat as unknown as THREE.MeshPhysicalNodeMaterial)) {
+            this.bodyMaterials.push(mat as unknown as THREE.MeshPhysicalNodeMaterial);
+          }
+        }
+      });
+
+      this.mixer = new THREE.AnimationMixer(charRoot);
+      for (const clip of ual.animations) {
+        const act = this.mixer.clipAction(clip);
+        this.actions.set(clip.name, act);
+      }
+      this.playLoopClip('Pistol_Idle_Loop', 'Idle_Loop');
+
+      // Attach real GLB weapon to right-hand bone (fallback to root anchor if unnamed).
+      let handBone: THREE.Object3D | null = null;
+      charRoot.traverse((o) => {
+        if (!handBone && /hand[._-]?r$|right.*hand/i.test(o.name)) {
+          handBone = o;
+        }
+      });
+      const wModel = assets?.cloneWeaponModel(weaponId);
+      if (wModel) {
+        wModel.group.scale.setScalar(1 / scale);
+        if (handBone) {
+          wModel.group.rotation.set(Math.PI * 0.5, Math.PI, 0);
+          (handBone as THREE.Object3D).add(wModel.group);
+        } else {
+          wModel.group.position.set(0.32, 1.15, -0.35);
+          this.root.add(wModel.group);
+        }
+        const tip = new THREE.Object3D();
+        tip.position.copy(wModel.muzzleLocal);
+        wModel.group.add(tip);
+        this.glbMuzzleAnchor = tip;
+      }
+      return;
+    }
+
     const primaryColor: PlasticColorName = team === 'red' ? 'red' : 'slate';
     const accentColor: PlasticColorName = team === 'red' ? 'orange' : 'darkBlue';
     const visorColor: PlasticColorName = team === 'red' ? 'neonOrange' : 'neonCyan';
@@ -246,14 +313,73 @@ export class BlockCharacterMesh {
     pivot.add(thigh, kneePad, shin, boot);
   }
 
+  private playLoopClip(...preferred: string[]): void {
+    if (!this.mixer || this.isDead) return;
+    let targetName = '';
+    for (const name of preferred) {
+      if (this.actions.has(name)) {
+        targetName = name;
+        break;
+      }
+    }
+    if (!targetName || targetName === this.currentClipName) return;
+    const next = this.actions.get(targetName)!;
+    const prev = this.currentClipName ? this.actions.get(this.currentClipName) : undefined;
+    next.reset().setLoop(THREE.LoopRepeat, Infinity).fadeIn(0.16).play();
+    if (prev && prev !== next) prev.fadeOut(0.16);
+    this.currentClipName = targetName;
+  }
+
+  private playOneShotClip(preferred: string, durationClamp?: number): void {
+    if (!this.mixer || this.isDead) return;
+    const act = this.actions.get(preferred);
+    if (!act) return;
+    act.reset().setLoop(THREE.LoopOnce, 1);
+    act.clampWhenFinished = false;
+    act.fadeIn(0.06).play();
+    if (durationClamp) {
+      act.setEffectiveTimeScale(Math.max(0.8, act.getClip().duration / durationClamp));
+    }
+  }
+
+  triggerShoot(): void {
+    if (this.isSkeletal && !this.isDead) {
+      this.playOneShotClip('Pistol_Shoot', 0.24);
+    }
+  }
+
+  triggerDeath(): void {
+    if (!this.isSkeletal || this.isDead) return;
+    this.isDead = true;
+    const death = this.actions.get('Death01');
+    if (death) {
+      this.mixer?.stopAllAction();
+      death.reset().setLoop(THREE.LoopOnce, 1);
+      death.clampWhenFinished = true;
+      death.fadeIn(0.08).play();
+      this.currentClipName = 'Death01';
+    }
+  }
+
+  resetAlive(): void {
+    this.isDead = false;
+    if (this.isSkeletal) {
+      this.currentClipName = '';
+      this.playLoopClip('Pistol_Idle_Loop', 'Idle_Loop');
+    }
+  }
+
   triggerHitFlash(headshot = false): void {
     this.hitFlashTimer = 0.11;
     // Physical pain-frame flinch jolt!
     this.flinchPitch = headshot ? -0.32 : -0.18;
     this.flinchRoll = (Math.random() > 0.5 ? 1 : -1) * (headshot ? 0.18 : 0.11);
+    if (this.isSkeletal && !this.isDead) {
+      this.playOneShotClip(headshot ? 'Hit_Head' : 'Hit_Chest', 0.32);
+    }
     for (const m of this.bodyMaterials) {
       m.emissive.setHex(0xffffff);
-      m.emissiveIntensity = 1.1;
+      m.emissiveIntensity = this.isSkeletal ? 0.55 : 1.1;
     }
   }
 
@@ -276,7 +402,14 @@ export class BlockCharacterMesh {
     if (Math.abs(this.flinchPitch) < 1e-4) this.flinchPitch = 0;
     if (Math.abs(this.flinchRoll) < 1e-4) this.flinchRoll = 0;
 
-    if (speed > 0.35) {
+    if (this.isSkeletal && this.mixer) {
+      if (!this.isDead) {
+        if (speed > 7.4) this.playLoopClip('Sprint_Loop', 'Jog_Fwd_Loop', 'Walk_Loop');
+        else if (speed > 1.0) this.playLoopClip('Jog_Fwd_Loop', 'Walk_Loop');
+        else this.playLoopClip('Pistol_Idle_Loop', 'Idle_Loop');
+      }
+      this.mixer.update(dt);
+    } else if (speed > 0.35) {
       this.walkPhase += dt * Math.min(13, speed * 1.9);
       const swing = Math.sin(this.walkPhase) * 0.62;
       this.leftLeg.rotation.x = swing;
@@ -298,12 +431,19 @@ export class BlockCharacterMesh {
   }
 
   getMuzzleWorldPos(): THREE.Vector3 {
+    if (this.glbMuzzleAnchor) {
+      this.glbMuzzleAnchor.getWorldPosition(this.muzzleScratch);
+      return this.muzzleScratch;
+    }
     this.muzzleScratch.set(0, 0.05, -0.35);
     this.weaponAnchor.localToWorld(this.muzzleScratch);
     return this.muzzleScratch;
   }
 
   dispose(): void {
+    this.mixer?.stopAllAction();
+    this.mixer = null;
+    this.actions.clear();
     for (const m of this.bodyMaterials) m.dispose();
     this.bodyMaterials.length = 0;
   }

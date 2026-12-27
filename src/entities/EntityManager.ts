@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { ArenaBlueprint } from '../arena/ArenaBlueprint.ts';
+import type { AssetLibrary } from '../assets/AssetLibrary.ts';
 import type { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import type { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import type { EventBus } from '../core/EventBus.ts';
@@ -90,6 +91,7 @@ export class EntityManager {
   private arena: ArenaBlueprint;
   private brickBuilder: BrickBuilder;
   private palette: PlasticPalette;
+  private assets: AssetLibrary | null = null;
   private bus: EventBus;
   private mode: GameMode = 'tdm';
   private difficulty: Difficulty = 'normal';
@@ -125,6 +127,10 @@ export class EntityManager {
       cubesCollected: 0,
       state: createCharacterState(arena.spawns.red[1], 0),
     };
+  }
+
+  setAssetLibrary(assets: AssetLibrary): void {
+    this.assets = assets;
   }
 
   setupMatch(mode: GameMode, difficulty: Difficulty, playerTeam: TeamId, world?: WorldCollider): void {
@@ -177,7 +183,7 @@ export class EntityManager {
     const names = team === 'red' ? BOT_NAMES_RED : BOT_NAMES_BLUE;
     const spawn = this.pickSpawn(team, false, idx, world);
     const ai = new BotAI(this.difficulty, weaponId, idx * 3 + (team === 'red' ? 0 : 7));
-    const mesh = new BlockCharacterMesh(team, weaponId, this.brickBuilder, this.palette);
+    const mesh = new BlockCharacterMesh(team, weaponId, this.brickBuilder, this.palette, this.assets ?? undefined);
     const yaw = team === 'red' ? 0 : Math.PI;
     const state = createCharacterState(spawn, yaw);
     mesh.updateVisual(0.016, state.pos, yaw, 0);
@@ -306,7 +312,11 @@ export class EntityManager {
           bot.alive = true;
           bot.spawnInvuln = 1.1;
           bot.recentlyHitTimer = 0;
+          bot.mesh.resetAlive();
           bot.mesh.root.visible = true;
+        } else {
+          // Keep skeletal death animation playing cleanly during respawn window.
+          bot.mesh.updateVisual(dt, bot.state.pos, bot.state.yaw, 0);
         }
         continue;
       }
@@ -421,7 +431,8 @@ export class EntityManager {
     }
 
     const muzzlePos = bot.mesh.getMuzzleWorldPos();
-    const tracerCol = bot.team === 'red' ? 0xff7300 : 0x00f2fe;
+    const tracerCol = bot.team === 'red' ? 0xc8894b : 0x4e8d9e;
+    bot.mesh.triggerShoot();
     vfx.flashMuzzle(muzzlePos, tracerCol, dir);
     vfx.spawnTracer(muzzlePos, endPoint, tracerCol, 0.085);
     this.bus.emit('shot', { weaponId: bot.weaponId, isPlayer: false });
@@ -571,7 +582,10 @@ export class EntityManager {
       bot.respawnTimer = 2.4;
       bot.deaths++;
       bot.streak = 0;
-      bot.mesh.root.visible = false;
+      bot.mesh.triggerDeath();
+      if (!this.assets?.getUalCharacter()) {
+        bot.mesh.root.visible = false;
+      }
 
       // Explode into vibrant bouncing toy bricks + drop 3 collectible Evo Cubes!
       debris.spawnBrickBurst(

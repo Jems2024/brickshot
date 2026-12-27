@@ -1,6 +1,8 @@
 import * as THREE from 'three/webgpu';
 import { createBrickboxArena, type ArenaBlueprint } from '../arena/ArenaBlueprint.ts';
 import { ArenaBuilder } from '../arena/ArenaBuilder.ts';
+import { GOLDEN_HOUR_SUN_DIR } from '../arena/GoldenHourSky.ts';
+import { AssetLibrary } from '../assets/AssetLibrary.ts';
 import { ProceduralAudio } from '../audio/ProceduralAudio.ts';
 import { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
@@ -83,6 +85,7 @@ export class GameEngine {
   private vmCamera = new THREE.PerspectiveCamera(VM_HIP_FOV, window.innerWidth / window.innerHeight, 0.01, 10);
 
   private bus = new EventBus();
+  private assets = new AssetLibrary();
   private palette = new PlasticPalette();
   private geomFactory = new BrickGeometryFactory();
   private brickBuilder: BrickBuilder;
@@ -302,6 +305,25 @@ export class GameEngine {
     this.config.graphicsQuality = initialQuality;
     this.menu.setGraphicsQuality(initialQuality);
     this.applyGraphicsQuality(initialQuality);
+
+    // Load verified CC0 1.0 assets (Poly Haven HDRI/PBR, Kenney & Quaternius GLBs/animations).
+    await this.assets.loadAll();
+    const hdri = this.assets.getEnvironmentTexture();
+    if (hdri) {
+      this.scene.environment = hdri;
+      this.vmScene.environment = hdri;
+      const envYaw = Math.atan2(-GOLDEN_HOUR_SUN_DIR.z, GOLDEN_HOUR_SUN_DIR.x);
+      this.scene.environmentRotation.set(0, envYaw, 0);
+      this.vmScene.environmentRotation.set(0, envYaw, 0);
+    }
+    this.palette.applyExternalPbrMaps({
+      concreteWall: this.assets.getPbrTexture('concreteWall'),
+      brushedMetal: this.assets.getPbrTexture('brushedMetal'),
+    });
+    this.arenaBuilder.applyAssets(this.assets);
+    this.weapons.applyGlbAssets(this.assets);
+    this.entities.setAssetLibrary(this.assets);
+    this.remotes.setAssetLibrary(this.assets);
 
     this.entities.setupMatch(this.config.mode, this.config.difficulty, this.config.playerTeam, this.world);
     this.prevPlayerPos = { ...this.entities.player.state.pos };
