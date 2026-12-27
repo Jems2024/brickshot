@@ -1,7 +1,20 @@
 import * as THREE from 'three/webgpu';
+import {
+  abs,
+  clamp,
+  dot,
+  float,
+  materialColor,
+  materialRoughness,
+  normalView,
+  positionViewDirection,
+  pow,
+  reflector,
+  smoothstep,
+} from 'three/tsl';
 import type { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PLASTIC_HEX, type PlasticPalette } from '../bricks/PlasticPalette.ts';
-import type { PlasticColorName } from '../core/Types.ts';
+import type { GraphicsQuality, PlasticColorName } from '../core/Types.ts';
 import type { WorldCollider } from '../physics/WorldCollider.ts';
 import type {
   ArenaBlockSpec,
@@ -21,9 +34,18 @@ interface PatrolDrone {
   bobAmp: number;
 }
 
+const RAIN_COUNT = 220;
+
 export class ArenaBuilder {
   readonly root = new THREE.Group();
   private destructibleMesh: THREE.InstancedMesh | null = null;
+  private floorMesh: THREE.Mesh | null = null;
+  private floorStandardMat: THREE.MeshPhysicalNodeMaterial | null = null;
+  private floorUltraMat: THREE.MeshPhysicalNodeMaterial | null = null;
+  private sunLight: THREE.DirectionalLight | null = null;
+  private rainMesh: THREE.InstancedMesh | null = null;
+  private rainOffsets = new Float32Array(RAIN_COUNT * 3);
+  private rainSpeeds = new Float32Array(RAIN_COUNT);
   private drones: PatrolDrone[] = [];
   private dummy = new THREE.Object3D();
   private geomFactory: BrickGeometryFactory;
@@ -50,7 +72,7 @@ export class ArenaBuilder {
     this.addSkyAndLighting();
     this.addBaseplateFloor(blueprint.halfSize);
 
-    // Group static blocks by color using beveled unit geometry for crisp sunset edge highlights.
+    // Group static blocks by color using smooth beveled unit geometry.
     const buckets = new Map<PlasticColorName, ArenaBlockSpec[]>();
     for (const block of blueprint.staticBlocks) {
       let arr = buckets.get(block.color);
@@ -171,12 +193,11 @@ export class ArenaBuilder {
       this.root.add(nMesh);
     }
 
-    // Towering cyberpunk skyscrapers + instanced glowing windows, neon signs & overhead cables.
+    // Towering cyberpunk skyscrapers + emissive neon signs, billboards, AC units & cables.
     this.addSkyscrapers(blueprint.skyscrapers, flatBoxGeom);
     this.addUtilityCables(blueprint.halfSize);
-
-    // Ambient flying quad-rotor cyberpunk drones.
     this.addDrones();
+    this.addRain();
 
     // Destructible composite-brick cover barricades.
     const dBlocks = blueprint.destructibleBlocks;
@@ -220,6 +241,32 @@ export class ArenaBuilder {
     }
   }
 
+  /** Dynamically switches floor planar reflections, rain visibility, and shadow quality. */
+  setQuality(quality: GraphicsQuality): void {
+    if (this.floorMesh) {
+      if (quality === 'ultra' && this.floorUltraMat) {
+        this.floorMesh.material = this.floorUltraMat;
+      } else if (this.floorStandardMat) {
+        this.floorMesh.material = this.floorStandardMat;
+      }
+    }
+    if (this.rainMesh) {
+      this.rainMesh.visible = quality !== 'low';
+    }
+    if (this.sunLight) {
+      const cast = quality !== 'low';
+      this.sunLight.castShadow = cast;
+      if (cast) {
+        const targetSize = quality === 'ultra' ? 2048 : 1536;
+        if (this.sunLight.shadow.mapSize.width !== targetSize) {
+          this.sunLight.shadow.mapSize.set(targetSize, targetSize);
+          this.sunLight.shadow.map?.dispose();
+          this.sunLight.shadow.map = null;
+        }
+      }
+    }
+  }
+
   /** Resets destructible brick visuals & colliders without reallocating the arena or leaking VRAM. */
   resetDestructibles(blueprint: ArenaBlueprint, world: WorldCollider): void {
     world.resetDestructibles();
@@ -240,33 +287,24 @@ export class ArenaBuilder {
   dispose(): void {
     for (const r of this.ownedResources) r.dispose();
     this.ownedResources.length = 0;
-    this.root.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const m = obj as THREE.Mesh;
-        const mat = m.material;
-        if (Array.isArray(mat)) {
-          for (const entry of mat) {
-            if ('map' in entry && entry.map && typeof (entry.map as THREE.Texture).dispose === 'function') {
-              (entry.map as THREE.Texture).dispose();
-            }
-          }
-        }
-      }
-    });
     this.root.clear();
     this.destructibleMesh = null;
+    this.floorMesh = null;
+    this.floorStandardMat = null;
+    this.floorUltraMat = null;
+    this.sunLight = null;
+    this.rainMesh = null;
     this.drones.length = 0;
     this.built = false;
   }
 
-  update(dt: number, time: number): void {
+  update(dt: number, time: number, focusPos?: { x: number; y: number; z: number }): void {
     for (const d of this.drones) {
       const angle = time * d.speed + d.phase;
       const nx = Math.cos(angle) * d.radiusX;
       const nz = Math.sin(angle) * d.radiusZ;
       const ny = d.altitude + Math.sin(time * 1.4 + d.phase) * d.bobAmp;
 
-      // Bank slightly into the turn.
       const prevAngle = angle - 0.05;
       const tx = -Math.sin(prevAngle) * d.radiusX;
       const tz = Math.cos(prevAngle) * d.radiusZ;
@@ -279,6 +317,31 @@ export class ArenaBuilder {
         r.rotation.y += dt * 28;
       }
     }
+
+    if (this.rainMesh && this.rainMesh.visible) {
+      const fx = focusPos?.x ?? 0;
+      const fz = focusPos?.z ?? 0;
+      const halfSpan = 17;
+      for (let i = 0; i < RAIN_COUNT; i++) {
+        const idx = i * 3;
+        this.rainOffsets[idx + 1] -= this.rainSpeeds[i] * dt;
+        if (this.rainOffsets[idx + 1] < 0.2) {
+          this.rainOffsets[idx + 1] = 15.8;
+          this.rainOffsets[idx] = (Math.random() - 0.5) * halfSpan * 2;
+          this.rainOffsets[idx + 2] = (Math.random() - 0.5) * halfSpan * 2;
+        }
+        this.dummy.position.set(
+          fx + this.rainOffsets[idx],
+          this.rainOffsets[idx + 1],
+          fz + this.rainOffsets[idx + 2],
+        );
+        this.dummy.rotation.set(0.06, 0, 0.04);
+        this.dummy.scale.set(1, 1, 1);
+        this.dummy.updateMatrix();
+        this.rainMesh.setMatrixAt(i, this.dummy.matrix);
+      }
+      this.rainMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   hideDestructibleBrick(brickId: number): void {
@@ -288,6 +351,80 @@ export class ArenaBuilder {
     this.dummy.updateMatrix();
     this.destructibleMesh.setMatrixAt(brickId, this.dummy.matrix);
     this.destructibleMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private addRain(): void {
+    const geom = new THREE.BoxGeometry(0.012, 0.85, 0.012);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x9be8ff,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const inst = new THREE.InstancedMesh(geom, mat, RAIN_COUNT);
+    inst.frustumCulled = false;
+    inst.castShadow = false;
+    inst.receiveShadow = false;
+    inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      const idx = i * 3;
+      this.rainOffsets[idx] = (Math.random() - 0.5) * 34;
+      this.rainOffsets[idx + 1] = Math.random() * 16;
+      this.rainOffsets[idx + 2] = (Math.random() - 0.5) * 34;
+      this.rainSpeeds[i] = 17 + Math.random() * 7;
+      this.dummy.position.set(this.rainOffsets[idx], this.rainOffsets[idx + 1], this.rainOffsets[idx + 2]);
+      this.dummy.scale.set(1, 1, 1);
+      this.dummy.updateMatrix();
+      inst.setMatrixAt(i, this.dummy.matrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    this.ownedResources.push(geom, mat);
+    this.rainMesh = inst;
+    this.root.add(inst);
+  }
+
+  private createBillboardTexture(label: string, accentHex: string): THREE.CanvasTexture | null {
+    if (typeof document === 'undefined') return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = '#07111e';
+    ctx.fillRect(0, 0, 256, 512);
+
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 14;
+    ctx.strokeRect(12, 12, 232, 488);
+
+    // Subtle scanlines for holographic depth.
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    for (let y = 0; y < 512; y += 8) {
+      ctx.fillRect(0, y, 256, 2);
+    }
+
+    ctx.fillStyle = accentHex;
+    ctx.font = '900 44px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const [top, bottom] = label.split('\n');
+    ctx.fillText(top, 128, 178);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '900 34px "Segoe UI", sans-serif';
+    ctx.fillText(bottom ?? 'ARENA', 128, 260);
+
+    // Glowing decorative bar footer.
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(54, 345, 148, 10);
+    ctx.fillRect(78, 372, 100, 6);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.ownedResources.push(tex);
+    return tex;
   }
 
   private addSkyscrapers(skyscrapers: SkyscraperSpec[], boxGeom: THREE.BoxGeometry): void {
@@ -302,6 +439,25 @@ export class ArenaBuilder {
     bodyMesh.receiveShadow = false;
 
     const winMats: { color: PlasticColorName; x: number; y: number; z: number; w: number; h: number; d: number }[] = [];
+    const detailBoxes: { x: number; y: number; z: number; w: number; h: number; d: number }[] = [];
+    const billboardConfigs: {
+      x: number;
+      y: number;
+      z: number;
+      ry: number;
+      label: string;
+      accent: string;
+      hex: number;
+    }[] = [];
+
+    const glyphLabels: { label: string; accent: string; hex: number }[] = [
+      { label: 'ネオン\nBRICK', accent: '#00f2fe', hex: 0x00f2fe },
+      { label: 'サイバー\n09', accent: '#e838bf', hex: 0xe838bf },
+      { label: 'ブロック\nARENA', accent: '#ff7300', hex: 0xff7300 },
+      { label: 'メガ\nSNAP', accent: '#00f2fe', hex: 0x00f2fe },
+      { label: 'バトル\nCITY', accent: '#f5be18', hex: 0xf5be18 },
+      { label: 'コア\nNEO', accent: '#e838bf', hex: 0xe838bf },
+    ];
 
     skyscrapers.forEach((s, idx) => {
       this.dummy.position.set(s.x, s.h * 0.5 - 0.2, s.z);
@@ -310,7 +466,6 @@ export class ArenaBuilder {
       this.dummy.updateMatrix();
       bodyMesh.setMatrixAt(idx, this.dummy.matrix);
 
-      // Inward face normal toward arena center (0, 0).
       const facingZ = Math.abs(s.z) >= Math.abs(s.x);
       const sign = facingZ ? (s.z > 0 ? -1 : 1) : (s.x > 0 ? -1 : 1);
 
@@ -350,6 +505,71 @@ export class ArenaBuilder {
         });
       }
 
+      // 6 large holographic glyph billboards on prominent inner towers.
+      if (billboardConfigs.length < 6 && idx % Math.max(1, Math.floor(skyscrapers.length / 6)) === 0) {
+        const g = glyphLabels[billboardConfigs.length];
+        if (facingZ) {
+          billboardConfigs.push({
+            x: s.x,
+            y: Math.min(s.h * 0.55, 16),
+            z: s.z + sign * (s.d * 0.5 + 0.45),
+            ry: sign > 0 ? 0 : Math.PI,
+            label: g.label,
+            accent: g.accent,
+            hex: g.hex,
+          });
+        } else {
+          billboardConfigs.push({
+            x: s.x + sign * (s.w * 0.5 + 0.45),
+            y: Math.min(s.h * 0.55, 16),
+            z: s.z,
+            ry: sign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5,
+            label: g.label,
+            accent: g.accent,
+            hex: g.hex,
+          });
+        }
+      }
+
+      // Industrial AC units & vertical conduit pipes on closest perimeter walls.
+      if (Math.hypot(s.x, s.z) < 52) {
+        if (facingZ) {
+          detailBoxes.push({
+            x: s.x - s.w * 0.26,
+            y: 6.5 + (idx % 3) * 3.0,
+            z: s.z + sign * (s.d * 0.5 + 0.45),
+            w: 1.8,
+            h: 1.1,
+            d: 0.85,
+          });
+          detailBoxes.push({
+            x: s.x + s.w * 0.34,
+            y: s.h * 0.4,
+            z: s.z + sign * (s.d * 0.5 + 0.24),
+            w: 0.34,
+            h: s.h * 0.72,
+            d: 0.34,
+          });
+        } else {
+          detailBoxes.push({
+            x: s.x + sign * (s.w * 0.5 + 0.45),
+            y: 6.5 + (idx % 3) * 3.0,
+            z: s.z - s.d * 0.26,
+            w: 0.85,
+            h: 1.1,
+            d: 1.8,
+          });
+          detailBoxes.push({
+            x: s.x + sign * (s.w * 0.5 + 0.24),
+            y: s.h * 0.4,
+            z: s.z + s.d * 0.34,
+            w: 0.34,
+            h: s.h * 0.72,
+            d: 0.34,
+          });
+        }
+      }
+
       // Horizontal lit window rows.
       const rows = Math.floor(s.h / 4.2);
       for (let r = 2; r < rows; r++) {
@@ -384,6 +604,22 @@ export class ArenaBuilder {
     bodyMesh.instanceMatrix.needsUpdate = true;
     this.root.add(bodyMesh);
 
+    if (detailBoxes.length > 0) {
+      const detailMesh = new THREE.InstancedMesh(boxGeom, this.palette.get('gunmetal'), detailBoxes.length);
+      detailMesh.castShadow = false;
+      detailMesh.receiveShadow = true;
+      detailBoxes.forEach((b, idx) => {
+        this.dummy.position.set(b.x, b.y, b.z);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(b.w, b.h, b.d);
+        this.dummy.updateMatrix();
+        detailMesh.setMatrixAt(idx, this.dummy.matrix);
+      });
+      detailMesh.instanceMatrix.needsUpdate = true;
+      this.root.add(detailMesh);
+    }
+
+    // Upgrade emissive windows/signs to MeshPhysicalNodeMaterial so MRT selective bloom glows cleanly.
     const grouped = new Map<PlasticColorName, typeof winMats>();
     for (const w of winMats) {
       let arr = grouped.get(w.color);
@@ -395,7 +631,15 @@ export class ArenaBuilder {
     }
 
     for (const [colorName, list] of grouped.entries()) {
-      const m = new THREE.MeshBasicMaterial({ color: PLASTIC_HEX[colorName] });
+      const hex = PLASTIC_HEX[colorName];
+      const m = new THREE.MeshPhysicalNodeMaterial({
+        color: hex,
+        emissive: hex,
+        emissiveIntensity: 2.2,
+        roughness: 0.2,
+        metalness: 0.05,
+      });
+      this.ownedResources.push(m);
       const inst = new THREE.InstancedMesh(boxGeom, m, list.length);
       inst.castShadow = false;
       inst.receiveShadow = false;
@@ -408,6 +652,27 @@ export class ArenaBuilder {
       });
       inst.instanceMatrix.needsUpdate = true;
       this.root.add(inst);
+    }
+
+    // Holographic vertical glyph billboards.
+    const boardGeom = new THREE.PlaneGeometry(4.2, 8.4);
+    this.ownedResources.push(boardGeom);
+    for (const b of billboardConfigs) {
+      const tex = this.createBillboardTexture(b.label, b.accent);
+      if (!tex) continue;
+      const mat = new THREE.MeshPhysicalNodeMaterial({
+        map: tex,
+        emissive: 0xffffff,
+        emissiveMap: tex,
+        emissiveIntensity: 1.9,
+        roughness: 0.2,
+        metalness: 0.1,
+      });
+      this.ownedResources.push(mat);
+      const mesh = new THREE.Mesh(boardGeom, mat);
+      mesh.position.set(b.x, b.y, b.z);
+      mesh.rotation.y = b.ry;
+      this.root.add(mesh);
     }
   }
 
@@ -480,12 +745,55 @@ export class ArenaBuilder {
     }
   }
 
+  private buildNormalTextureFromHeightCanvas(
+    heightCanvas: HTMLCanvasElement,
+    strength = 2.6,
+  ): THREE.DataTexture | null {
+    const ctx = heightCanvas.getContext('2d');
+    if (!ctx) return null;
+    const w = heightCanvas.width;
+    const h = heightCanvas.height;
+    const src = ctx.getImageData(0, 0, w, h).data;
+    const out = new Uint8Array(w * h * 4);
+
+    const sample = (x: number, y: number): number => {
+      const wx = (x + w) % w;
+      const wy = (y + h) % h;
+      return src[(wy * w + wx) * 4] / 255;
+    };
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dx = (sample(x - 1, y) - sample(x + 1, y)) * strength;
+        const dy = (sample(x, y - 1) - sample(x, y + 1)) * strength;
+        const dz = 1.0;
+        const len = Math.hypot(dx, dy, dz) || 1;
+        const idx = (y * w + x) * 4;
+        out[idx] = Math.round(((dx / len) * 0.5 + 0.5) * 255);
+        out[idx + 1] = Math.round(((dy / len) * 0.5 + 0.5) * 255);
+        out[idx + 2] = Math.round(((dz / len) * 0.5 + 0.5) * 255);
+        out[idx + 3] = 255;
+      }
+    }
+
+    const tex = new THREE.DataTexture(out, w, h, THREE.RGBAFormat);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
   private addBaseplateFloor(halfSize: number): void {
     const size = halfSize * 2 + 2;
-    let floorMat: THREE.MeshPhysicalMaterial;
+    let stdMat: THREE.MeshPhysicalNodeMaterial;
+    let ultraMat: THREE.MeshPhysicalNodeMaterial;
+    let floorReflectorTarget: THREE.Object3D | null = null;
 
     if (typeof document !== 'undefined') {
-      const res = 512;
+      const res = 1024;
       const colorCanvas = document.createElement('canvas');
       colorCanvas.width = res;
       colorCanvas.height = res;
@@ -502,10 +810,9 @@ export class ArenaBuilder {
       const bctx = bumpCanvas.getContext('2d');
 
       if (cctx && rctx && bctx) {
-        // Dark wet slate-asphalt baseplate tiles.
-        cctx.fillStyle = '#252f3d';
+        cctx.fillStyle = '#242f3e';
         cctx.fillRect(0, 0, res, res);
-        rctx.fillStyle = '#a8a8a8'; // crisp contrast against mirror-wet puddles
+        rctx.fillStyle = '#aaaaaa';
         rctx.fillRect(0, 0, res, res);
         bctx.fillStyle = '#808080';
         bctx.fillRect(0, 0, res, res);
@@ -513,13 +820,12 @@ export class ArenaBuilder {
         const cells = 4;
         const step = res / cells;
 
-        // Subtle dark tile seam grooves.
-        cctx.strokeStyle = '#111722';
-        cctx.lineWidth = 8;
-        bctx.strokeStyle = '#262626';
-        bctx.lineWidth = 8;
-        rctx.strokeStyle = '#b4b4b4';
-        rctx.lineWidth = 10;
+        cctx.strokeStyle = '#0e141f';
+        cctx.lineWidth = 14;
+        bctx.strokeStyle = '#1f1f1f';
+        bctx.lineWidth = 16;
+        rctx.strokeStyle = '#bdbdbd';
+        rctx.lineWidth = 18;
 
         for (let i = 0; i <= cells; i++) {
           const p = i * step;
@@ -531,87 +837,137 @@ export class ArenaBuilder {
           rctx.beginPath(); rctx.moveTo(0, p); rctx.lineTo(res, p); rctx.stroke();
         }
 
-        // Tactile raised stud circles across each wet tile.
+        // Raised chamfered baseplate studs.
         for (let gx = 0; gx < cells; gx++) {
           for (let gz = 0; gz < cells; gz++) {
             const cx = (gx + 0.5) * step;
             const cy = (gz + 0.5) * step;
 
-            cctx.fillStyle = '#2f3b4c';
+            cctx.fillStyle = '#303e50';
             cctx.beginPath();
             cctx.arc(cx, cy, step * 0.25, 0, Math.PI * 2);
             cctx.fill();
-            cctx.strokeStyle = 'rgba(0,0,0,0.45)';
-            cctx.lineWidth = 4;
+            cctx.strokeStyle = 'rgba(0,0,0,0.48)';
+            cctx.lineWidth = 7;
             cctx.stroke();
 
-            bctx.fillStyle = '#d4d4d4';
+            bctx.fillStyle = '#dcdcdc';
             bctx.beginPath();
             bctx.arc(cx, cy, step * 0.24, 0, Math.PI * 2);
             bctx.fill();
+            bctx.strokeStyle = '#505050';
+            bctx.lineWidth = 8;
+            bctx.stroke();
           }
         }
 
-        // Organic mirror-wet rain puddles (very low roughness = crisp reflections!).
+        // Mirror-wet rain puddles + subtle concentric ripple rings.
         const puddles: [number, number, number, number][] = [
-          [115, 160, 120, 74],
-          [380, 130, 108, 66],
-          [260, 385, 148, 86],
-          [92, 412, 82, 54],
+          [230, 320, 240, 148],
+          [760, 260, 216, 132],
+          [520, 770, 296, 172],
+          [184, 824, 164, 108],
         ];
         for (const [px, py, rx, ry] of puddles) {
-          const grad = rctx.createRadialGradient(px, py, rx * 0.15, px, py, rx);
-          grad.addColorStop(0.0, '#141414'); // near-mirror wet puddle
-          grad.addColorStop(0.65, '#2b2b2b');
-          grad.addColorStop(1.0, 'rgba(139,139,139,0)');
+          const grad = rctx.createRadialGradient(px, py, rx * 0.14, px, py, rx);
+          grad.addColorStop(0.0, '#101010');
+          grad.addColorStop(0.62, '#242424');
+          grad.addColorStop(1.0, 'rgba(170,170,170,0)');
           rctx.fillStyle = grad;
           rctx.beginPath();
           rctx.ellipse(px, py, rx, ry, 0.22, 0, Math.PI * 2);
           rctx.fill();
 
           const cgrad = cctx.createRadialGradient(px, py, rx * 0.1, px, py, rx);
-          cgrad.addColorStop(0, 'rgba(12, 18, 30, 0.42)');
-          cgrad.addColorStop(1, 'rgba(12, 18, 30, 0)');
+          cgrad.addColorStop(0, 'rgba(10, 16, 28, 0.45)');
+          cgrad.addColorStop(1, 'rgba(10, 16, 28, 0)');
           cctx.fillStyle = cgrad;
           cctx.beginPath();
           cctx.ellipse(px, py, rx, ry, 0.22, 0, Math.PI * 2);
           cctx.fill();
+
+          // Concentric raindrop ripples inside puddles.
+          for (const rr of [0.22, 0.38, 0.56]) {
+            bctx.strokeStyle = 'rgba(220,220,220,0.42)';
+            bctx.lineWidth = 3;
+            bctx.beginPath();
+            bctx.arc(px + (rr - 0.38) * 90, py + (rr - 0.38) * 40, rx * rr * 0.48, 0, Math.PI * 2);
+            bctx.stroke();
+          }
         }
       }
 
       const colorTex = new THREE.CanvasTexture(colorCanvas);
       const roughTex = new THREE.CanvasTexture(roughCanvas);
-      const bumpTex = new THREE.CanvasTexture(bumpCanvas);
-      for (const t of [colorTex, roughTex, bumpTex]) {
+      const normalTex = this.buildNormalTextureFromHeightCanvas(bumpCanvas, 2.8);
+      const repeatVal = halfSize * 0.45;
+      for (const t of [colorTex, roughTex, normalTex]) {
+        if (!t) continue;
         t.wrapS = THREE.RepeatWrapping;
         t.wrapT = THREE.RepeatWrapping;
-        t.repeat.set(halfSize * 0.45, halfSize * 0.45);
+        t.repeat.set(repeatVal, repeatVal);
+        this.ownedResources.push(t);
       }
       colorTex.colorSpace = THREE.SRGBColorSpace;
 
-      floorMat = new THREE.MeshPhysicalMaterial({
+      stdMat = new THREE.MeshPhysicalNodeMaterial({
         map: colorTex,
         roughnessMap: roughTex,
-        bumpMap: bumpTex,
-        bumpScale: 0.028,
+        normalMap: normalTex ?? undefined,
+        normalScale: new THREE.Vector2(0.55, 0.55),
         roughness: 0.94,
         metalness: 0.28,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.06,
-        envMapIntensity: 1.85,
+        clearcoatRoughness: 0.05,
+        envMapIntensity: 1.9,
       });
+
+      // Ultra floor blends real-time planar reflections strictly inside smooth wet puddles
+      // via `colorNode` (NOT `emissiveNode`!) so MRT selective bloom stays clean.
+      ultraMat = new THREE.MeshPhysicalNodeMaterial({
+        map: colorTex,
+        roughnessMap: roughTex,
+        normalMap: normalTex ?? undefined,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughness: 0.94,
+        metalness: 0.28,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        envMapIntensity: 1.9,
+      });
+      const groundReflector = reflector({ resolutionScale: 0.45, bounces: false });
+      floorReflectorTarget = groundReflector.target;
+      const puddleMask = smoothstep(float(0.52), float(0.12), materialRoughness);
+      const fresnel = clamp(
+        pow(float(1.0).sub(abs(dot(normalView, positionViewDirection))), 2.4),
+        0.22,
+        0.92,
+      );
+      ultraMat.colorNode = materialColor
+        .mul(float(1.0).sub(puddleMask.mul(0.32)))
+        .add(groundReflector.rgb.mul(puddleMask).mul(fresnel).mul(0.76));
     } else {
-      floorMat = new THREE.MeshPhysicalMaterial({
-        color: 0x252f3d,
+      stdMat = new THREE.MeshPhysicalNodeMaterial({
+        color: 0x242f3e,
         roughness: 0.28,
         metalness: 0.24,
         clearcoat: 0.9,
       });
+      ultraMat = stdMat;
     }
 
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), floorMat);
+    this.floorStandardMat = stdMat;
+    this.floorUltraMat = ultraMat;
+    this.ownedResources.push(stdMat);
+    if (ultraMat !== stdMat) this.ownedResources.push(ultraMat);
+
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), stdMat);
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
+    if (floorReflectorTarget) {
+      floor.add(floorReflectorTarget);
+    }
+    this.floorMesh = floor;
     this.root.add(floor);
 
     // Dark twilight city ground plane outside perimeter.
@@ -653,7 +1009,6 @@ export class ArenaBuilder {
   }
 
   private addSkyAndLighting(): void {
-    // Cyberpunk sunset sky dome (indigo zenith -> smoky violet -> fiery amber horizon).
     let skyMat: THREE.MeshBasicMaterial;
     if (typeof document !== 'undefined') {
       const skyCanvas = document.createElement('canvas');
@@ -672,7 +1027,6 @@ export class ArenaBuilder {
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, 1024, 512);
 
-        // Glowing low sunset sun bloom.
         const sunGrad = ctx.createRadialGradient(260, 290, 12, 260, 290, 220);
         sunGrad.addColorStop(0.0, 'rgba(255, 248, 196, 0.95)');
         sunGrad.addColorStop(0.22, 'rgba(251, 146, 60, 0.72)');
@@ -681,7 +1035,6 @@ export class ArenaBuilder {
         ctx.fillStyle = sunGrad;
         ctx.fillRect(0, 70, 560, 360);
 
-        // Stylized dusk cloud streaks catching amber & magenta rim light.
         ctx.fillStyle = 'rgba(249, 115, 22, 0.22)';
         const streaks: [number, number, number, number][] = [
           [90, 210, 240, 22], [380, 195, 290, 20], [720, 225, 260, 24],
@@ -695,6 +1048,7 @@ export class ArenaBuilder {
       }
       const skyTex = new THREE.CanvasTexture(skyCanvas);
       skyTex.colorSpace = THREE.SRGBColorSpace;
+      this.ownedResources.push(skyTex);
       skyMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false });
     } else {
       skyMat = new THREE.MeshBasicMaterial({ color: 0x1f1b3a, side: THREE.BackSide, fog: false });
@@ -703,12 +1057,10 @@ export class ArenaBuilder {
     const skyDome = new THREE.Mesh(new THREE.SphereGeometry(135, 24, 16), skyMat);
     this.root.add(skyDome);
 
-    // Twilight indigo sky / dark city bounce hemisphere.
-    const hemi = new THREE.HemisphereLight(0x818cf8, 0x1a1526, 0.9);
+    const hemi = new THREE.HemisphereLight(0x818cf8, 0x1a1526, 0.92);
     this.root.add(hemi);
 
-    // Warm fiery sunset key light casting sharp shadows across the wet arena (2 global lights total).
-    const sun = new THREE.DirectionalLight(0xff9d5c, 2.75);
+    const sun = new THREE.DirectionalLight(0xff9d5c, 2.85);
     sun.position.set(-26, 20, 20);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
@@ -720,6 +1072,7 @@ export class ArenaBuilder {
     sun.shadow.camera.top = 26;
     sun.shadow.camera.bottom = -26;
     sun.shadow.bias = -0.0005;
+    this.sunLight = sun;
     this.root.add(sun);
   }
 }

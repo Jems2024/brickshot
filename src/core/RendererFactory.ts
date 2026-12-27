@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { isCompactViewport, isTouchDevice } from './isMobile.ts';
+import type { GraphicsQuality } from './Types.ts';
 
 export interface RendererBundle {
   renderer: THREE.WebGPURenderer;
@@ -7,13 +8,23 @@ export interface RendererBundle {
   isMobile: boolean;
 }
 
-export function getTargetPixelRatio(mobile: boolean): number {
+export function getTargetPixelRatio(mobile: boolean, quality?: GraphicsQuality): number {
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-  if (mobile) {
-    // Keep phones super smooth (60 FPS) by capping high-DPI scaling.
+  if (quality === 'low' || (!quality && mobile)) {
     return dpr >= 2.75 ? 1.25 : Math.min(dpr, 1.5);
   }
-  return Math.min(dpr, 2);
+  if (quality === 'high') {
+    return Math.min(dpr, 1.65);
+  }
+  return Math.min(dpr, 2.0);
+}
+
+export function resolveDefaultQuality(
+  mobile: boolean,
+  backend: 'WebGPU' | 'WebGL 2',
+): GraphicsQuality {
+  if (mobile) return 'low';
+  return backend === 'WebGPU' ? 'ultra' : 'high';
 }
 
 export async function createRenderer(canvas: HTMLCanvasElement): Promise<RendererBundle> {
@@ -23,8 +34,9 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
     r.setPixelRatio(getTargetPixelRatio(mobile));
     r.setSize(window.innerWidth, window.innerHeight, false);
     r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.08;
-    // Skip dynamic shadow map pass on mobile for steady 60 FPS; keep full PBR + sunset reflections.
+    r.toneMappingExposure = 1.06;
+    // Clear alpha 0 so the dedicated viewmodel PassNode composites cleanly over the world pass.
+    r.setClearColor(0x000000, 0);
     r.shadowMap.enabled = !mobile;
     if (!mobile) {
       r.shadowMap.type = THREE.PCFSoftShadowMap;

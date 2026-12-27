@@ -120,7 +120,7 @@ export class BrickBuilder {
       const targetGroup = parts[groupName];
       const mat = this.palette.get(spec.color);
       const kind = spec.kind ?? 'box';
-      const castShadow = spec.castShadow ?? false;
+      const castShadow = spec.castShadow ?? true;
       brickCount++;
 
       if (kind === 'holoSight') {
@@ -263,7 +263,7 @@ export class BrickBuilder {
     for (const bucket of studBuckets.values()) {
       const mat = this.palette.get(bucket.color);
       const inst = new THREE.InstancedMesh(studGeom, mat, bucket.mats.length);
-      inst.castShadow = false;
+      inst.castShadow = true;
       inst.receiveShadow = true;
       for (let i = 0; i < bucket.mats.length; i++) {
         inst.setMatrixAt(i, bucket.mats[i]);

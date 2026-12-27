@@ -74,11 +74,14 @@ export interface AABB {
   maxZ: number;
 }
 
+export type GraphicsQuality = 'low' | 'high' | 'ultra';
+
 export interface MatchConfig {
   mode: GameMode;
   difficulty: Difficulty;
   playerTeam: TeamId;
   loadout: LoadoutPair;
+  graphicsQuality?: GraphicsQuality;
   scoreLimit: number;
   timeLimitSec: number;
   sensitivity: number;

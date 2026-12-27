@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { createRoundedBoxGeometry } from '../bricks/BrickGeometryFactory.ts';
 import type { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import type { BrickPartGroup, PlasticColorName, ReloadPhase, WeaponId } from '../core/Types.ts';
 import type { WeaponBlueprint } from './WeaponBlueprints.ts';
@@ -28,9 +29,9 @@ const SPARE_MAG_VISUAL: Record<
 };
 
 /**
- * Ergonomic matte-black tactical gloved hands with armored segmented knuckles,
- * thin glowing cyan trim lines, and articulated 2-phalanx fingers + thumb.
- * Carries a weapon-matched spare brick mag / drum / shell during reload.
+ * Ergonomic sculpted matte-black tactical gloved hands built with smooth rounded
+ * geometry, tapered forearm sleeve, dual-layer wrist cuff, armored knuckle carapace,
+ * glowing cyan energy seams, and articulated 2-phalanx fingers + thumb.
  */
 export class FirstPersonHands {
   readonly root = new THREE.Group();
@@ -58,14 +59,22 @@ export class FirstPersonHands {
     this.spareMagMesh = new THREE.Group();
     this.spareMagMesh.name = 'spareMag';
     this.spareMagBody = new THREE.Mesh(
-      new THREE.BoxGeometry(0.026, 0.056, 0.026),
+      createRoundedBoxGeometry(0.026, 0.056, 0.026, 0.004, 2),
       palette.get('cyan'),
     );
+    const studProfile: THREE.Vector2[] = [
+      new THREE.Vector2(0, 0),
+      new THREE.Vector2(0.0082, 0),
+      new THREE.Vector2(0.0094, 0.0018),
+      new THREE.Vector2(0.0094, 0.0086),
+      new THREE.Vector2(0.0074, 0.011),
+      new THREE.Vector2(0, 0.011),
+    ];
     this.spareMagStud = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0085, 0.0095, 0.011, 12),
+      new THREE.LatheGeometry(studProfile, 16),
       palette.get('cyan'),
     );
-    this.spareMagStud.position.set(0, 0.033, 0);
+    this.spareMagStud.position.set(0, 0.0275, 0);
     this.spareMagMesh.add(this.spareMagBody, this.spareMagStud);
     this.spareMagMesh.position.set(0.026, 0.018, -0.028);
     this.spareMagMesh.rotation.set(0.25, 0.15, -0.45);
@@ -77,67 +86,123 @@ export class FirstPersonHands {
 
   private buildHandRig(
     isLeft: boolean,
-    carbon: THREE.MeshPhysicalMaterial,
-    gunmetal: THREE.MeshPhysicalMaterial,
-    slate: THREE.MeshPhysicalMaterial,
-    neonCyan: THREE.MeshPhysicalMaterial,
+    carbon: THREE.MeshPhysicalNodeMaterial,
+    gunmetal: THREE.MeshPhysicalNodeMaterial,
+    slate: THREE.MeshPhysicalNodeMaterial,
+    neonCyan: THREE.MeshPhysicalNodeMaterial,
   ): ArticulatedHandRig {
     const side = isLeft ? -1 : 1;
     const handRoot = new THREE.Group();
 
-    const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.052, 0.21), carbon);
-    sleeve.position.set(side * 0.024, -0.024, 0.125);
-    sleeve.rotation.y = side * 0.22;
-    sleeve.rotation.x = 0.15;
+    // Tapered ergonomic forearm sleeve (Capsule + beveled outer armor plate).
+    const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.165, 6, 14), carbon);
+    sleeve.scale.set(1.06, 1.0, 0.96);
+    sleeve.rotation.x = Math.PI * 0.5 + 0.14;
+    sleeve.rotation.z = -side * 0.22;
+    sleeve.position.set(side * 0.024, -0.022, 0.128);
+    sleeve.castShadow = true;
+    sleeve.receiveShadow = true;
     handRoot.add(sleeve);
 
-    const sleeveLine = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.004, 0.15), neonCyan);
-    sleeveLine.position.set(side * 0.054, -0.002, 0.11);
+    const sleevePlate = new THREE.Mesh(
+      createRoundedBoxGeometry(0.022, 0.036, 0.145, 0.006, 2),
+      gunmetal,
+    );
+    sleevePlate.position.set(side * 0.044, -0.008, 0.118);
+    sleevePlate.rotation.y = side * 0.22;
+    sleevePlate.rotation.x = 0.14;
+    handRoot.add(sleevePlate);
+
+    const sleeveLine = new THREE.Mesh(
+      createRoundedBoxGeometry(0.0045, 0.0045, 0.132, 0.0015, 1),
+      neonCyan,
+    );
+    sleeveLine.position.set(side * 0.056, -0.001, 0.112);
     sleeveLine.rotation.y = side * 0.22;
-    sleeveLine.rotation.x = 0.15;
+    sleeveLine.rotation.x = 0.14;
     handRoot.add(sleeveLine);
 
-    const cuff = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.024, 0.052), gunmetal);
-    cuff.position.set(side * 0.016, 0.006, 0.048);
+    // Contoured dual-layer gunmetal wrist cuff + clasp + glowing telemetry pip.
+    const cuff = new THREE.Mesh(
+      createRoundedBoxGeometry(0.068, 0.03, 0.052, 0.008, 2),
+      gunmetal,
+    );
+    cuff.position.set(side * 0.015, 0.003, 0.048);
     cuff.rotation.y = side * 0.16;
     handRoot.add(cuff);
 
-    const cuffTrim = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.004, 0.006), neonCyan);
-    cuffTrim.position.set(side * 0.016, 0.019, 0.036);
+    const cuffBuckle = new THREE.Mesh(
+      createRoundedBoxGeometry(0.034, 0.012, 0.022, 0.003, 2),
+      slate,
+    );
+    cuffBuckle.position.set(side * 0.02, 0.019, 0.046);
+    cuffBuckle.rotation.y = side * 0.16;
+    handRoot.add(cuffBuckle);
+
+    const cuffTrim = new THREE.Mesh(
+      createRoundedBoxGeometry(0.044, 0.0045, 0.0065, 0.0015, 1),
+      neonCyan,
+    );
+    cuffTrim.position.set(side * 0.016, 0.02, 0.033);
     cuffTrim.rotation.y = side * 0.16;
     handRoot.add(cuffTrim);
 
-    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.052, 0.058), carbon);
+    // Sculpted rounded palm + thenar thumb muscle pad.
+    const palm = new THREE.Mesh(
+      createRoundedBoxGeometry(0.038, 0.054, 0.06, 0.011, 2),
+      carbon,
+    );
+    palm.castShadow = true;
+    palm.receiveShadow = true;
     handRoot.add(palm);
 
-    const dorsal = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.042, 0.048), gunmetal);
-    dorsal.position.set(side * 0.02, 0.004, 0.002);
+    const thenar = new THREE.Mesh(new THREE.CapsuleGeometry(0.013, 0.022, 4, 10), carbon);
+    thenar.position.set(-side * 0.009, 0.017, 0.006);
+    thenar.rotation.set(0.42, -side * 0.25, side * 0.3);
+    handRoot.add(thenar);
+
+    // Beveled dorsal armored carapace + recessed glowing cyan ridge.
+    const dorsal = new THREE.Mesh(
+      createRoundedBoxGeometry(0.016, 0.044, 0.05, 0.005, 2),
+      gunmetal,
+    );
+    dorsal.position.set(side * 0.019, 0.004, 0.001);
     handRoot.add(dorsal);
 
-    const ridgeLine = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.005, 0.038), neonCyan);
-    ridgeLine.position.set(side * 0.028, 0.01, 0.002);
+    const ridgeLine = new THREE.Mesh(
+      createRoundedBoxGeometry(0.0042, 0.0055, 0.038, 0.0015, 1),
+      neonCyan,
+    );
+    ridgeLine.position.set(side * 0.0285, 0.01, 0.001);
     handRoot.add(ridgeLine);
 
-    const knuckleGeom = new THREE.BoxGeometry(0.014, 0.012, 0.013);
+    // 4 rounded metacarpal knuckle guards.
+    const knuckleGeom = createRoundedBoxGeometry(0.016, 0.012, 0.015, 0.004, 2);
     for (let i = 0; i < 4; i++) {
       const k = new THREE.Mesh(knuckleGeom, slate);
-      k.position.set(side * 0.019, 0.02 - i * 0.013, -0.024);
+      k.position.set(side * 0.019, 0.019 - i * 0.0128, -0.024);
       handRoot.add(k);
     }
 
-    const proxGeom = new THREE.BoxGeometry(0.012, 0.012, 0.026);
-    const distGeom = new THREE.BoxGeometry(0.011, 0.011, 0.022);
+    // 4 articulated rounded fingers (2 phalanges + joint cylinder + armored pad).
+    const proxGeom = createRoundedBoxGeometry(0.0125, 0.012, 0.026, 0.004, 2);
+    const distGeom = createRoundedBoxGeometry(0.0112, 0.0112, 0.022, 0.0038, 2);
+    const jointGeom = new THREE.CylinderGeometry(0.0052, 0.0052, 0.013, 10);
+    jointGeom.rotateZ(Math.PI * 0.5);
+    const guardGeom = createRoundedBoxGeometry(0.0135, 0.0055, 0.015, 0.002, 1);
     const fingers: { proximal: THREE.Group; distal: THREE.Group }[] = [];
 
     for (let i = 0; i < 4; i++) {
       const proximal = new THREE.Group();
-      proximal.position.set(side * 0.006, 0.019 - i * 0.013, -0.026);
+      proximal.position.set(side * 0.006, 0.019 - i * 0.0128, -0.026);
 
       const pMesh = new THREE.Mesh(proxGeom, carbon);
       pMesh.position.set(0, 0, -0.012);
-      const pGuard = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.006, 0.016), gunmetal);
-      pGuard.position.set(side * 0.002, 0.004, -0.011);
-      proximal.add(pMesh, pGuard);
+      const pGuard = new THREE.Mesh(guardGeom, gunmetal);
+      pGuard.position.set(side * 0.002, 0.0042, -0.011);
+      const knuckleJoint = new THREE.Mesh(jointGeom, gunmetal);
+      knuckleJoint.position.set(0, 0, -0.023);
+      proximal.add(pMesh, pGuard, knuckleJoint);
 
       const distal = new THREE.Group();
       distal.position.set(0, 0, -0.023);
@@ -150,15 +215,18 @@ export class FirstPersonHands {
       fingers.push({ proximal, distal });
     }
 
+    // Sculpted 2-phalanx thumb.
     const thumbBase = new THREE.Group();
-    thumbBase.position.set(-side * 0.01, 0.026, -0.002);
-    const tProx = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.026), carbon);
+    thumbBase.position.set(-side * 0.01, 0.025, -0.002);
+    const tProx = new THREE.Mesh(createRoundedBoxGeometry(0.0145, 0.014, 0.027, 0.0045, 2), carbon);
     tProx.position.set(0, 0, -0.012);
-    thumbBase.add(tProx);
+    const tJoint = new THREE.Mesh(jointGeom, gunmetal);
+    tJoint.position.set(0, 0, -0.024);
+    thumbBase.add(tProx, tJoint);
 
     const thumbTip = new THREE.Group();
     thumbTip.position.set(0, 0, -0.024);
-    const tDist = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.013, 0.02), gunmetal);
+    const tDist = new THREE.Mesh(createRoundedBoxGeometry(0.013, 0.013, 0.021, 0.0042, 2), gunmetal);
     tDist.position.set(0, 0, -0.009);
     thumbTip.add(tDist);
     thumbBase.add(thumbTip);
@@ -265,13 +333,11 @@ export class FirstPersonHands {
       lx -= adsBlend * 0.012;
     }
 
-    // Pump-action ride on left hand.
     if (cycleAction === 'pump' && cycleProgress > 0) {
       lz += parts.pump.position.z * s * 0.024;
       ly += parts.pump.position.y * s * 0.02;
     }
 
-    // Bolt-action ride on right hand.
     if (cycleAction === 'bolt' && cycleProgress > 0) {
       const wave = Math.sin(cycleProgress * Math.PI);
       rx += wave * 0.032;
@@ -285,7 +351,6 @@ export class FirstPersonHands {
     if (reloadPhase === 'reloading') {
       const p = reloadProgress;
       if (reloadMode === 'topMag') {
-        // BRICK-P90: reach over top amber mag, lift off, drop fresh 6x1 block and palm-slap down.
         if (p < 0.32) {
           const k = p / 0.32;
           lx += k * 0.01;
@@ -306,7 +371,6 @@ export class FirstPersonHands {
           lrx -= 0.2 * (1 - slap);
         }
       } else if (reloadMode === 'drum') {
-        // AUTO-12 BLOCK: drop heavy 4x4 drum and heave fresh drum up.
         if (p < 0.34) {
           const k = p / 0.34;
           lx -= k * 0.06;
@@ -325,7 +389,6 @@ export class FirstPersonHands {
           ly += bump * 0.032;
         }
       } else if (reloadMode === 'shellByShell') {
-        // BRICK-PUMP 12: bring fresh orange shell up into loading port each cycle.
         const arc = Math.sin(p * Math.PI);
         this.spareMagMesh.visible = p < 0.82;
         lx += arc * 0.028;
@@ -333,7 +396,6 @@ export class FirstPersonHands {
         lz += 0.035 - arc * 0.03;
         lrx += (1 - arc) * 0.25;
       } else {
-        // Classic magazine reload (pistols, SMGs, rifles, snipers).
         if (p < 0.28) {
           const k = p / 0.28;
           lx -= k * 0.05;

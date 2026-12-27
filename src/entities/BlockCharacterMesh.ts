@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { BrickBuilder } from '../bricks/BrickBuilder.ts';
+import { createRoundedBoxGeometry } from '../bricks/BrickGeometryFactory.ts';
 import type { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import type { PlasticColorName, TeamId, WeaponEvolutionLevel, WeaponId } from '../core/Types.ts';
 import { WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
@@ -11,12 +12,12 @@ export interface CharacterHitTest {
   point: THREE.Vector3;
 }
 
-const sharedBoxGeoms = new Map<string, THREE.BoxGeometry>();
-function sharedBox(w: number, h: number, d: number): THREE.BoxGeometry {
+const sharedBoxGeoms = new Map<string, THREE.BufferGeometry>();
+function sharedRoundedBox(w: number, h: number, d: number): THREE.BufferGeometry {
   const key = `${w}x${h}x${d}`;
   let g = sharedBoxGeoms.get(key);
   if (!g) {
-    g = new THREE.BoxGeometry(w, h, d);
+    g = createRoundedBoxGeometry(w, h, d, Math.min(w, h, d) * 0.14, 2);
     sharedBoxGeoms.set(key, g);
   }
   return g;
@@ -42,7 +43,7 @@ export class BlockCharacterMesh {
   private hitFlashTimer = 0;
   private flinchPitch = 0;
   private flinchRoll = 0;
-  private bodyMaterials: THREE.MeshPhysicalMaterial[] = [];
+  private bodyMaterials: THREE.MeshPhysicalNodeMaterial[] = [];
   private currentEvoParts: { evo2: THREE.Group; evo3: THREE.Group } | null = null;
   private muzzleScratch = new THREE.Vector3();
 
@@ -70,42 +71,42 @@ export class BlockCharacterMesh {
     this.buildLeg(this.rightLeg, 0.17, carbonMat, armorMat, gunmetalMat);
 
     // --- Pelvis & Waist Undersuit ---
-    const pelvis = new THREE.Mesh(sharedBox(0.54, 0.16, 0.34), carbonMat);
+    const pelvis = new THREE.Mesh(sharedRoundedBox(0.54, 0.16, 0.34), carbonMat);
     pelvis.position.y = 0.72;
 
-    const belt = new THREE.Mesh(sharedBox(0.58, 0.08, 0.38), gunmetalMat);
+    const belt = new THREE.Mesh(sharedRoundedBox(0.58, 0.08, 0.38), gunmetalMat);
     belt.position.y = 0.80;
 
     // --- Layered Tactical Torso ---
-    const torsoCore = new THREE.Mesh(sharedBox(0.58, 0.56, 0.34), carbonMat);
+    const torsoCore = new THREE.Mesh(sharedRoundedBox(0.58, 0.56, 0.34), carbonMat);
     torsoCore.position.y = 1.08;
 
-    const chestArmor = new THREE.Mesh(sharedBox(0.66, 0.44, 0.42), armorMat);
+    const chestArmor = new THREE.Mesh(sharedRoundedBox(0.66, 0.44, 0.42), armorMat);
     chestArmor.position.y = 1.14;
     chestArmor.castShadow = true;
     chestArmor.receiveShadow = true;
 
     // Front tactical plate + glowing energy core pip + pouches.
-    const sternumPlate = new THREE.Mesh(sharedBox(0.42, 0.24, 0.08), gunmetalMat);
+    const sternumPlate = new THREE.Mesh(sharedRoundedBox(0.42, 0.24, 0.08), gunmetalMat);
     sternumPlate.position.set(0, 1.18, -0.22);
 
-    const corePip = new THREE.Mesh(sharedBox(0.14, 0.06, 0.04), chestCoreMat);
+    const corePip = new THREE.Mesh(sharedRoundedBox(0.14, 0.06, 0.04), chestCoreMat);
     corePip.position.set(0, 1.21, -0.27);
 
-    const pouchGeom = sharedBox(0.13, 0.14, 0.08);
+    const pouchGeom = sharedRoundedBox(0.13, 0.14, 0.08);
     const pouchL = new THREE.Mesh(pouchGeom, accentMat);
     pouchL.position.set(-0.18, 0.94, -0.20);
     const pouchR = new THREE.Mesh(pouchGeom, accentMat);
     pouchR.position.set(0.18, 0.94, -0.20);
 
     // Back tactical reactor pack.
-    const pack = new THREE.Mesh(sharedBox(0.40, 0.40, 0.16), gunmetalMat);
+    const pack = new THREE.Mesh(sharedRoundedBox(0.40, 0.40, 0.16), gunmetalMat);
     pack.position.set(0, 1.14, 0.24);
-    const packLed = new THREE.Mesh(sharedBox(0.08, 0.24, 0.04), chestCoreMat);
+    const packLed = new THREE.Mesh(sharedRoundedBox(0.08, 0.24, 0.04), chestCoreMat);
     packLed.position.set(0, 1.14, 0.33);
 
     // Angular layered shoulder pauldrons.
-    const pauldronGeom = sharedBox(0.24, 0.22, 0.42);
+    const pauldronGeom = sharedRoundedBox(0.24, 0.22, 0.42);
     const leftPauldron = new THREE.Mesh(pauldronGeom, armorMat);
     leftPauldron.position.set(-0.45, 1.32, 0);
     leftPauldron.rotation.z = 0.18;
@@ -114,7 +115,7 @@ export class BlockCharacterMesh {
     rightPauldron.position.set(0.45, 1.32, 0);
     rightPauldron.rotation.z = -0.18;
 
-    const trimGeom = sharedBox(0.26, 0.05, 0.44);
+    const trimGeom = sharedRoundedBox(0.26, 0.05, 0.44);
     const leftTrim = new THREE.Mesh(trimGeom, chestCoreMat);
     leftTrim.position.set(-0.45, 1.39, 0);
     leftTrim.rotation.z = 0.18;
@@ -123,22 +124,22 @@ export class BlockCharacterMesh {
     rightTrim.rotation.z = -0.18;
 
     // --- Articulated Tactical Arms ---
-    const lUpper = new THREE.Mesh(sharedBox(0.20, 0.28, 0.22), carbonMat);
+    const lUpper = new THREE.Mesh(sharedRoundedBox(0.20, 0.28, 0.22), carbonMat);
     lUpper.position.y = -0.12;
-    const lBracer = new THREE.Mesh(sharedBox(0.22, 0.26, 0.24), armorMat);
+    const lBracer = new THREE.Mesh(sharedRoundedBox(0.22, 0.26, 0.24), armorMat);
     lBracer.position.y = -0.38;
-    const lGlove = new THREE.Mesh(sharedBox(0.18, 0.14, 0.20), gunmetalMat);
+    const lGlove = new THREE.Mesh(sharedRoundedBox(0.18, 0.14, 0.20), gunmetalMat);
     lGlove.position.y = -0.54;
     this.leftArm.position.set(-0.46, 1.24, 0);
     this.leftArm.rotation.x = Math.PI * 0.28;
     this.leftArm.rotation.z = 0.12;
     this.leftArm.add(lUpper, lBracer, lGlove);
 
-    const rUpper = new THREE.Mesh(sharedBox(0.20, 0.28, 0.22), carbonMat);
+    const rUpper = new THREE.Mesh(sharedRoundedBox(0.20, 0.28, 0.22), carbonMat);
     rUpper.position.y = -0.12;
-    const rBracer = new THREE.Mesh(sharedBox(0.22, 0.26, 0.24), armorMat);
+    const rBracer = new THREE.Mesh(sharedRoundedBox(0.22, 0.26, 0.24), armorMat);
     rBracer.position.y = -0.36;
-    const rGlove = new THREE.Mesh(sharedBox(0.18, 0.14, 0.20), gunmetalMat);
+    const rGlove = new THREE.Mesh(sharedRoundedBox(0.18, 0.14, 0.20), gunmetalMat);
     rGlove.position.y = -0.50;
     this.rightArm.position.set(0.46, 1.24, 0);
     this.rightArm.rotation.x = Math.PI * 0.44;
@@ -157,36 +158,36 @@ export class BlockCharacterMesh {
     this.weaponAnchor.add(miniModel.root);
 
     // --- Tactical Armored Helmet + Glowing Horizontal Visor (Head center ~y 1.60) ---
-    const neck = new THREE.Mesh(sharedBox(0.26, 0.14, 0.26), carbonMat);
+    const neck = new THREE.Mesh(sharedRoundedBox(0.26, 0.14, 0.26), carbonMat);
     neck.position.y = 1.40;
 
-    const headCore = new THREE.Mesh(sharedBox(0.40, 0.38, 0.40), carbonMat);
+    const headCore = new THREE.Mesh(sharedRoundedBox(0.40, 0.38, 0.40), carbonMat);
     headCore.position.y = 1.60;
 
-    const helmetTop = new THREE.Mesh(sharedBox(0.48, 0.22, 0.48), armorMat);
+    const helmetTop = new THREE.Mesh(sharedRoundedBox(0.48, 0.22, 0.48), armorMat);
     helmetTop.position.y = 1.72;
     helmetTop.castShadow = true;
 
-    const helmetCrest = new THREE.Mesh(sharedBox(0.18, 0.08, 0.44), accentMat);
+    const helmetCrest = new THREE.Mesh(sharedRoundedBox(0.18, 0.08, 0.44), accentMat);
     helmetCrest.position.set(0, 1.85, 0.02);
 
-    const commsEarGeom = sharedBox(0.08, 0.18, 0.22);
+    const commsEarGeom = sharedRoundedBox(0.08, 0.18, 0.22);
     const earL = new THREE.Mesh(commsEarGeom, gunmetalMat);
     earL.position.set(-0.26, 1.60, 0);
     const earR = new THREE.Mesh(commsEarGeom, gunmetalMat);
     earR.position.set(0.26, 1.60, 0);
 
-    const mandible = new THREE.Mesh(sharedBox(0.42, 0.14, 0.18), gunmetalMat);
+    const mandible = new THREE.Mesh(sharedRoundedBox(0.42, 0.14, 0.18), gunmetalMat);
     mandible.position.set(0, 1.47, -0.16);
 
     // Signature glowing horizontal visor bar (crisp target readability in twilight alleys!).
-    const visor = new THREE.Mesh(sharedBox(0.39, 0.095, 0.06), visorMat);
+    const visor = new THREE.Mesh(sharedRoundedBox(0.39, 0.095, 0.06), visorMat);
     visor.position.set(0, 1.61, -0.22);
 
     // Small shoulder comms antenna.
-    const antenna = new THREE.Mesh(sharedBox(0.03, 0.24, 0.03), gunmetalMat);
+    const antenna = new THREE.Mesh(sharedRoundedBox(0.03, 0.24, 0.03), gunmetalMat);
     antenna.position.set(0.22, 1.86, 0.16);
-    const antTip = new THREE.Mesh(sharedBox(0.05, 0.05, 0.05), chestCoreMat);
+    const antTip = new THREE.Mesh(sharedRoundedBox(0.05, 0.05, 0.05), chestCoreMat);
     antTip.position.set(0.22, 1.98, 0.16);
 
     this.root.add(
@@ -224,22 +225,22 @@ export class BlockCharacterMesh {
   private buildLeg(
     pivot: THREE.Group,
     offsetX: number,
-    carbon: THREE.MeshPhysicalMaterial,
-    armor: THREE.MeshPhysicalMaterial,
-    gunmetal: THREE.MeshPhysicalMaterial,
+    carbon: THREE.MeshPhysicalNodeMaterial,
+    armor: THREE.MeshPhysicalNodeMaterial,
+    gunmetal: THREE.MeshPhysicalNodeMaterial,
   ): void {
     pivot.position.set(offsetX, 0.72, 0);
-    const thigh = new THREE.Mesh(sharedBox(0.24, 0.34, 0.26), carbon);
+    const thigh = new THREE.Mesh(sharedRoundedBox(0.24, 0.34, 0.26), carbon);
     thigh.position.y = -0.17;
 
-    const kneePad = new THREE.Mesh(sharedBox(0.22, 0.12, 0.12), gunmetal);
+    const kneePad = new THREE.Mesh(sharedRoundedBox(0.22, 0.12, 0.12), gunmetal);
     kneePad.position.set(0, -0.34, -0.13);
 
-    const shin = new THREE.Mesh(sharedBox(0.26, 0.28, 0.28), armor);
+    const shin = new THREE.Mesh(sharedRoundedBox(0.26, 0.28, 0.28), armor);
     shin.position.y = -0.48;
     shin.castShadow = true;
 
-    const boot = new THREE.Mesh(sharedBox(0.27, 0.14, 0.36), gunmetal);
+    const boot = new THREE.Mesh(sharedRoundedBox(0.27, 0.14, 0.36), gunmetal);
     boot.position.set(0, -0.65, -0.04);
 
     pivot.add(thigh, kneePad, shin, boot);

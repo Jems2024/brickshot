@@ -8,9 +8,15 @@ import { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import { EventBus } from '../core/EventBus.ts';
 import { InputManager } from '../core/InputManager.ts';
 import { isTouchDevice } from '../core/isMobile.ts';
-import { createRenderer, getTargetPixelRatio } from '../core/RendererFactory.ts';
+import { PostFXPipeline } from '../core/PostFXPipeline.ts';
+import {
+  createRenderer,
+  getTargetPixelRatio,
+  resolveDefaultQuality,
+} from '../core/RendererFactory.ts';
 import type {
   DamageNumberPopup,
+  GraphicsQuality,
   HudState,
   KillFeedEntry,
   LoadoutPair,
@@ -37,6 +43,7 @@ import {
 import { HudController } from '../ui/HudController.ts';
 import {
   loadSavedLoadout,
+  loadSavedQuality,
   MenuController,
   type OnlineLobbyCreateOptions,
 } from '../ui/MenuController.ts';
@@ -65,7 +72,10 @@ interface WorldDamagePopup {
 export class GameEngine {
   private canvas: HTMLCanvasElement;
   private renderer!: THREE.WebGPURenderer;
-  private backend = 'WebGPU';
+  private postFx: PostFXPipeline | null = null;
+  private vmKeyLight: THREE.DirectionalLight | null = null;
+  private currentQuality: GraphicsQuality = 'low';
+  private backend: 'WebGPU' | 'WebGL 2' = 'WebGPU';
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.06, 260);
   private vmScene = new THREE.Scene();
@@ -117,6 +127,7 @@ export class GameEngine {
     difficulty: 'normal',
     playerTeam: 'red',
     loadout: loadSavedLoadout(),
+    graphicsQuality: loadSavedQuality() ?? undefined,
     scoreLimit: 30,
     timeLimitSec: 240,
     sensitivity: 1.0,
@@ -214,6 +225,9 @@ export class GameEngine {
         this.config = { ...cfg };
         this.input.setSensitivity(cfg.sensitivity);
         this.audio.setVolume(cfg.volume);
+        if (cfg.graphicsQuality && cfg.graphicsQuality !== this.currentQuality) {
+          this.applyGraphicsQuality(cfg.graphicsQuality);
+        }
       },
       onCreateOnlineRoom: (opts) => { void this.createOnlineRoom(opts); },
       onJoinOnlineRoom: (code, name, team, loadout) => { void this.joinOnlineRoom(code, name, team, loadout); },
@@ -246,6 +260,18 @@ export class GameEngine {
     this.backend = bundle.backend;
     this.isMobileRenderer = bundle.isMobile;
     this.renderer.autoClear = false;
+    this.postFx = new PostFXPipeline(
+      this.renderer,
+      this.scene,
+      this.camera,
+      this.vmScene,
+      this.vmCamera,
+    );
+
+    const initialQuality = loadSavedQuality() ?? resolveDefaultQuality(this.isMobileRenderer, this.backend);
+    this.config.graphicsQuality = initialQuality;
+    this.menu.setGraphicsQuality(initialQuality);
+    this.applyGraphicsQuality(initialQuality);
 
     this.entities.setupMatch(this.config.mode, this.config.difficulty, this.config.playerTeam, this.world);
     this.prevPlayerPos = { ...this.entities.player.state.pos };
@@ -274,6 +300,20 @@ export class GameEngine {
     this.rafId = requestAnimationFrame(this.loop);
   }
 
+  private applyGraphicsQuality(quality: GraphicsQuality): void {
+    this.currentQuality = quality;
+    if (this.renderer) {
+      this.renderer.shadowMap.enabled = quality !== 'low';
+      this.renderer.setPixelRatio(getTargetPixelRatio(this.isMobileRenderer, quality));
+      this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    }
+    if (this.vmKeyLight) {
+      this.vmKeyLight.castShadow = quality === 'ultra';
+    }
+    this.arenaBuilder.setQuality(quality);
+    this.postFx?.setQuality(quality);
+  }
+
   private setupSceneGraph(): void {
     this.scene.environment = this.palette.getEnvironmentTexture();
     this.scene.fog = new THREE.FogExp2(0x221c35, 0.0072);
@@ -285,12 +325,25 @@ export class GameEngine {
 
     this.scene.add(this.camera);
 
-    // Dedicated viewmodel pass (FOV 58 -> 50, never clips into walls or distorts with sprint FOV).
+    // Dedicated viewmodel pass with 3-point studio lighting (soft sky + warm key shadow + cyan rim).
     this.vmScene.environment = this.palette.getEnvironmentTexture();
-    this.vmScene.add(new THREE.HemisphereLight(0x9ea8ff, 0x221a30, 1.05));
-    const vmKey = new THREE.DirectionalLight(0xffaa6a, 2.2);
-    vmKey.position.set(-4, 5, 3);
+    this.vmScene.add(new THREE.HemisphereLight(0x9cb8ff, 0x241934, 1.0));
+    const vmKey = new THREE.DirectionalLight(0xffad6e, 2.35);
+    vmKey.position.set(-3.2, 4.8, 2.6);
+    vmKey.castShadow = false;
+    vmKey.shadow.mapSize.set(1024, 1024);
+    vmKey.shadow.camera.near = 0.5;
+    vmKey.shadow.camera.far = 12;
+    vmKey.shadow.camera.left = -0.55;
+    vmKey.shadow.camera.right = 0.55;
+    vmKey.shadow.camera.top = 0.55;
+    vmKey.shadow.camera.bottom = -0.55;
+    vmKey.shadow.bias = -0.0012;
+    this.vmKeyLight = vmKey;
     this.vmScene.add(vmKey);
+    const vmRim = new THREE.DirectionalLight(0x38bdf8, 1.18);
+    vmRim.position.set(3.4, 2.0, -2.4);
+    this.vmScene.add(vmRim);
     this.vmScene.add(this.vmCamera);
     this.vmCamera.add(this.weapons.viewModelRoot);
     this.weapons.viewModelRoot.visible = false;
@@ -704,7 +757,7 @@ export class GameEngine {
     this.vmCamera.aspect = w / h;
     this.vmCamera.updateProjectionMatrix();
     if (this.renderer) {
-      this.renderer.setPixelRatio(getTargetPixelRatio(this.isMobileRenderer));
+      this.renderer.setPixelRatio(getTargetPixelRatio(this.isMobileRenderer, this.currentQuality));
       this.renderer.setSize(w, h, false);
     }
   };
@@ -774,14 +827,19 @@ export class GameEngine {
       this.vfx.update(rawDt);
     }
 
-    this.arenaBuilder.update(rawDt, this.simTime + this.menuOrbitAngle);
+    this.arenaBuilder.update(rawDt, this.simTime + this.menuOrbitAngle, this.camera.position);
 
     if (this.renderer) {
-      this.renderer.clear();
-      this.renderer.render(this.scene, this.camera);
-      if (this.phase === 'playing') {
-        this.renderer.clearDepth();
-        this.renderer.render(this.vmScene, this.vmCamera);
+      const showVm = this.phase === 'playing' && !this.weapons.isSniperScopeActive();
+      if (this.postFx) {
+        this.postFx.render(showVm);
+      } else {
+        this.renderer.clear();
+        this.renderer.render(this.scene, this.camera);
+        if (showVm) {
+          this.renderer.clearDepth();
+          this.renderer.render(this.vmScene, this.vmCamera);
+        }
       }
     }
 
@@ -1234,6 +1292,7 @@ export class GameEngine {
     this.mobileControls?.dispose();
     this.net.disconnect();
     this.input.dispose();
+    this.postFx?.dispose();
     this.arenaBuilder.dispose();
     this.palette.dispose();
     this.geomFactory.dispose();

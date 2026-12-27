@@ -29,13 +29,85 @@ function roundedRectShape(width: number, depth: number, radius: number): THREE.S
   return shape;
 }
 
+/**
+ * Pure `three/webgpu` rounded box geometry (avoids pulling in bare `'three'` from addons).
+ * Subdivides a unit BoxGeometry and projects corners radially onto a sphere of radius `r`
+ * around an inner box, yielding smooth beveled edges and analytical vertex normals.
+ */
+export function createRoundedBoxGeometry(
+  width: number,
+  height: number,
+  depth: number,
+  radius: number,
+  segments = 3,
+): THREE.BufferGeometry {
+  const segs = Math.max(1, Math.floor(segments));
+  const totalSegs = segs * 2 + 1;
+  const hw = Math.max(0.001, width * 0.5);
+  const hh = Math.max(0.001, height * 0.5);
+  const hd = Math.max(0.001, depth * 0.5);
+  const r = Math.min(hw, hh, hd, Math.max(0.0001, radius));
+
+  const geom = new THREE.BoxGeometry(width, height, depth, totalSegs, totalSegs, totalSegs);
+  const pos = geom.attributes.position;
+  const norm = geom.attributes.normal;
+
+  const ix = Math.max(0, hw - r);
+  const iy = Math.max(0, hh - r);
+  const iz = Math.max(0, hd - r);
+
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i);
+    const py = pos.getY(i);
+    const pz = pos.getZ(i);
+
+    const cx = Math.max(-ix, Math.min(ix, px));
+    const cy = Math.max(-iy, Math.min(iy, py));
+    const cz = Math.max(-iz, Math.min(iz, pz));
+
+    let dx = px - cx;
+    let dy = py - cy;
+    let dz = pz - cz;
+    const len = Math.hypot(dx, dy, dz);
+    if (len > 1e-6) {
+      dx /= len;
+      dy /= len;
+      dz /= len;
+      pos.setXYZ(i, cx + dx * r, cy + dy * r, cz + dz * r);
+      norm.setXYZ(i, dx, dy, dz);
+    }
+  }
+
+  pos.needsUpdate = true;
+  norm.needsUpdate = true;
+  geom.computeBoundingBox();
+  geom.computeBoundingSphere();
+  return geom;
+}
+
 export class BrickGeometryFactory {
   private bodyCache = new Map<string, THREE.BufferGeometry>();
+  private roundedBoxCache = new Map<string, THREE.BufferGeometry>();
   private studGeom: THREE.BufferGeometry | null = null;
   private curvedSightGeom: THREE.BufferGeometry | null = null;
   private swordTipGeom: THREE.BufferGeometry | null = null;
   private unitBrickWithStudGeom: THREE.BufferGeometry | null = null;
   private beveledArenaBoxGeom: THREE.BufferGeometry | null = null;
+
+  getRoundedBoxGeometry(
+    width: number,
+    height: number,
+    depth: number,
+    radius: number,
+    segments = 3,
+  ): THREE.BufferGeometry {
+    const key = `${width.toFixed(4)}x${height.toFixed(4)}x${depth.toFixed(4)}r${radius.toFixed(4)}s${segments}`;
+    let geom = this.roundedBoxCache.get(key);
+    if (geom) return geom;
+    geom = createRoundedBoxGeometry(width, height, depth, radius, segments);
+    this.roundedBoxCache.set(key, geom);
+    return geom;
+  }
 
   /**
    * Returns a beveled rectangular brick body centered in X and Z,
@@ -57,7 +129,7 @@ export class BrickGeometryFactory {
       bevelThickness: BEVEL_SIZE,
       bevelSize: BEVEL_SIZE,
       bevelSegments: BEVEL_SEGMENTS,
-      curveSegments: 4,
+      curveSegments: 8,
     });
 
     // Extrude runs along +Z; rotate so extrusion height goes along +Y and rests at y = 0.
@@ -81,7 +153,8 @@ export class BrickGeometryFactory {
     const straightH = STUD_HEIGHT - STUD_CHAMFER_H;
     const points: THREE.Vector2[] = [
       new THREE.Vector2(0, 0),
-      new THREE.Vector2(STUD_RADIUS, 0),
+      new THREE.Vector2(STUD_RADIUS * 0.88, 0),
+      new THREE.Vector2(STUD_RADIUS, 0.048),
       new THREE.Vector2(STUD_RADIUS, straightH),
       new THREE.Vector2(STUD_TOP_RADIUS, STUD_HEIGHT),
       new THREE.Vector2(STUD_TOP_RADIUS * 0.72, STUD_HEIGHT),
@@ -89,7 +162,7 @@ export class BrickGeometryFactory {
       new THREE.Vector2(0, STUD_HEIGHT - 0.025),
     ];
 
-    this.studGeom = new THREE.LatheGeometry(points, 18);
+    this.studGeom = new THREE.LatheGeometry(points, 24);
     this.studGeom.computeVertexNormals();
     return this.studGeom;
   }
@@ -202,8 +275,8 @@ export class BrickGeometryFactory {
       bevelEnabled: true,
       bevelThickness: bevel,
       bevelSize: bevel,
-      bevelSegments: 1,
-      curveSegments: 2,
+      bevelSegments: 3,
+      curveSegments: 6,
     });
     geom.center();
     geom.computeVertexNormals();
@@ -214,6 +287,8 @@ export class BrickGeometryFactory {
   dispose(): void {
     for (const geom of this.bodyCache.values()) geom.dispose();
     this.bodyCache.clear();
+    for (const geom of this.roundedBoxCache.values()) geom.dispose();
+    this.roundedBoxCache.clear();
     this.studGeom?.dispose();
     this.curvedSightGeom?.dispose();
     this.swordTipGeom?.dispose();

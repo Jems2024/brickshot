@@ -1,6 +1,7 @@
 import type {
   Difficulty,
   GameMode,
+  GraphicsQuality,
   LoadoutPair,
   MatchConfig,
   MatchSummary,
@@ -13,6 +14,25 @@ import { ALL_WEAPON_IDS } from '../weapons/WeaponBlueprints.ts';
 import { WEAPON_CATEGORIES, WEAPON_STATS } from '../weapons/WeaponStats.ts';
 
 const LOADOUT_STORAGE_KEY = 'brickshot_loadout_v2';
+const QUALITY_STORAGE_KEY = 'brickshot_quality_v1';
+
+export function loadSavedQuality(): GraphicsQuality | null {
+  try {
+    const raw = localStorage.getItem(QUALITY_STORAGE_KEY);
+    if (raw === 'low' || raw === 'high' || raw === 'ultra') return raw;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveQuality(q: GraphicsQuality): void {
+  try {
+    localStorage.setItem(QUALITY_STORAGE_KEY, q);
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
 
 export function loadSavedLoadout(): LoadoutPair {
   try {
@@ -125,6 +145,10 @@ export class MenuController {
       errEl.textContent = msg;
       errEl.classList.toggle('visible', Boolean(msg));
     }
+  }
+
+  setGraphicsQuality(q: GraphicsQuality): void {
+    this.config.graphicsQuality = q;
   }
 
   hide(): void {
@@ -345,6 +369,16 @@ export class MenuController {
       });
     });
 
+    this.root.querySelectorAll('[data-gfx]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const q = (el as HTMLElement).dataset.gfx as GraphicsQuality;
+        this.config.graphicsQuality = q;
+        saveQuality(q);
+        this.onSettingsChange({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair });
+        this.showStartMenu();
+      });
+    });
+
     const sensInput = this.root.querySelector('#opt-sens') as HTMLInputElement | null;
     const sensVal = this.root.querySelector('#opt-sens-val');
     if (sensInput && sensVal) {
@@ -426,6 +460,18 @@ export class MenuController {
     }
   }
 
+  private renderQualityRow(): string {
+    const q = this.config.graphicsQuality ?? 'high';
+    return `
+      <div class="menu-label" style="margin-top:4px">Calidad Gráfica</div>
+      <div class="seg-row">
+        <button type="button" class="seg-btn ${q === 'low' ? 'active' : ''}" data-gfx="low">MÓVIL</button>
+        <button type="button" class="seg-btn ${q === 'high' ? 'active' : ''}" data-gfx="high">ALTO</button>
+        <button type="button" class="seg-btn ${q === 'ultra' ? 'active' : ''}" data-gfx="ultra">ULTRA</button>
+      </div>
+    `;
+  }
+
   private renderLocalBody(): string {
     return `
       <div class="menu-grid">
@@ -466,6 +512,7 @@ export class MenuController {
             <input type="range" id="opt-vol" min="0" max="1" step="0.05" value="${this.config.volume}">
             <span id="opt-vol-val">${Math.round(this.config.volume * 100)}%</span>
           </div>
+          ${this.renderQualityRow()}
         </div>
       </div>
 
@@ -499,6 +546,7 @@ export class MenuController {
             <button class="seg-btn ${this.config.difficulty === 'normal' ? 'active' : ''}" data-diff="normal">Normal</button>
             <button class="seg-btn ${this.config.difficulty === 'veteran' ? 'active' : ''}" data-diff="veteran">Veterano</button>
           </div>
+          ${this.renderQualityRow()}
         </div>
       </div>
 
@@ -550,6 +598,7 @@ export class MenuController {
               <input type="range" id="opt-vol" min="0" max="1" step="0.05" value="${this.config.volume}">
               <span id="opt-vol-val">${Math.round(this.config.volume * 100)}%</span>
             </div>
+            ${this.renderQualityRow()}
           </div>
 
           ${shareBtn}
@@ -577,6 +626,16 @@ export class MenuController {
       this.config.volume = parseFloat(volInput.value);
       volVal.textContent = `${Math.round(this.config.volume * 100)}%`;
       this.onSettingsChange({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair });
+    });
+
+    this.root.querySelectorAll('[data-gfx]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const q = (el as HTMLElement).dataset.gfx as GraphicsQuality;
+        this.config.graphicsQuality = q;
+        saveQuality(q);
+        this.onSettingsChange({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair });
+        this.showPauseMenu(onlineRoomCode);
+      });
     });
 
     const copyBtn = this.root.querySelector('#btn-copy-room') as HTMLButtonElement | null;
