@@ -99,7 +99,7 @@ export class WeaponSystem {
   private pendingEject: EjectEvent | null = null;
   private ejectFiredForReload = false;
   private magInFiredForReload = false;
-  private glbMuzzles = new Map<WeaponId, THREE.Vector3>();
+  private rackImpulseFiredForReload = false;
   private scratchMuzzle = new THREE.Vector3();
 
   constructor(brickBuilder: BrickBuilder, bus: EventBus, palette?: PlasticPalette) {
@@ -205,6 +205,7 @@ export class WeaponSystem {
     this.reload = { phase: 'idle', elapsed: 0, duration: 1.55 };
     this.ejectFiredForReload = false;
     this.magInFiredForReload = false;
+    this.rackImpulseFiredForReload = false;
 
     for (const id of ALL_WEAPON_IDS) {
       const model = this.models.get(id)!;
@@ -304,90 +305,25 @@ export class WeaponSystem {
       base.reloadMode === 'shellByShell' ? (base.shellReloadSec ?? 0.42) : base.reloadSec;
     this.ejectFiredForReload = false;
     this.magInFiredForReload = false;
+    this.rackImpulseFiredForReload = false;
     this.bus.emit('reloadStart', { weaponId: this.activeId });
     return 'started';
   }
 
   /**
-   * Swaps all 10 weapons' visuals with verified CC0 Kenney & Quaternius GLB models
-   * adapted to the desaturated Golden Hour cyberpunk PBR palette, attaching Kenney
-   * GLB EVO attachments (silencer/mag/scope) and reload spare magazine.
+   * Keeps all 10 signature colored modular brick-and-stud hero weapons intact
+   * (EVO 2/3 colored brick upgrades & brick spare mag remain active).
+   * CC0 GLBs stay assigned to arena props, mid-ground buildings, and rigged troopers.
    */
-  applyGlbAssets(assets: AssetLibrary): void {
-    for (const id of ALL_WEAPON_IDS) {
-      const norm = assets.cloneWeaponModel(id);
-      if (!norm) continue;
-      const model = this.models.get(id)!;
-      const bp = WEAPON_BLUEPRINTS[id];
-
-      // Replace procedural brick meshes inside `base` while preserving ADS reticle meshes.
-      const keepReticles: THREE.Object3D[] = [];
-      model.parts.base.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (mesh.isMesh && model.reticleMaterials.includes(mesh.material as THREE.MeshBasicMaterial)) {
-          keepReticles.push(obj);
-        }
-      });
-      for (const child of [...model.parts.base.children]) {
-        if (!keepReticles.some((k) => k === child || child.children.includes(k))) {
-          child.visible = false;
-        }
-      }
-      for (const grp of [model.parts.magazine, model.parts.slide, model.parts.bolt, model.parts.pump]) {
-        grp.visible = false;
-      }
-
-      // Normalize GLB into model.root's unscaled local space (undo bp.scale so targetLength is exact meters).
-      const invScale = 1 / Math.max(0.001, bp.scale);
-      norm.group.scale.setScalar(invScale);
-      norm.group.name = `glb_${id}`;
-      model.parts.base.add(norm.group);
-
-      const muzzleScaled = norm.muzzleLocal.clone().multiplyScalar(invScale);
-      this.glbMuzzles.set(id, muzzleScaled);
-
-      // Replace EVO 2 / EVO 3 sub-groups with real Kenney GLB attachments.
-      model.parts.evo2.clear();
-      const evo2Att = assets.cloneAttachment(
-        id === 'snap9' || id === 'eagle50' ? 'silencerSmall' : 'clipLarge',
-        0.12,
-      );
-      if (evo2Att) {
-        evo2Att.scale.setScalar(invScale);
-        if (id === 'snap9' || id === 'eagle50') {
-          evo2Att.position.set(0, muzzleScaled.y, muzzleScaled.z - 0.05 * invScale);
-        } else {
-          evo2Att.position.set(0, -0.09 * invScale, 0);
-        }
-        model.parts.evo2.add(evo2Att);
-      }
-
-      model.parts.evo3.clear();
-      const evo3Att = assets.cloneAttachment('scopeLarge', 0.16);
-      if (evo3Att) {
-        evo3Att.scale.setScalar(invScale);
-        evo3Att.position.set(0, 0.075 * invScale, -0.02 * invScale);
-        model.parts.evo3.add(evo3Att);
-      }
-    }
-
-    // Upgrade reload spare magazine prop held by the left hand.
-    const spareMag = assets.cloneAttachment('clipSmall', 0.075);
-    if (spareMag && this.hands) {
-      this.hands.setSpareMagModel(spareMag);
-    }
+  applyGlbAssets(_assets: AssetLibrary): void {
+    // Intentionally preserve BRICKSHOT's colored modular brick weapons.
   }
 
   getMuzzleLocalVmPosition(): THREE.Vector3 {
     const bp = WEAPON_BLUEPRINTS[this.activeId];
     const model = this.models.get(this.activeId)!;
     this.viewModelRoot.updateMatrixWorld(true);
-    const glbMuzzle = this.glbMuzzles.get(this.activeId);
-    if (glbMuzzle) {
-      this.scratchMuzzle.copy(glbMuzzle);
-    } else {
-      this.scratchMuzzle.set(bp.muzzleLocal.x, bp.muzzleLocal.y, bp.muzzleLocal.z);
-    }
+    this.scratchMuzzle.set(bp.muzzleLocal.x, bp.muzzleLocal.y, bp.muzzleLocal.z);
     model.root.localToWorld(this.scratchMuzzle);
     return this.scratchMuzzle;
   }
@@ -403,6 +339,8 @@ export class WeaponSystem {
       inspectPressed: boolean;
       switchTo: WeaponId | null;
       speedRatio: number;
+      strafeRatio?: number;
+      velY?: number;
       isGrounded: boolean;
       isSprinting: boolean;
       isSliding: boolean;
@@ -450,6 +388,7 @@ export class WeaponSystem {
       if (base.reloadMode === 'shellByShell') {
         if (p >= 1.0) {
           st.ammo = Math.min(eff.magSize, st.ammo + 1);
+          this.animator.addReloadBump(0.006, 0.02, -0.006, 0.08, -0.06);
           this.bus.emit('reloadMagIn', { weaponId: this.activeId });
           if (st.ammo < eff.magSize) {
             this.reload.elapsed = 0;
@@ -460,8 +399,9 @@ export class WeaponSystem {
           }
         }
       } else {
-        if (!this.ejectFiredForReload && p >= 0.28) {
+        if (!this.ejectFiredForReload && p >= 0.26) {
           this.ejectFiredForReload = true;
+          this.animator.addReloadBump(0.008, 0.012, 0.01, -0.05, 0.08);
           this.viewModelRoot.updateMatrixWorld(true);
           const pos = new THREE.Vector3(bp.ejectLocal.x, bp.ejectLocal.y, bp.ejectLocal.z);
           this.models.get(this.activeId)!.root.localToWorld(pos);
@@ -470,7 +410,13 @@ export class WeaponSystem {
 
         if (!this.magInFiredForReload && p >= 0.72) {
           this.magInFiredForReload = true;
+          this.animator.addReloadBump(0, 0.026, -0.012, 0.14, -0.1);
           this.bus.emit('reloadMagIn', { weaponId: this.activeId });
+        }
+
+        if (!this.rackImpulseFiredForReload && p >= 0.86) {
+          this.rackImpulseFiredForReload = true;
+          this.animator.addReloadBump(-0.006, -0.018, 0.024, -0.09, 0.07);
         }
 
         if (p >= 1.0) {
@@ -518,6 +464,7 @@ export class WeaponSystem {
             base.recoilPitchRad * recoilScale,
             base.recoilYawRad * recoilScale,
           );
+          this.animator.triggerShotBlowback();
 
           if (base.cycleAction !== 'none' && st.ammo > 0) {
             this.cycleTimer = base.cycleSec;
@@ -558,6 +505,8 @@ export class WeaponSystem {
       blueprint: bp,
       parts: activeModel.parts,
       speedRatio: opts.speedRatio,
+      strafeRatio: opts.strafeRatio ?? 0,
+      velY: opts.velY ?? 0,
       isGrounded: opts.isGrounded,
       isSprinting: opts.isSprinting,
       isSliding: opts.isSliding,

@@ -49,12 +49,12 @@ export class FirstPersonHands {
   constructor(palette: PlasticPalette) {
     this.palette = palette;
     const carbonMat = palette.get('carbon');
-    const gunmetalMat = palette.get('gunmetal');
-    const slateMat = palette.get('slate');
-    const neonCyanMat = palette.get('neonCyan');
+    const graphiteMat = palette.get('adGraphite');
+    const slateMat = palette.get('adConcreteDark');
+    const mutedCyanMat = palette.get('adCyanMuted');
 
-    this.rightRig = this.buildHandRig(false, carbonMat, gunmetalMat, slateMat, neonCyanMat);
-    this.leftRig = this.buildHandRig(true, carbonMat, gunmetalMat, slateMat, neonCyanMat);
+    this.rightRig = this.buildHandRig(false, carbonMat, graphiteMat, slateMat, mutedCyanMat);
+    this.leftRig = this.buildHandRig(true, carbonMat, graphiteMat, slateMat, mutedCyanMat);
 
     this.spareMagMesh = new THREE.Group();
     this.spareMagMesh.name = 'spareMag';
@@ -358,48 +358,57 @@ export class FirstPersonHands {
       rrz -= wave * 0.3;
     }
 
+    const easeOut = (t: number): number => {
+      const k = 1 - Math.max(0, Math.min(1, t));
+      return 1 - k * k * k;
+    };
+    const easeInOut = (t: number): number => {
+      const x = Math.max(0, Math.min(1, t));
+      return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+    };
+
     if (reloadPhase === 'reloading') {
       const p = reloadProgress;
       if (reloadMode === 'topMag') {
         if (p < 0.32) {
-          const k = p / 0.32;
+          const k = easeInOut(p / 0.32);
           lx += k * 0.01;
           ly += k * 0.075;
           lz -= k * 0.02;
           lrx -= k * 0.32;
         } else if (p < 0.78) {
-          const u = (p - 0.32) / 0.46;
+          const u = easeInOut((p - 0.32) / 0.46);
           this.spareMagMesh.visible = u < 0.88;
           lx += 0.01 - Math.sin(u * Math.PI) * 0.028;
           ly += 0.095 - u * 0.03;
           lz -= 0.025;
           lrx -= 0.38 * (1 - u * 0.5);
         } else {
-          const slap = Math.sin(((p - 0.78) / 0.22) * Math.PI);
-          ly += 0.052 - slap * 0.034;
+          const slap = Math.sin(easeOut((p - 0.78) / 0.22) * Math.PI);
+          ly += 0.052 - slap * 0.036;
           lz -= 0.02;
           lrx -= 0.2 * (1 - slap);
         }
       } else if (reloadMode === 'drum') {
         if (p < 0.34) {
-          const k = p / 0.34;
+          const k = easeInOut(p / 0.34);
           lx -= k * 0.06;
           ly -= k * 0.095;
           lz += k * 0.045;
           lrx += k * 0.38;
         } else if (p < 0.84) {
-          const u = (p - 0.34) / 0.5;
+          const u = easeInOut((p - 0.34) / 0.5);
           this.spareMagMesh.visible = u < 0.92;
           lx += -0.06 + u * 0.065;
           ly += -0.095 + u * 0.1;
           lz += 0.045 - u * 0.03;
           lrx += 0.35 * (1 - u);
         } else {
-          const bump = Math.sin(((p - 0.84) / 0.16) * Math.PI);
-          ly += bump * 0.032;
+          const bump = Math.sin(easeOut((p - 0.84) / 0.16) * Math.PI);
+          ly += bump * 0.034;
         }
       } else if (reloadMode === 'shellByShell') {
-        const arc = Math.sin(p * Math.PI);
+        const arc = Math.sin(easeInOut(p) * Math.PI);
         this.spareMagMesh.visible = p < 0.82;
         lx += arc * 0.028;
         ly += -0.055 + arc * 0.072;
@@ -407,27 +416,27 @@ export class FirstPersonHands {
         lrx += (1 - arc) * 0.25;
       } else {
         if (p < 0.28) {
-          const k = p / 0.28;
+          const k = easeInOut(p / 0.28);
           lx -= k * 0.05;
-          ly -= k * 0.07;
-          lz += k * 0.03;
-          lrx += k * 0.35;
+          ly -= k * 0.072;
+          lz += k * 0.032;
+          lrx += k * 0.36;
           this.setFingerCurl(this.leftRig, true, 0.45, 0.25);
         } else if (p < 0.76) {
-          const u = (p - 0.28) / 0.48;
+          const u = easeInOut((p - 0.28) / 0.48);
           const arc = Math.sin(u * Math.PI);
           this.spareMagMesh.visible = u < 0.92;
           lx += -0.05 + u * 0.068;
-          ly += -0.07 + u * 0.088 + arc * 0.015;
-          lz += 0.03 - u * 0.025;
+          ly += -0.072 + u * 0.09 + arc * 0.016;
+          lz += 0.032 - u * 0.027;
           lrx += 0.32 * (1 - u);
           lry += -0.2 * arc;
-          this.setFingerCurl(this.leftRig, true, 0.72, 0.65);
+          this.setFingerCurl(this.leftRig, true, 0.74, 0.66);
         } else {
-          const rackAmt = Math.sin(((p - 0.76) / 0.24) * Math.PI);
+          const rackAmt = Math.sin(easeOut((p - 0.76) / 0.24) * Math.PI);
           lx += rackAmt * 0.028;
-          ly += rackAmt * 0.082;
-          lz += rackAmt * 0.015;
+          ly += rackAmt * 0.084;
+          lz += rackAmt * 0.016;
           lrx -= rackAmt * 0.42;
           this.setFingerCurl(this.leftRig, true, 0.65, 0.45);
         }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AssetLibrary } from '../assets/AssetLibrary.ts';
 import { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
@@ -235,5 +236,42 @@ describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
 
     palette.dispose();
     geom.dispose();
+  });
+
+  it('preserves colored modular brick weapons after applyGlbAssets and runs finite Paso 3.2 sway/blowback/reloads', () => {
+    const sys = makeSystem();
+    const assets = new AssetLibrary();
+    sys.applyGlbAssets(assets);
+
+    // Every weapon must stay visible with colored brick meshes & finite CoD spring motion.
+    for (const id of ALL_WEAPON_IDS) {
+      sys.resetForNewMatch([id, id === 'snap9' ? 'eagle50' : 'snap9']);
+      sys.update(0.25, 0.25, { ...IDLE_OPTS, strafeRatio: 0.75, speedRatio: 0.8 });
+      const shot = sys.update(0.016, 0.28, {
+        ...IDLE_OPTS,
+        fireHeld: true,
+        yawDelta: 0.02,
+        pitchDelta: -0.01,
+        strafeRatio: -1,
+        velY: 4.5,
+        isGrounded: false,
+      });
+      expect(shot?.fired).toBe(true);
+      expect(sys.weaponMount.children.some((c) => c.visible)).toBe(true);
+      expect(Number.isFinite(sys.weaponMount.position.x)).toBe(true);
+      expect(Number.isFinite(sys.weaponMount.position.y)).toBe(true);
+      expect(Number.isFinite(sys.weaponMount.position.z)).toBe(true);
+      expect(Number.isFinite(sys.weaponMount.rotation.x)).toBe(true);
+      expect(Number.isFinite(sys.weaponMount.rotation.z)).toBe(true);
+
+      sys.update(0.65, 0.95, IDLE_OPTS);
+      sys.triggerReload();
+      for (let step = 0; step < 12; step++) {
+        sys.update(0.18, 1.0 + step * 0.18, IDLE_OPTS);
+        expect(Number.isFinite(sys.weaponMount.position.y)).toBe(true);
+        expect(Number.isFinite(sys.weaponMount.rotation.z)).toBe(true);
+      }
+    }
+    assets.dispose();
   });
 });

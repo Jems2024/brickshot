@@ -95,28 +95,30 @@ export class BlockCharacterMesh {
       }
       this.playLoopClip('Pistol_Idle_Loop', 'Idle_Loop');
 
-      // Attach real GLB weapon to right-hand bone (fallback to root anchor if unnamed).
+      // Attach BRICKSHOT's colored modular brick-and-stud weapon to the right-hand bone.
       let handBone: THREE.Object3D | null = null;
       charRoot.traverse((o) => {
         if (!handBone && /hand[._-]?r$|right.*hand/i.test(o.name)) {
           handBone = o;
         }
       });
-      const wModel = assets?.cloneWeaponModel(weaponId);
-      if (wModel) {
-        wModel.group.scale.setScalar(1 / scale);
-        if (handBone) {
-          wModel.group.rotation.set(Math.PI * 0.5, Math.PI, 0);
-          (handBone as THREE.Object3D).add(wModel.group);
-        } else {
-          wModel.group.position.set(0.32, 1.15, -0.35);
-          this.root.add(wModel.group);
-        }
-        const tip = new THREE.Object3D();
-        tip.position.copy(wModel.muzzleLocal);
-        wModel.group.add(tip);
-        this.glbMuzzleAnchor = tip;
+      const bp = WEAPON_BLUEPRINTS[weaponId];
+      const brickW = brickBuilder.buildModel(bp.specs, bp.worldScale);
+      brickW.parts.evo2.visible = false;
+      brickW.parts.evo3.visible = false;
+      this.currentEvoParts = { evo2: brickW.parts.evo2, evo3: brickW.parts.evo3 };
+      brickW.root.scale.multiplyScalar(1 / scale);
+      if (handBone) {
+        brickW.root.rotation.set(Math.PI * 0.5, Math.PI, 0);
+        (handBone as THREE.Object3D).add(brickW.root);
+      } else {
+        brickW.root.position.set(0.32, 1.15, -0.35);
+        this.root.add(brickW.root);
       }
+      const tip = new THREE.Object3D();
+      tip.position.set(bp.muzzleLocal.x, bp.muzzleLocal.y, bp.muzzleLocal.z);
+      brickW.root.add(tip);
+      this.glbMuzzleAnchor = tip;
       return;
     }
 

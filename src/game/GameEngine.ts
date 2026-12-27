@@ -1067,6 +1067,8 @@ export class GameEngine {
       inspectPressed: frame.inspect,
       switchTo: frame.weaponSwitch,
       speedRatio,
+      strafeRatio: frame.right,
+      velY: p.state.vel.y,
       isGrounded: p.state.grounded,
       isSprinting: p.state.sprinting,
       isSliding: p.state.sliding,
