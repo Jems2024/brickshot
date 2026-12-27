@@ -57,7 +57,7 @@ describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
     await server.close();
   });
 
-  it('serves /healthz, creates rooms with bot backfill, accepts a second player, reconciles input and fires lag-compensated shots', async () => {
+  it('serves /healthz, enforces 2-weapon loadout, accepts a second player, reconciles input and fires lag-compensated shots', async () => {
     const healthRes = await fetch(`http://127.0.0.1:${port}/healthz`);
     expect(healthRes.status).toBe(200);
     expect(healthRes.headers.get('access-control-allow-origin')).toBe('*');
@@ -76,17 +76,18 @@ describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
       mode: 'tdm',
       difficulty: 'normal',
       fillBots: true,
+      loadout: ['brick8Rail', 'snap9'],
     }));
 
     const welcomeA = await a.waitFor((p) => p.type === 's:welcome');
     expect(welcomeA.type).toBe('s:welcome');
     if (welcomeA.type !== 's:welcome') return;
     expect(welcomeA.roomCode).toHaveLength(6);
+    expect(welcomeA.loadout).toEqual(['brick8Rail', 'snap9']);
 
     const snapA = await a.waitFor((p) => p.type === 's:snapshot');
     expect(snapA.type).toBe('s:snapshot');
     if (snapA.type !== 's:snapshot') return;
-    // 4v4 TDM room backfilled with 7 bots + 1 human = 8 combatants.
     expect(snapA.players.length).toBe(8);
 
     const b = await connectClient(port);
@@ -95,20 +96,21 @@ describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
       roomCode: welcomeA.roomCode,
       name: 'Bravo',
       team: 'blue',
+      loadout: ['boltAwp', 'eagle50'],
     }));
     const welcomeB = await b.waitFor((p) => p.type === 's:welcome');
     expect(welcomeB.type).toBe('s:welcome');
     if (welcomeB.type !== 's:welcome') return;
     expect(welcomeB.roomCode).toBe(welcomeA.roomCode);
+    expect(welcomeB.loadout).toEqual(['boltAwp', 'eagle50']);
 
     const roomsRes = await fetch(`http://127.0.0.1:${port}/api/rooms`);
     const roomsJson = await roomsRes.json() as { rooms: { roomCode: string; humans: number; bots: number }[] };
     const found = roomsJson.rooms.find((r) => r.roomCode === welcomeA.roomCode);
     expect(found).toBeDefined();
     expect(found?.humans).toBe(2);
-    expect(found?.bots).toBe(6); // 2 bots yielded seats cleanly!
+    expect(found?.bots).toBe(6);
 
-    // Send batched 60 Hz commands from Alpha and verify lastInputSeq acknowledgement of the full batch.
     const alphaBefore = snapA.players.find((pl) => pl.id === welcomeA.playerId)!;
     a.ws.send(JSON.stringify({
       type: 'c:input',
@@ -123,7 +125,7 @@ describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
         ads: false,
         yaw: 0,
         pitch: 0,
-        weaponId: 'pistol',
+        weaponId: 'snap9',
       })),
     }));
 
@@ -137,31 +139,42 @@ describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
       expect(moved).toBeGreaterThan(0.05);
     }
 
-    // Send a lag-compensated shot from Alpha and confirm server broadcasts s:hit.
+    // Attempt to fire an UNEQUIPPED 3rd weapon ('ak47') -> server MUST reject silently.
     a.ws.send(JSON.stringify({
       type: 'c:fire',
       fireSeq: 1,
-      weaponId: 'pistol',
+      weaponId: 'ak47',
       yaw: 0,
       pitch: 0,
       ads: true,
-      heavy: false,
+      shotServerTime: Date.now(),
+    }));
+    await new Promise((r) => setTimeout(r, 90));
+    expect(a.packets.filter((p) => p.type === 's:hit' && p.shooterId === welcomeA.playerId).length).toBe(0);
+
+    // Fire equipped secondary ('snap9') -> server broadcasts s:hit.
+    a.ws.send(JSON.stringify({
+      type: 'c:fire',
+      fireSeq: 2,
+      weaponId: 'snap9',
+      yaw: 0,
+      pitch: 0,
+      ads: true,
       shotServerTime: Date.now() - 40,
     }));
     const hitEvent = await a.waitFor((p) => p.type === 's:hit' && p.shooterId === welcomeA.playerId);
     expect(hitEvent.type).toBe('s:hit');
 
     // Authoritative reload blocks firing until reload completes.
-    a.ws.send(JSON.stringify({ type: 'c:reload', weaponId: 'pistol' }));
+    a.ws.send(JSON.stringify({ type: 'c:reload', weaponId: 'snap9' }));
     await new Promise((r) => setTimeout(r, 80));
     a.ws.send(JSON.stringify({
       type: 'c:fire',
-      fireSeq: 2,
-      weaponId: 'pistol',
+      fireSeq: 3,
+      weaponId: 'snap9',
       yaw: 0,
       pitch: 0,
       ads: true,
-      heavy: false,
       shotServerTime: Date.now(),
     }));
     await new Promise((r) => setTimeout(r, 120));

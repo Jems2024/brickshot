@@ -16,7 +16,7 @@ describe('Bot AI Difficulty & Targeting', () => {
 
   it('ignores teammates in team mode and targets opposing bots with clear LOS', () => {
     const world = new WorldCollider();
-    const bot = new BotAI('veteran', 'pistol', 0);
+    const bot = new BotAI('veteran', 'brick8Rail', 0);
     const pick = bot.pickTarget(
       'b1',
       'red',

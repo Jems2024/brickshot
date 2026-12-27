@@ -11,6 +11,7 @@ import {
   isValidWeaponId,
   NET_CONFIG,
   normalizeRoomCode,
+  sanitizeLoadoutPair,
   type ServerPacket,
 } from '../src/shared/Protocol.ts';
 import { AbuseGuard, isPlainPayload, resolveClientIp } from './AbuseGuard.ts';
@@ -169,7 +170,8 @@ export function createGameServer(options: { staticDir?: string } = {}): GameServ
             return;
           }
           const team = isValidTeam(parsed.team) ? parsed.team : undefined;
-          const player = room.addHuman(ws, String(parsed.name ?? ''), team);
+          const loadout = sanitizeLoadoutPair(parsed.loadout);
+          const player = room.addHuman(ws, String(parsed.name ?? ''), team, loadout);
           if (player) socketRooms.set(ws, room);
           break;
         }
@@ -183,7 +185,8 @@ export function createGameServer(options: { staticDir?: string } = {}): GameServ
           }
           leaveRoom();
           const team = isValidTeam(parsed.team) ? parsed.team : undefined;
-          const player = room.addHuman(ws, String(parsed.name ?? ''), team);
+          const loadout = sanitizeLoadoutPair(parsed.loadout);
+          const player = room.addHuman(ws, String(parsed.name ?? ''), team, loadout);
           if (player) socketRooms.set(ws, room);
           break;
         }
@@ -243,7 +246,6 @@ export function createGameServer(options: { staticDir?: string } = {}): GameServ
             yaw: Number(parsed.yaw) || 0,
             pitch: Number(parsed.pitch) || 0,
             ads: Boolean(parsed.ads),
-            heavy: Boolean(parsed.heavy),
             shotServerTime: Number(parsed.shotServerTime) || Date.now(),
           });
           break;

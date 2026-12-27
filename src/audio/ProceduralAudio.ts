@@ -1,9 +1,11 @@
 import type { EventBus } from '../core/EventBus.ts';
 import type { WeaponId } from '../core/Types.ts';
+import { WEAPON_STATS } from '../weapons/WeaponStats.ts';
 
 /**
- * Pure procedural Web Audio API synthesizer: punchy shots, authentic plastic toy
- * *CLACK* transients, active Snap Reload chime, hitmarkers, cube pickups and fanfares.
+ * Pure procedural Web Audio API synthesizer: category-distinct weapon reports,
+ * authentic plastic toy *CLACK* transients, shotgun pump rack, sniper bolt cycle,
+ * hitmarkers, cube pickups and evolution fanfares.
  */
 export class ProceduralAudio {
   private ctx: AudioContext | null = null;
@@ -46,7 +48,11 @@ export class ProceduralAudio {
     });
     bus.on('reloadStart', () => this.playPlasticClack(0.55, 660));
     bus.on('reloadMagIn', () => this.playPlasticClack(0.68, 960));
-    bus.on('reloadComplete', () => this.playPlasticClack(0.48, 1120));
+    bus.on('reloadComplete', () => this.playPlasticClack(0.52, 1140));
+    bus.on('weaponCycle', ({ kind }) => {
+      if (kind === 'pump') this.playPumpRack();
+      else this.playBoltAction();
+    });
     bus.on('cubePickup', ({ isPlayer }) => {
       if (isPlayer) this.playCubePickup();
     });
@@ -80,57 +86,132 @@ export class ProceduralAudio {
   private playShot(weaponId: WeaponId, volScale: number): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const t = this.ctx.currentTime;
+    const cat = WEAPON_STATS[weaponId].category;
 
-    if (weaponId === 'sword') {
-      // Crisp air whoosh + plastic edge chime.
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(600, t);
-      filter.frequency.exponentialRampToValueAtTime(1900, t + 0.11);
-      filter.Q.value = 1.8;
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.28 * volScale, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-      src.connect(filter).connect(g).connect(this.masterGain);
-      src.start(t);
-      src.stop(t + 0.17);
-      return;
+    let oscType: OscillatorType = 'triangle';
+    let baseFreq = 240;
+    let endFreq = 48;
+    let bodyDur = 0.12;
+    let bodyVol = 0.34;
+    let noiseFreq = 1400;
+    let noiseQ = 1.1;
+    let noiseDur = 0.1;
+    let noiseVol = 0.3;
+
+    if (weaponId === 'snap9') {
+      baseFreq = 275;
+      noiseFreq = 1750;
+      bodyDur = 0.1;
+      noiseDur = 0.085;
+    } else if (weaponId === 'eagle50') {
+      oscType = 'sawtooth';
+      baseFreq = 140;
+      endFreq = 38;
+      bodyDur = 0.22;
+      bodyVol = 0.48;
+      noiseFreq = 1050;
+      noiseQ = 0.9;
+      noiseDur = 0.2;
+      noiseVol = 0.42;
+    } else if (weaponId === 'arcBlaster') {
+      oscType = 'sawtooth';
+      baseFreq = 215;
+      noiseFreq = 1380;
+      bodyDur = 0.09;
+      bodyVol = 0.28;
+      noiseDur = 0.08;
+      noiseVol = 0.26;
+    } else if (weaponId === 'brickP90') {
+      oscType = 'triangle';
+      baseFreq = 250;
+      noiseFreq = 1850;
+      bodyDur = 0.075;
+      bodyVol = 0.25;
+      noiseDur = 0.07;
+      noiseVol = 0.24;
+    } else if (weaponId === 'brick8Rail') {
+      baseFreq = 170;
+      noiseFreq = 1120;
+      bodyDur = 0.14;
+      bodyVol = 0.38;
+      noiseDur = 0.13;
+      noiseVol = 0.32;
+    } else if (weaponId === 'ak47') {
+      oscType = 'sawtooth';
+      baseFreq = 132;
+      endFreq = 40;
+      bodyDur = 0.17;
+      bodyVol = 0.42;
+      noiseFreq = 820;
+      noiseQ = 0.95;
+      noiseDur = 0.16;
+      noiseVol = 0.36;
+    } else if (cat === 'shotgun') {
+      oscType = 'sawtooth';
+      baseFreq = weaponId === 'brickPump12' ? 98 : 118;
+      endFreq = 30;
+      bodyDur = weaponId === 'brickPump12' ? 0.28 : 0.21;
+      bodyVol = weaponId === 'brickPump12' ? 0.56 : 0.44;
+      noiseFreq = weaponId === 'brickPump12' ? 620 : 760;
+      noiseQ = 0.7;
+      noiseDur = weaponId === 'brickPump12' ? 0.26 : 0.18;
+      noiseVol = weaponId === 'brickPump12' ? 0.5 : 0.4;
+    } else if (cat === 'sniper') {
+      oscType = 'sawtooth';
+      baseFreq = weaponId === 'block50Cal' ? 84 : 112;
+      endFreq = 26;
+      bodyDur = weaponId === 'block50Cal' ? 0.42 : 0.34;
+      bodyVol = weaponId === 'block50Cal' ? 0.65 : 0.58;
+      noiseFreq = weaponId === 'block50Cal' ? 680 : 940;
+      noiseQ = 0.65;
+      noiseDur = weaponId === 'block50Cal' ? 0.4 : 0.32;
+      noiseVol = weaponId === 'block50Cal' ? 0.55 : 0.48;
     }
 
-    // Punchy low body oscillator.
     const osc = this.ctx.createOscillator();
-    osc.type = weaponId === 'blaster' ? 'sawtooth' : 'triangle';
-    const baseFreq = weaponId === 'pistol' ? 260 : weaponId === 'blaster' ? 190 : 145;
+    osc.type = oscType;
     osc.frequency.setValueAtTime(baseFreq, t);
-    osc.frequency.exponentialRampToValueAtTime(48, t + (weaponId === 'rifle' ? 0.18 : 0.11));
-
+    osc.frequency.exponentialRampToValueAtTime(endFreq, t + bodyDur);
     const og = this.ctx.createGain();
-    og.gain.setValueAtTime((weaponId === 'rifle' ? 0.45 : 0.34) * volScale, t);
-    og.gain.exponentialRampToValueAtTime(0.001, t + (weaponId === 'rifle' ? 0.2 : 0.12));
+    og.gain.setValueAtTime(bodyVol * volScale, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + bodyDur + 0.02);
     osc.connect(og).connect(this.masterGain);
     osc.start(t);
-    osc.stop(t + 0.22);
+    osc.stop(t + bodyDur + 0.03);
 
-    // Filtered noise crack + plastic snap.
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.noiseBuffer;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.value = weaponId === 'pistol' ? 1650 : weaponId === 'blaster' ? 1100 : 880;
-    filter.Q.value = 1.1;
+    filter.frequency.value = noiseFreq;
+    filter.Q.value = noiseQ;
     const ng = this.ctx.createGain();
-    ng.gain.setValueAtTime(0.32 * volScale, t);
-    ng.gain.exponentialRampToValueAtTime(0.001, t + (weaponId === 'rifle' ? 0.19 : 0.095));
+    ng.gain.setValueAtTime(noiseVol * volScale, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + noiseDur);
     noise.connect(filter).connect(ng).connect(this.masterGain);
     noise.start(t);
-    noise.stop(t + 0.21);
+    noise.stop(t + noiseDur + 0.02);
+  }
+
+  private playPumpRack(): void {
+    this.playPlasticClackAt(0.55, 580, 0.14);
+    this.playPlasticClackAt(0.62, 820, 0.31);
+  }
+
+  private playBoltAction(): void {
+    this.playPlasticClackAt(0.36, 980, 0.18);
+    this.playPlasticClackAt(0.45, 680, 0.3);
+    this.playPlasticClackAt(0.48, 760, 0.5);
+    this.playPlasticClackAt(0.55, 1180, 0.64);
   }
 
   private playPlasticClack(volume: number, freq: number): void {
+    this.playPlasticClackAt(volume, freq, 0);
+  }
+
+  private playPlasticClackAt(volume: number, freq: number, offsetSec: number): void {
     if (!this.ctx || !this.masterGain) return;
-    const t = this.ctx.currentTime;
+    const t = this.ctx.currentTime + offsetSec;
     const osc = this.ctx.createOscillator();
     osc.type = 'square';
     osc.frequency.setValueAtTime(freq, t);
@@ -180,7 +261,6 @@ export class ProceduralAudio {
   private playArmorCrack(): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const t = this.ctx.currentTime;
-    // High-clarity crystalline glass/shield shatter cue (Apex Legends "cracked" style).
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const hp = this.ctx.createBiquadFilter();

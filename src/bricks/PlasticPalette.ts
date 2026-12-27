@@ -2,21 +2,28 @@ import * as THREE from 'three/webgpu';
 import type { PlasticColorName } from '../core/Types.ts';
 
 export const PLASTIC_HEX: Record<PlasticColorName, number> = {
-  orange: 0xf95d12,
-  red: 0xd91e2a,
-  cyan: 0x1cb5e0,
-  lime: 0x76c814,
-  yellow: 0xf5b816,
-  darkGreen: 0x0b7a53,
+  orange: 0xf96316,
+  red: 0xd9232e,
+  darkRed: 0x881d26,
+  cyan: 0x29abe2,
+  lime: 0x7ac918,
+  yellow: 0xf5be18,
+  amberTranslucent: 0xf59e0b,
+  darkGreen: 0x1b7f4c,
+  olive: 0x627547,
   darkBlue: 0x1e3a8a,
-  purple: 0x7e22ce,
+  royalBlue: 0x1f62c8,
+  purple: 0x7c3aed,
+  woodBrown: 0x935129,
+  silver: 0xbac4d0,
+  darkGray: 0x36404e,
   white: 0xdbe4ee,
   slate: 0x263244,
   sand: 0xe5c88a,
   visor: 0x0f172a,
   energyGold: 0xffc824,
   energyCyan: 0x00f2fe,
-  gunmetal: 0x222c3a,
+  gunmetal: 0x222b38,
   carbon: 0x111722,
   chrome: 0x94a3b8,
   neonCyan: 0x00f2fe,
@@ -53,7 +60,6 @@ function makeGrayDataTexture(
   return tex;
 }
 
-/** Deterministic cheap hash for crisp procedural PBR grain without Math.random instability. */
 function hash2(x: number, y: number): number {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
   return n - Math.floor(n);
@@ -69,7 +75,7 @@ export function createCyberSunsetEnvTexture(): THREE.DataTexture {
   const data = new Uint8Array(w * h * 4);
 
   for (let y = 0; y < h; y++) {
-    const v = y / (h - 1); // 0 = bottom (-90°), 1 = top (+90°) in DataTexture default flipY=false
+    const v = y / (h - 1);
     for (let x = 0; x < w; x++) {
       const u = x / (w - 1);
       const sunAz = Math.exp(-Math.pow((u - 0.25) / 0.14, 2)) + Math.exp(-Math.pow((u - 1.25) / 0.14, 2));
@@ -80,7 +86,6 @@ export function createCyberSunsetEnvTexture(): THREE.DataTexture {
       let b = 0;
 
       if (v >= 0.48) {
-        // Sky hemisphere: fiery orange/amber sunset horizon blending into violet & deep indigo zenith.
         const skyT = (v - 0.48) / 0.52;
         const baseR = THREE.MathUtils.lerp(130, 14, Math.pow(skyT, 0.72));
         const baseG = THREE.MathUtils.lerp(56, 20, Math.pow(skyT, 0.75));
@@ -90,7 +95,6 @@ export function createCyberSunsetEnvTexture(): THREE.DataTexture {
         g = baseG + horizonGlow * (48 + sunAz * 95);
         b = baseB + horizonGlow * (35 - sunAz * 15);
       } else {
-        // Ground bounce hemisphere: dark wet slate reflecting neon cyan & warm amber city lights.
         const gndT = v / 0.48;
         const neonBand = Math.exp(-Math.pow((v - 0.44) / 0.08, 2));
         const cityCyan = Math.max(0, Math.sin(u * Math.PI * 14)) * neonBand;
@@ -119,7 +123,8 @@ export function createCyberSunsetEnvTexture(): THREE.DataTexture {
 }
 
 /**
- * Generates a crisp cyan holographic ADS reticle texture (DOM-free DataTexture).
+ * Generates the clean circular cyan holographic ADS reticle seen across Concept Sheets 01-08:
+ * crisp outer circle + 4 radial cross ticks + precision center dot (zero outer square box).
  */
 export function createHoloReticleTexture(): THREE.DataTexture {
   const size = 128;
@@ -138,45 +143,37 @@ export function createHoloReticleTexture(): THREE.DataTexture {
       let core = 0;
 
       // Center precision dot.
-      if (r < 0.06) {
+      if (r < 0.055) {
         alpha = 1;
         core = 1;
-      } else if (r < 0.11) {
-        alpha = Math.max(alpha, (0.11 - r) / 0.05 * 0.55);
+      } else if (r < 0.1) {
+        alpha = Math.max(alpha, ((0.1 - r) / 0.045) * 0.55);
       }
 
-      // Inner glowing holographic ring.
-      const ringDist = Math.abs(r - 0.34);
-      if (ringDist < 0.045) {
-        const k = 1 - ringDist / 0.045;
-        alpha = Math.max(alpha, k * 0.92);
-        if (ringDist < 0.018) core = Math.max(core, 0.85);
+      // Clean circular holographic ring.
+      const ringDist = Math.abs(r - 0.56);
+      if (ringDist < 0.048) {
+        const k = 1 - ringDist / 0.048;
+        alpha = Math.max(alpha, k * 0.95);
+        if (ringDist < 0.02) core = Math.max(core, 0.85);
       }
 
-      // Fine cross ticks radiating outward from ring.
-      const onH = ay < 0.032 && ax > 0.24 && ax < 0.58;
-      const onV = ax < 0.032 && ay > 0.24 && ay < 0.58;
+      // 4 fine cross ticks crossing the ring (matching Concept Art ADS panels).
+      const onH = ay < 0.028 && ax > 0.34 && ax < 0.76;
+      const onV = ax < 0.028 && ay > 0.34 && ay < 0.76;
       if (onH || onV) {
         const edge = Math.min(ax, ay);
-        const k = 1 - edge / 0.032;
-        alpha = Math.max(alpha, k * 0.95);
-        core = Math.max(core, k * 0.7);
+        const k = 1 - edge / 0.028;
+        alpha = Math.max(alpha, k * 0.96);
+        core = Math.max(core, k * 0.75);
       }
 
-      // Outer chamfered cyberpunk corner brackets.
-      const boxEdge = Math.max(ax, ay);
-      const inBracketGap = Math.min(ax, ay) > 0.34 && Math.min(ax, ay) < 0.74;
-      if (Math.abs(boxEdge - 0.80) < 0.04 && !inBracketGap && boxEdge < 0.86) {
-        alpha = Math.max(alpha, 0.78);
-        core = Math.max(core, 0.35);
-      }
-
-      // Subtle holographic glass edge vignette.
-      const glassTint = boxEdge < 0.92 ? 0.08 : 0;
-      const finalA = Math.min(1, alpha + glassTint);
+      // Soft inner cyan halo inside the circle.
+      const halo = r < 0.56 ? 0.06 * (1 - r / 0.56) : 0;
+      const finalA = Math.min(1, alpha + halo);
 
       const idx = (y * size + x) * 4;
-      data[idx] = Math.round(THREE.MathUtils.lerp(0, 220, core));
+      data[idx] = Math.round(THREE.MathUtils.lerp(0, 225, core));
       data[idx + 1] = Math.round(THREE.MathUtils.lerp(242, 255, core));
       data[idx + 2] = 255;
       data[idx + 3] = Math.round(finalA * 255);
@@ -202,31 +199,28 @@ export class PlasticPalette {
   private holoTex: THREE.DataTexture | null = null;
 
   constructor() {
-    // Mature composite polymer grain + recessed panel groove borders.
     this.polymerRoughnessMap = makeGrayDataTexture(64, 64, (x, y, w, h) => {
       const border = x < 3 || x >= w - 3 || y < 3 || y >= h - 3;
-      const grain = (hash2(x, y) - 0.5) * 34;
+      const grain = (hash2(x, y) - 0.5) * 32;
       return (border ? 175 : 196) + grain;
     });
 
     this.polymerBumpMap = makeGrayDataTexture(64, 64, (x, y, w, h) => {
       const border = x < 2 || x >= w - 2 || y < 2 || y >= h - 2;
-      const grain = (hash2(x * 1.7, y * 1.3) - 0.5) * 28;
-      return (border ? 86 : 152) + grain;
+      const grain = (hash2(x * 1.7, y * 1.3) - 0.5) * 26;
+      return (border ? 88 : 152) + grain;
     });
 
-    // Brushed anodized gunmetal streaks.
     this.metalRoughnessMap = makeGrayDataTexture(64, 64, (x, y) => {
-      const streak = Math.sin(y * 0.9) * 18 + (hash2(x * 0.35, y * 4.2) - 0.5) * 44;
-      return 165 + streak;
+      const streak = Math.sin(y * 0.9) * 18 + (hash2(x * 0.35, y * 4.2) - 0.5) * 40;
+      return 162 + streak;
     });
 
-    // Diagonal tactical carbon-fiber weave for gloves, grips & undersuits.
     this.carbonRoughnessMap = makeGrayDataTexture(
       64,
       64,
       (x, y) => {
-        const cell = ((Math.floor(x / 4) + Math.floor(y / 4)) % 2 === 0);
+        const cell = (Math.floor(x / 4) + Math.floor(y / 4)) % 2 === 0;
         const wave = cell ? Math.sin(x * 0.8) : Math.cos(y * 0.8);
         return (cell ? 185 : 145) + wave * 24;
       },
@@ -237,7 +231,7 @@ export class PlasticPalette {
       64,
       64,
       (x, y) => {
-        const cell = ((Math.floor(x / 4) + Math.floor(y / 4)) % 2 === 0);
+        const cell = (Math.floor(x / 4) + Math.floor(y / 4)) % 2 === 0;
         return cell ? 190 : 95;
       },
       2,
@@ -283,17 +277,42 @@ export class PlasticPalette {
         clearcoat: 1.0,
         clearcoatRoughness: 0.06,
       });
-    } else if (name === 'gunmetal') {
+    } else if (name === 'amberTranslucent') {
       mat = new THREE.MeshPhysicalMaterial({
         color: hex,
-        roughness: 0.30,
-        metalness: 0.85,
-        clearcoat: 0.45,
-        clearcoatRoughness: 0.22,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.32,
+        transparent: true,
+        opacity: 0.82,
+        roughness: 0.14,
+        metalness: 0.08,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        envMapIntensity: 1.5,
+      });
+    } else if (name === 'silver') {
+      mat = new THREE.MeshPhysicalMaterial({
+        color: hex,
+        roughness: 0.24,
+        metalness: 0.78,
+        clearcoat: 0.55,
+        clearcoatRoughness: 0.14,
         roughnessMap: this.metalRoughnessMap,
         bumpMap: this.metalRoughnessMap,
-        bumpScale: 0.01,
-        envMapIntensity: 1.5,
+        bumpScale: 0.008,
+        envMapIntensity: 1.65,
+      });
+    } else if (name === 'gunmetal' || name === 'darkGray') {
+      mat = new THREE.MeshPhysicalMaterial({
+        color: hex,
+        roughness: name === 'darkGray' ? 0.34 : 0.30,
+        metalness: name === 'darkGray' ? 0.48 : 0.82,
+        clearcoat: 0.48,
+        clearcoatRoughness: 0.2,
+        roughnessMap: this.metalRoughnessMap,
+        bumpMap: this.metalRoughnessMap,
+        bumpScale: 0.009,
+        envMapIntensity: 1.45,
       });
     } else if (name === 'chrome') {
       mat = new THREE.MeshPhysicalMaterial({
@@ -315,6 +334,18 @@ export class PlasticPalette {
         bumpMap: this.carbonBumpMap,
         bumpScale: 0.014,
         envMapIntensity: 1.0,
+      });
+    } else if (name === 'woodBrown') {
+      mat = new THREE.MeshPhysicalMaterial({
+        color: hex,
+        roughness: 0.38,
+        metalness: 0.08,
+        clearcoat: 0.52,
+        clearcoatRoughness: 0.24,
+        roughnessMap: this.metalRoughnessMap,
+        bumpMap: this.polymerBumpMap,
+        bumpScale: 0.01,
+        envMapIntensity: 1.15,
       });
     } else if (name === 'buildingDark') {
       mat = new THREE.MeshPhysicalMaterial({
@@ -347,18 +378,18 @@ export class PlasticPalette {
         envMapIntensity: 1.25,
       });
     } else {
-      // Mature stylized composite block (Cyberpunk x Fortnite).
+      // Molded glossy composite toy-brick PBR (clearcoat + subtle micro-roughness).
       mat = new THREE.MeshPhysicalMaterial({
         color: hex,
-        roughness: 0.30,
-        metalness: 0.14,
-        clearcoat: 0.65,
-        clearcoatRoughness: 0.18,
-        reflectivity: 0.75,
+        roughness: 0.28,
+        metalness: 0.12,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.16,
+        reflectivity: 0.78,
         roughnessMap: this.polymerRoughnessMap,
         bumpMap: this.polymerBumpMap,
-        bumpScale: 0.009,
-        envMapIntensity: 1.3,
+        bumpScale: 0.008,
+        envMapIntensity: 1.32,
       });
     }
 
@@ -366,7 +397,6 @@ export class PlasticPalette {
     return mat;
   }
 
-  /** Creates a fresh uncolored PBR composite material for per-instance colored InstancedMesh. */
   createInstancedBase(roughness = 0.32, clearcoat = 0.62): THREE.MeshPhysicalMaterial {
     return new THREE.MeshPhysicalMaterial({
       color: 0xffffff,

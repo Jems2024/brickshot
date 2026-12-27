@@ -7,11 +7,13 @@ import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import { EventBus } from '../core/EventBus.ts';
 import { InputManager } from '../core/InputManager.ts';
-import { createRenderer } from '../core/RendererFactory.ts';
+import { isTouchDevice } from '../core/isMobile.ts';
+import { createRenderer, getTargetPixelRatio } from '../core/RendererFactory.ts';
 import type {
   DamageNumberPopup,
   HudState,
   KillFeedEntry,
+  LoadoutPair,
   MatchConfig,
   RadarBlip,
   ScoreboardRow,
@@ -33,7 +35,12 @@ import {
   RecoilController,
 } from '../shared/RecoilPattern.ts';
 import { HudController } from '../ui/HudController.ts';
-import { MenuController, type OnlineLobbyCreateOptions } from '../ui/MenuController.ts';
+import {
+  loadSavedLoadout,
+  MenuController,
+  type OnlineLobbyCreateOptions,
+} from '../ui/MenuController.ts';
+import { MobileControls } from '../ui/MobileControls.ts';
 import { CombatVFX } from '../vfx/CombatVFX.ts';
 import { getNextEvoCubes, WEAPON_STATS } from '../weapons/WeaponStats.ts';
 import { WeaponSystem } from '../weapons/WeaponSystem.ts';
@@ -43,9 +50,7 @@ type GamePhase = 'menu' | 'playing' | 'paused' | 'ended';
 const FIXED_DT = 1 / 60;
 const BASE_FOV = 78;
 const SPRINT_FOV = 85;
-const ADS_FOV = 56;
 const VM_HIP_FOV = 58;
-const VM_ADS_FOV = 50;
 
 interface WorldDamagePopup {
   id: number;
@@ -81,6 +86,9 @@ export class GameEngine {
   private input: InputManager;
   private hud: HudController;
   private menu: MenuController;
+  private mobileControls: MobileControls | null = null;
+  private isTouch = false;
+  private isMobileRenderer = false;
   private recoil = new RecoilController();
 
   // Phase 2 Multiplayer State
@@ -108,6 +116,7 @@ export class GameEngine {
     mode: 'tdm',
     difficulty: 'normal',
     playerTeam: 'red',
+    loadout: loadSavedLoadout(),
     scoreLimit: 30,
     timeLimitSec: 240,
     sensitivity: 1.0,
@@ -122,7 +131,6 @@ export class GameEngine {
   private rafId = 0;
 
   // Game-feel & Feedback
-  private hitstopTimer = 0;
   private hitmarkerTimer = 0;
   private hitmarkerKind: 'body' | 'head' | 'kill' = 'body';
   private damageFlash = 0;
@@ -155,8 +163,10 @@ export class GameEngine {
     canvas: HTMLCanvasElement,
     hudRoot: HTMLElement,
     menuRoot: HTMLElement,
+    mobileRoot?: HTMLElement,
   ) {
     this.canvas = canvas;
+    this.isTouch = isTouchDevice();
     this.brickBuilder = new BrickBuilder(this.geomFactory, this.palette);
     this.arenaBlueprint = createBrickboxArena();
     this.arenaBuilder = new ArenaBuilder(this.geomFactory, this.palette);
@@ -165,15 +175,37 @@ export class GameEngine {
     this.entities = new EntityManager(this.arenaBlueprint, this.brickBuilder, this.palette, this.bus);
     this.remotes = new RemoteCombatants(this.brickBuilder, this.palette);
 
-    this.input = new InputManager(canvas, () => this.weapons.getActiveId());
+    this.input = new InputManager(
+      canvas,
+      () => this.weapons.getActiveId(),
+      () => this.weapons.getLoadout(),
+    );
+    this.input.setTouchMode(this.isTouch);
     this.input.setSensitivity(this.config.sensitivity);
 
-    this.hud = new HudController(hudRoot, () => {
-      if (this.phase === 'playing') {
-        this.audio.unlock();
-        this.input.requestPointerLock();
-      }
-    });
+    this.hud = new HudController(
+      hudRoot,
+      () => {
+        if (this.phase === 'playing') {
+          this.audio.unlock();
+          this.input.requestPointerLock();
+        }
+      },
+      {
+        onWeaponSelect: (id) => {
+          this.audio.unlock();
+          this.input.triggerWeaponSwitch(id);
+        },
+        onPauseClick: () => {
+          this.pauseMatch();
+        },
+      },
+    );
+    this.hud.setTouchMode(this.isTouch);
+
+    if (mobileRoot && this.isTouch) {
+      this.mobileControls = new MobileControls(mobileRoot, this.input, () => this.audio.unlock());
+    }
 
     this.menu = new MenuController(menuRoot, this.config, {
       onStart: (cfg) => this.startLocalMatch(cfg),
@@ -184,7 +216,7 @@ export class GameEngine {
         this.audio.setVolume(cfg.volume);
       },
       onCreateOnlineRoom: (opts) => { void this.createOnlineRoom(opts); },
-      onJoinOnlineRoom: (code, name, team) => { void this.joinOnlineRoom(code, name, team); },
+      onJoinOnlineRoom: (code, name, team, loadout) => { void this.joinOnlineRoom(code, name, team, loadout); },
       onRefreshRooms: () => { void this.refreshOnlineRooms(); },
       onLeaveToMenu: () => this.leaveToMenu(),
       initialServerUrl: this.net.getCustomServerUrl(),
@@ -212,6 +244,7 @@ export class GameEngine {
     const bundle = await createRenderer(this.canvas);
     this.renderer = bundle.renderer;
     this.backend = bundle.backend;
+    this.isMobileRenderer = bundle.isMobile;
     this.renderer.autoClear = false;
 
     this.entities.setupMatch(this.config.mode, this.config.difficulty, this.config.playerTeam, this.world);
@@ -343,6 +376,7 @@ export class GameEngine {
         mode: opts.mode,
         difficulty: opts.difficulty,
         fillBots: opts.fillBots,
+        loadout: opts.loadout,
       });
     } catch (err) {
       this.menu.setLobbyError(
@@ -351,10 +385,15 @@ export class GameEngine {
     }
   }
 
-  private async joinOnlineRoom(roomCode: string, name: string, team: TeamId): Promise<void> {
+  private async joinOnlineRoom(
+    roomCode: string,
+    name: string,
+    team: TeamId,
+    loadout: LoadoutPair,
+  ): Promise<void> {
     try {
       await this.net.connect((hint) => this.menu.setLobbyError(hint));
-      this.net.send({ type: 'c:join_room', roomCode, name, team });
+      this.net.send({ type: 'c:join_room', roomCode, name, team, loadout });
     } catch (err) {
       this.menu.setLobbyError(
         err instanceof Error ? err.message : 'No se pudo conectar para unirse a la sala.',
@@ -381,6 +420,7 @@ export class GameEngine {
         this.config.mode = pkt.mode;
         this.config.difficulty = pkt.difficulty;
         this.config.playerTeam = pkt.team;
+        this.config.loadout = pkt.loadout;
 
         // Reuse persistent arena & reset destructible bricks (zero VRAM leak).
         this.buildWorld();
@@ -397,7 +437,7 @@ export class GameEngine {
         this.recentSentCmds.length = 0;
         this.visualCorrectionOffset = { x: 0, y: 0, z: 0 };
         this.recoil.reset();
-        this.weapons.resetForNewMatch();
+        this.weapons.resetForNewMatch(pkt.loadout);
         this.dmgPopups.length = 0;
         this.netKillFeed.length = 0;
 
@@ -415,8 +455,9 @@ export class GameEngine {
         this.weapons.viewModelRoot.visible = true;
         this.menu.hide();
         this.hud.setVisible(true);
-        this.input.setAllowPointerLock(true);
-        this.input.requestPointerLock();
+        this.mobileControls?.setVisible(this.isTouch);
+        this.input.setAllowPointerLock(!this.isTouch);
+        if (!this.isTouch) this.input.requestPointerLock();
         break;
       }
 
@@ -465,16 +506,14 @@ export class GameEngine {
         const firstEnd = pkt.ends[0];
         if (firstEnd) {
           const dir = this.tmpDir.set(firstEnd.x, firstEnd.y, firstEnd.z).sub(originVec).normalize();
-          if (pkt.weaponId !== 'sword') this.vfx.flashMuzzle(originVec, col, dir);
-          else this.vfx.spawnSlashArc(originVec, dir, 3.6, col);
+          this.vfx.flashMuzzle(originVec, col, dir);
         }
         for (const end of pkt.ends) {
           const eVec = this.tmpEnd.set(end.x, end.y, end.z);
-          if (pkt.weaponId !== 'sword') this.vfx.spawnTracer(originVec, eVec, col, 0.09);
+          this.vfx.spawnTracer(originVec, eVec, col, 0.09);
           this.vfx.spawnImpactSparks(eVec, pkt.headshot ? 0xffd029 : pkt.damage > 0 ? 0xffffff : 0xe2e8f0, pkt.damage > 0 ? 7 : 4);
         }
         if (isMe && pkt.damage > 0) {
-          if (pkt.weaponId === 'sword') this.hitstopTimer = 0.036;
           this.bus.emit('hit', {
             headshot: pkt.headshot,
             kill: pkt.killed,
@@ -483,7 +522,7 @@ export class GameEngine {
             point: pkt.ends[0],
             distance: 10,
           });
-        } else if (!isMe && pkt.weaponId !== 'sword') {
+        } else if (!isMe) {
           this.bus.emit('shot', { weaponId: pkt.weaponId, isPlayer: false });
         }
         break;
@@ -562,7 +601,7 @@ export class GameEngine {
     this.buildWorld();
     this.debris.clear();
     this.recoil.reset();
-    this.weapons.resetForNewMatch();
+    this.weapons.resetForNewMatch(cfg.loadout);
     this.entities.setupMatch(cfg.mode, cfg.difficulty, cfg.playerTeam, this.world);
     this.prevPlayerPos = { ...this.entities.player.state.pos };
     this.prevEyeHeight = this.entities.player.state.eyeHeight;
@@ -574,20 +613,22 @@ export class GameEngine {
     this.damageFlash = 0;
     this.killBannerTimer = 0;
     this.evoBannerTimer = 0;
-    this.hitstopTimer = 0;
     this.phase = 'playing';
     this.weapons.viewModelRoot.visible = true;
 
     this.menu.hide();
     this.hud.setVisible(true);
-    this.input.setAllowPointerLock(true);
-    this.input.requestPointerLock();
+    this.mobileControls?.setVisible(this.isTouch);
+    this.input.setAllowPointerLock(!this.isTouch);
+    if (!this.isTouch) this.input.requestPointerLock();
   }
 
   private leaveToMenu(): void {
     this.phase = 'menu';
     this.input.setAllowPointerLock(false);
     this.input.exitPointerLock();
+    this.input.resetState();
+    this.mobileControls?.setVisible(false);
     this.hud.setVisible(false);
     this.weapons.viewModelRoot.visible = false;
     if (this.isOnline) {
@@ -603,6 +644,8 @@ export class GameEngine {
     if (this.phase !== 'playing') return;
     this.phase = 'paused';
     this.input.setAllowPointerLock(false);
+    this.input.resetState();
+    this.mobileControls?.setVisible(false);
     this.menu.showPauseMenu(this.isOnline ? this.roomCode : null);
   }
 
@@ -611,14 +654,17 @@ export class GameEngine {
     this.audio.unlock();
     this.phase = 'playing';
     this.menu.hide();
-    this.input.setAllowPointerLock(true);
-    this.input.requestPointerLock();
+    this.mobileControls?.setVisible(this.isTouch);
+    this.input.setAllowPointerLock(!this.isTouch);
+    if (!this.isTouch) this.input.requestPointerLock();
   }
 
   private finishMatch(forcedWinner?: TeamId | 'draw'): void {
     this.phase = 'ended';
     this.input.setAllowPointerLock(false);
     this.input.exitPointerLock();
+    this.input.resetState();
+    this.mobileControls?.setVisible(false);
     this.hud.setVisible(false);
     this.weapons.viewModelRoot.visible = false;
 
@@ -658,6 +704,7 @@ export class GameEngine {
     this.vmCamera.aspect = w / h;
     this.vmCamera.updateProjectionMatrix();
     if (this.renderer) {
+      this.renderer.setPixelRatio(getTargetPixelRatio(this.isMobileRenderer));
       this.renderer.setSize(w, h, false);
     }
   };
@@ -681,11 +728,7 @@ export class GameEngine {
         );
       }
 
-      // Crisp 36 ms melee hitstop slowdown for heavy sword impacts.
-      const timeScale = this.hitstopTimer > 0 ? 0.12 : 1.0;
-      if (this.hitstopTimer > 0) this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
-
-      this.accumulator += rawDt * timeScale;
+      this.accumulator += rawDt;
       let steps = 0;
       while (this.accumulator >= FIXED_DT) {
         this.prevPlayerPos.x = p.state.pos.x;
@@ -798,7 +841,7 @@ export class GameEngine {
         sprint: frame.sprint,
         crouch: frame.crouch,
         moveSpeedMult: WEAPON_STATS[activeWId].moveSpeedMult,
-        adsHeld: frame.ads && !WEAPON_STATS[activeWId].isMelee,
+        adsHeld: frame.ads,
       };
 
       stepCharacterPhysics(p.state, moveInput, this.world, dt);
@@ -881,20 +924,22 @@ export class GameEngine {
     });
 
     const adsBlend = this.weapons.getAdsBlend();
+    const wStats = WEAPON_STATS[this.weapons.getActiveId()];
     const targetFov = THREE.MathUtils.lerp(
       p.state.sprinting || p.state.sliding ? SPRINT_FOV : BASE_FOV,
-      ADS_FOV,
+      wStats.adsWorldFov,
       adsBlend,
     );
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 14));
       this.camera.updateProjectionMatrix();
     }
-    const targetVmFov = THREE.MathUtils.lerp(VM_HIP_FOV, VM_ADS_FOV, adsBlend);
+    const targetVmFov = THREE.MathUtils.lerp(VM_HIP_FOV, wStats.adsVmFov, adsBlend);
     if (Math.abs(this.vmCamera.fov - targetVmFov) > 0.05) {
       this.vmCamera.fov = THREE.MathUtils.lerp(this.vmCamera.fov, targetVmFov, Math.min(1, dt * 16));
       this.vmCamera.updateProjectionMatrix();
     }
+    this.weapons.viewModelRoot.visible = this.phase === 'playing' && !this.weapons.isSniperScopeActive();
 
     const eject = this.weapons.consumeEjectEvent();
     if (eject) {
@@ -923,10 +968,6 @@ export class GameEngine {
       const baseFwd = this.tmpFwd.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
 
       if (this.isOnline) {
-        if (fireRes.isMelee && fireRes.isHeavy) {
-          p.state.vel.x += baseFwd.x * 5.2;
-          p.state.vel.z += baseFwd.z * 5.2;
-        }
         this.net.send({
           type: 'c:fire',
           fireSeq,
@@ -934,52 +975,32 @@ export class GameEngine {
           yaw: p.state.yaw,
           pitch: p.state.pitch,
           ads: adsBlend > 0.5,
-          heavy: fireRes.isHeavy,
           shotServerTime: this.net.getEstimatedServerTime(),
         });
       } else {
-        if (fireRes.isMelee) {
-          if (fireRes.isHeavy) {
-            p.state.vel.x += baseFwd.x * 5.2;
-            p.state.vel.z += baseFwd.z * 5.2;
-          }
-          const meleeRes = this.entities.handlePlayerMelee(
+        this.vfx.flashMuzzle(muzzleWorld, fireRes.tracerColor, baseFwd);
+        const seed = createShotSeed(fireRes.weaponId, fireSeq, 0);
+        const dirs = generatePelletDirections(
+          { x: baseFwd.x, y: baseFwd.y, z: baseFwd.z },
+          fireRes.spreadDeg,
+          fireRes.pellets,
+          seed,
+        );
+        for (const d of dirs) {
+          this.tmpDir.set(d.x, d.y, d.z);
+          this.entities.handlePlayerShotRay(
             eyeOrigin,
-            baseFwd,
+            this.tmpDir,
             fireRes.range,
             fireRes.damage,
+            fireRes.headshotMult,
+            fireRes.weaponId,
+            muzzleWorld,
+            fireRes.tracerColor,
             this.world,
             this.debris,
             this.vfx,
           );
-          if (meleeRes.hit && fireRes.isHeavy) {
-            this.hitstopTimer = 0.036;
-          }
-        } else {
-          this.vfx.flashMuzzle(muzzleWorld, fireRes.tracerColor, baseFwd);
-          const seed = createShotSeed(fireRes.weaponId, fireSeq, 0);
-          const dirs = generatePelletDirections(
-            { x: baseFwd.x, y: baseFwd.y, z: baseFwd.z },
-            fireRes.spreadDeg,
-            fireRes.pellets,
-            seed,
-          );
-          for (const d of dirs) {
-            this.tmpDir.set(d.x, d.y, d.z);
-            this.entities.handlePlayerShotRay(
-              eyeOrigin,
-              this.tmpDir,
-              fireRes.range,
-              fireRes.damage,
-              fireRes.headshotMult,
-              fireRes.weaponId,
-              muzzleWorld,
-              fireRes.tracerColor,
-              this.world,
-              this.debris,
-              this.vfx,
-            );
-          }
         }
       }
     }
@@ -1158,12 +1179,14 @@ export class GameEngine {
       weaponName: activeWpn.displayName,
       ammo: activeState.ammo,
       maxAmmo: activeSlot.maxAmmo,
-      reserveLabel: activeWpn.isMelee ? 'HOJA' : '∞',
+      reserveLabel: '∞',
       evolution: this.weapons.getEvolutionLevel(),
       cubes: this.weapons.getCubes(),
       nextEvoCubes: getNextEvoCubes(this.weapons.getCubes()),
       streak: p.streak,
       isAds: this.weapons.getAdsBlend() > 0.55,
+      sniperScopeActive: this.weapons.isSniperScopeActive(),
+      sniperScopeTint: this.weapons.getSniperScopeTint(),
       isSprinting: p.state.sprinting,
       isSliding: p.state.sliding,
       reload: this.weapons.getReloadHudState(),
@@ -1208,6 +1231,7 @@ export class GameEngine {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResize);
     this.debugEl?.remove();
+    this.mobileControls?.dispose();
     this.net.disconnect();
     this.input.dispose();
     this.arenaBuilder.dispose();

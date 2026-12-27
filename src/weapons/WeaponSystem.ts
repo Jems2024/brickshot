@@ -3,6 +3,7 @@ import { BrickBuilder, type BuiltBrickModel } from '../bricks/BrickBuilder.ts';
 import type { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import { EventBus } from '../core/EventBus.ts';
 import type {
+  LoadoutPair,
   PlasticColorName,
   ReloadHudState,
   ReloadPhase,
@@ -10,16 +11,30 @@ import type {
   WeaponHudSlot,
   WeaponId,
 } from '../core/Types.ts';
+import { DEFAULT_LOADOUT, sanitizeLoadoutPair } from '../shared/Protocol.ts';
 import { FirstPersonHands } from './FirstPersonHands.ts';
 import { SpringAnimator } from './SpringAnimator.ts';
-import { WEAPON_BLUEPRINTS, type WeaponBlueprint } from './WeaponBlueprints.ts';
+import { ALL_WEAPON_IDS, WEAPON_BLUEPRINTS, type WeaponBlueprint } from './WeaponBlueprints.ts';
 import {
   getEffectiveStats,
   getEvolutionLevel,
   WEAPON_STATS,
 } from './WeaponStats.ts';
 
-export const WEAPON_ORDER: WeaponId[] = ['pistol', 'blaster', 'rifle', 'sword'];
+export const WEAPON_ORDER: WeaponId[] = ALL_WEAPON_IDS;
+
+const EJECT_COLORS: Record<WeaponId, PlasticColorName> = {
+  snap9: 'cyan',
+  eagle50: 'darkGray',
+  arcBlaster: 'royalBlue',
+  brickP90: 'amberTranslucent',
+  brick8Rail: 'royalBlue',
+  ak47: 'orange',
+  brickPump12: 'orange',
+  auto12: 'darkGray',
+  boltAwp: 'darkGray',
+  block50Cal: 'darkGray',
+};
 
 export interface WeaponRuntimeState {
   id: WeaponId;
@@ -35,8 +50,6 @@ export interface ClassicReloadState {
 export interface FireResult {
   fired: boolean;
   weaponId: WeaponId;
-  isMelee: boolean;
-  isHeavy: boolean;
   damage: number;
   headshotMult: number;
   pellets: number;
@@ -61,20 +74,20 @@ export class WeaponSystem {
   private states = new Map<WeaponId, WeaponRuntimeState>();
   private animator = new SpringAnimator();
 
-  private activeId: WeaponId = 'pistol';
+  private loadout: LoadoutPair = [...DEFAULT_LOADOUT];
+  private activeId: WeaponId = DEFAULT_LOADOUT[0];
   private cubes = 0;
   private evolution: WeaponEvolutionLevel = 1;
   private evoPopScale = 1.0;
 
   private fireCooldown = 0;
+  private cycleTimer = 0;
+  private cycleDuration = 0;
   private switchDip = 0;
   private adsBlend = 0;
   private inspectActive = false;
   private inspectElapsed = 0;
-  private meleeSwingElapsed = -1;
-  private meleeHeavy = false;
   private lastFireHeld = false;
-  private lastRightHeld = false;
 
   private reload: ClassicReloadState = {
     phase: 'idle',
@@ -96,7 +109,7 @@ export class WeaponSystem {
       this.weaponMount.add(this.hands.root);
     }
 
-    for (const id of WEAPON_ORDER) {
+    for (const id of ALL_WEAPON_IDS) {
       const bp = WEAPON_BLUEPRINTS[id];
       const model = brickBuilder.buildModel(bp.specs, bp.scale);
       model.root.visible = id === this.activeId;
@@ -110,6 +123,22 @@ export class WeaponSystem {
     const activeBp = WEAPON_BLUEPRINTS[this.activeId];
     this.animator.bindBlueprint(activeBp, this.models.get(this.activeId)!.parts);
     this.hands?.attachToWeapon(activeBp);
+  }
+
+  getLoadout(): LoadoutPair {
+    return [this.loadout[0], this.loadout[1]];
+  }
+
+  /** Equips the 2-weapon loadout selected in the pre-match menu. */
+  setLoadout(pair: LoadoutPair): void {
+    const clean = sanitizeLoadoutPair(pair);
+    this.loadout = clean;
+    if (!this.loadout.includes(this.activeId)) {
+      this.forceSwitch(this.loadout[0]);
+    } else {
+      const prevModel = this.models.get(this.activeId);
+      if (prevModel) prevModel.root.visible = true;
+    }
   }
 
   getActiveId(): WeaponId {
@@ -136,6 +165,18 @@ export class WeaponSystem {
     return this.adsBlend;
   }
 
+  isSniperScopeActive(): boolean {
+    return Boolean(
+      WEAPON_STATS[this.activeId].sniperScope &&
+      this.adsBlend > 0.72 &&
+      this.reload.phase === 'idle',
+    );
+  }
+
+  getSniperScopeTint(): 'olive' | 'gray' {
+    return WEAPON_STATS[this.activeId].sniperScope ?? 'gray';
+  }
+
   getReticleOpacity(id: WeaponId = this.activeId): number {
     const mats = this.models.get(id)?.reticleMaterials;
     return mats && mats.length > 0 ? mats[0].opacity : 0;
@@ -147,30 +188,51 @@ export class WeaponSystem {
     return ev;
   }
 
-  resetForNewMatch(): void {
+  resetForNewMatch(loadout?: LoadoutPair): void {
+    if (loadout) {
+      this.loadout = sanitizeLoadoutPair(loadout);
+    }
     this.cubes = 0;
     this.evolution = 1;
     this.fireCooldown = 0;
+    this.cycleTimer = 0;
+    this.cycleDuration = 0;
     this.adsBlend = 0;
     this.inspectActive = false;
-    this.meleeSwingElapsed = -1;
     this.switchDip = 0.6;
     this.reload = { phase: 'idle', elapsed: 0, duration: 1.55 };
     this.ejectFiredForReload = false;
     this.magInFiredForReload = false;
 
-    for (const id of WEAPON_ORDER) {
+    for (const id of ALL_WEAPON_IDS) {
       const model = this.models.get(id)!;
+      model.root.visible = false;
       model.parts.evo2.visible = false;
       model.parts.evo3.visible = false;
       const eff = getEffectiveStats(id, 1);
       this.states.set(id, { id, ammo: eff.magSize });
     }
-    this.switchWeapon('pistol');
+    this.forceSwitch(this.loadout[0]);
   }
 
+  switchToSlot(slot: 0 | 1): boolean {
+    return this.switchWeapon(this.loadout[slot]);
+  }
+
+  cycleEquippedWeapon(): boolean {
+    const next = this.activeId === this.loadout[0] ? this.loadout[1] : this.loadout[0];
+    return this.switchWeapon(next);
+  }
+
+  /** Switches strictly within the player's 2 equipped loadout weapons. */
   switchWeapon(id: WeaponId): boolean {
+    if (!this.loadout.includes(id)) return false;
     if (id === this.activeId) return false;
+    this.forceSwitch(id);
+    return true;
+  }
+
+  private forceSwitch(id: WeaponId): void {
     const prevModel = this.models.get(this.activeId);
     if (prevModel) prevModel.root.visible = false;
 
@@ -182,14 +244,14 @@ export class WeaponSystem {
 
     this.switchDip = 1.0;
     this.fireCooldown = Math.max(this.fireCooldown, 0.16);
+    this.cycleTimer = 0;
+    this.cycleDuration = 0;
     this.inspectActive = false;
-    this.meleeSwingElapsed = -1;
     this.reload.phase = 'idle';
     this.reload.elapsed = 0;
-    return true;
   }
 
-  /** Grants cubes from pickups or killstreaks and evolves weapons live. */
+  /** Grants cubes from pickups or killstreaks and evolves equipped weapons live. */
   addCubes(amount: number): WeaponEvolutionLevel {
     const prev = this.evolution;
     this.cubes += amount;
@@ -197,7 +259,7 @@ export class WeaponSystem {
     if (next > prev) {
       this.evolution = next;
       this.evoPopScale = 1.65;
-      for (const id of WEAPON_ORDER) {
+      for (const id of ALL_WEAPON_IDS) {
         const model = this.models.get(id)!;
         model.parts.evo2.visible = next >= 2;
         model.parts.evo3.visible = next >= 3;
@@ -225,10 +287,10 @@ export class WeaponSystem {
     this.inspectElapsed = 0;
   }
 
-  /** Starts a classic magazine reload (no active-reload minigame). */
+  /** Starts a classic reload (interruptible shell-by-shell for BRICK-PUMP 12). */
   triggerReload(): 'started' | 'ignored' {
     const base = WEAPON_STATS[this.activeId];
-    if (base.isMelee || this.reload.phase !== 'idle') return 'ignored';
+    if (this.reload.phase !== 'idle' || this.cycleTimer > 0.08) return 'ignored';
     const st = this.states.get(this.activeId)!;
     const eff = getEffectiveStats(this.activeId, this.evolution);
     if (st.ammo >= eff.magSize) return 'ignored';
@@ -236,14 +298,14 @@ export class WeaponSystem {
     this.inspectActive = false;
     this.reload.phase = 'reloading';
     this.reload.elapsed = 0;
-    this.reload.duration = base.reloadSec;
+    this.reload.duration =
+      base.reloadMode === 'shellByShell' ? (base.shellReloadSec ?? 0.42) : base.reloadSec;
     this.ejectFiredForReload = false;
     this.magInFiredForReload = false;
     this.bus.emit('reloadStart', { weaponId: this.activeId });
     return 'started';
   }
 
-  /** Returns muzzle position in viewmodel-camera local space (transformed to world by GameEngine). */
   getMuzzleLocalVmPosition(): THREE.Vector3 {
     const bp = WEAPON_BLUEPRINTS[this.activeId];
     const model = this.models.get(this.activeId)!;
@@ -276,52 +338,72 @@ export class WeaponSystem {
     }
 
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    this.cycleTimer = Math.max(0, this.cycleTimer - dt);
     this.switchDip = Math.max(0, this.switchDip - dt * 4.5);
     this.evoPopScale = THREE.MathUtils.lerp(this.evoPopScale, 1.0, Math.min(1, dt * 11));
 
     const bp = WEAPON_BLUEPRINTS[this.activeId];
     const base = WEAPON_STATS[this.activeId];
     const st = this.states.get(this.activeId)!;
+    const eff = getEffectiveStats(this.activeId, this.evolution);
 
     if (opts.alive && opts.reloadPressed) {
       this.triggerReload();
     }
 
     const fireJustPressed = opts.fireHeld && !this.lastFireHeld;
-    const rightJustPressed = opts.adsHeld && !this.lastRightHeld;
 
-    // Classic reload timeline: eject spent block (0.26) -> snap fresh block in (0.72) -> finish (1.0).
+    // Allow firing to interrupt shell-by-shell shotgun reload if at least 1 shell is loaded.
+    if (
+      opts.alive &&
+      this.reload.phase === 'reloading' &&
+      base.reloadMode === 'shellByShell' &&
+      fireJustPressed &&
+      st.ammo > 0
+    ) {
+      this.reload.phase = 'idle';
+      this.reload.elapsed = 0;
+    }
+
     if (this.reload.phase === 'reloading') {
       this.reload.elapsed += dt;
       const p = this.reload.elapsed / this.reload.duration;
 
-      if (!this.ejectFiredForReload && p >= 0.26 && !bp.isMelee) {
-        this.ejectFiredForReload = true;
-        this.viewModelRoot.updateMatrixWorld(true);
-        const pos = new THREE.Vector3(bp.ejectLocal.x, bp.ejectLocal.y, bp.ejectLocal.z);
-        this.models.get(this.activeId)!.root.localToWorld(pos);
-        const ejectColor: PlasticColorName =
-          bp.id === 'pistol' ? 'cyan' : bp.id === 'blaster' ? 'energyGold' : 'purple';
-        this.pendingEject = { positionLocalVm: pos, color: ejectColor };
-      }
-
-      if (!this.magInFiredForReload && p >= 0.72 && !bp.isMelee) {
-        this.magInFiredForReload = true;
-        this.bus.emit('reloadMagIn', { weaponId: this.activeId });
-      }
-
-      if (p >= 1.0) {
-        const eff = getEffectiveStats(this.activeId, this.evolution);
-        if (!base.isMelee) {
-          st.ammo = eff.magSize;
+      if (base.reloadMode === 'shellByShell') {
+        if (p >= 1.0) {
+          st.ammo = Math.min(eff.magSize, st.ammo + 1);
+          this.bus.emit('reloadMagIn', { weaponId: this.activeId });
+          if (st.ammo < eff.magSize) {
+            this.reload.elapsed = 0;
+          } else {
+            this.reload.phase = 'idle';
+            this.reload.elapsed = 0;
+            this.bus.emit('reloadComplete', { weaponId: this.activeId });
+          }
         }
-        this.reload.phase = 'idle';
-        this.reload.elapsed = 0;
-        this.bus.emit('reloadComplete', { weaponId: this.activeId });
+      } else {
+        if (!this.ejectFiredForReload && p >= 0.28) {
+          this.ejectFiredForReload = true;
+          this.viewModelRoot.updateMatrixWorld(true);
+          const pos = new THREE.Vector3(bp.ejectLocal.x, bp.ejectLocal.y, bp.ejectLocal.z);
+          this.models.get(this.activeId)!.root.localToWorld(pos);
+          this.pendingEject = { positionLocalVm: pos, color: EJECT_COLORS[bp.id] };
+        }
+
+        if (!this.magInFiredForReload && p >= 0.72) {
+          this.magInFiredForReload = true;
+          this.bus.emit('reloadMagIn', { weaponId: this.activeId });
+        }
+
+        if (p >= 1.0) {
+          st.ammo = eff.magSize;
+          this.reload.phase = 'idle';
+          this.reload.elapsed = 0;
+          this.bus.emit('reloadComplete', { weaponId: this.activeId });
+        }
       }
     }
 
-    // Weapon inspection (F).
     if (opts.alive && opts.inspectPressed) {
       this.startInspect();
     }
@@ -332,54 +414,25 @@ export class WeaponSystem {
       }
     }
 
-    // ADS blend.
-    const wantAds = opts.alive && opts.adsHeld && this.reload.phase === 'idle' && !bp.isMelee;
+    const boltEasingOut = base.cycleAction === 'bolt' && this.cycleTimer > 0.12;
+    const wantAds = opts.alive && opts.adsHeld && this.reload.phase === 'idle' && !boltEasingOut;
     const adsStep = dt / base.adsTimeSec;
     this.adsBlend = wantAds
       ? Math.min(1, this.adsBlend + adsStep)
-      : Math.max(0, this.adsBlend - adsStep * 1.15);
+      : Math.max(0, this.adsBlend - adsStep * 1.2);
 
-    // Melee swing progression.
-    if (this.meleeSwingElapsed >= 0) {
-      this.meleeSwingElapsed += dt;
-      const swingDur = this.meleeHeavy ? 0.42 : 0.28;
-      if (this.meleeSwingElapsed >= swingDur) {
-        this.meleeSwingElapsed = -1;
-      }
-    }
-
-    // Fire / Slash execution.
     let result: FireResult | null = null;
-    if (opts.alive && this.reload.phase === 'idle' && this.fireCooldown <= 0 && this.switchDip < 0.35) {
+    if (
+      opts.alive &&
+      this.reload.phase === 'idle' &&
+      this.fireCooldown <= 0 &&
+      this.cycleTimer <= 0 &&
+      this.switchDip < 0.35
+    ) {
       const wantFire = base.auto ? opts.fireHeld : fireJustPressed;
-      const wantHeavyMelee = bp.isMelee && rightJustPressed;
-
-      if (bp.isMelee && (wantFire || wantHeavyMelee)) {
-        const isHeavy = wantHeavyMelee;
-        const eff = getEffectiveStats(this.activeId, this.evolution);
-
-        this.meleeSwingElapsed = 0;
-        this.meleeHeavy = isHeavy;
-        this.fireCooldown = isHeavy ? (base.heavyCooldownSec ?? 0.78) : eff.fireIntervalSec;
-        this.animator.addRecoil(base.recoilKickZ, base.recoilPitchRad, base.recoilYawRad);
-
-        result = {
-          fired: true,
-          weaponId: this.activeId,
-          isMelee: true,
-          isHeavy,
-          damage: isHeavy ? Math.round((base.heavyDamage ?? 110) * (this.evolution === 3 ? 1.24 : this.evolution === 2 ? 1.12 : 1)) : eff.damage,
-          headshotMult: base.headshotMult,
-          pellets: 1,
-          spreadDeg: 0,
-          range: isHeavy ? (base.heavyRange ?? 4.1) + (this.evolution - 1) * 0.45 : eff.reach,
-          muzzleLocalVm: this.getMuzzleLocalVmPosition().clone(),
-          tracerColor: base.tracerColor,
-        };
-      } else if (!bp.isMelee && wantFire) {
+      if (wantFire) {
         if (st.ammo > 0) {
           st.ammo--;
-          const eff = getEffectiveStats(this.activeId, this.evolution);
           this.fireCooldown = eff.fireIntervalSec;
           const recoilScale = (this.adsBlend > 0.5 ? 0.58 : 1.0) * eff.recoilMult;
           this.animator.addRecoil(
@@ -388,11 +441,15 @@ export class WeaponSystem {
             base.recoilYawRad * recoilScale,
           );
 
+          if (base.cycleAction !== 'none' && st.ammo > 0) {
+            this.cycleTimer = base.cycleSec;
+            this.cycleDuration = base.cycleSec;
+            this.bus.emit('weaponCycle', { weaponId: this.activeId, kind: base.cycleAction });
+          }
+
           result = {
             fired: true,
             weaponId: this.activeId,
-            isMelee: false,
-            isHeavy: false,
             damage: eff.damage,
             headshotMult: base.headshotMult,
             pellets: base.pellets,
@@ -408,11 +465,14 @@ export class WeaponSystem {
     }
 
     this.lastFireHeld = opts.fireHeld;
-    this.lastRightHeld = opts.adsHeld;
 
-    const swingDur = this.meleeHeavy ? 0.42 : 0.28;
     const activeModel = this.models.get(this.activeId)!;
-    const reloadProgress = this.reload.phase === 'idle' ? 0 : Math.min(1, this.reload.elapsed / this.reload.duration);
+    const reloadProgress =
+      this.reload.phase === 'idle' ? 0 : Math.min(1, this.reload.elapsed / this.reload.duration);
+    const cycleProgress =
+      this.cycleDuration > 0 && this.cycleTimer > 0
+        ? Math.min(1, 1 - this.cycleTimer / this.cycleDuration)
+        : 0;
 
     this.animator.update(this.weaponMount, {
       dt,
@@ -429,16 +489,19 @@ export class WeaponSystem {
       pitchDelta: opts.pitchDelta,
       reloadPhase: this.reload.phase,
       reloadProgress,
+      reloadMode: base.reloadMode,
+      cycleAction: base.cycleAction,
+      cycleProgress,
       inspectActive: this.inspectActive,
       inspectProgress: Math.min(1, this.inspectElapsed / 2.2),
-      meleeSwingProgress: this.meleeSwingElapsed >= 0 ? Math.min(1, this.meleeSwingElapsed / swingDur) : 0,
-      meleeHeavy: this.meleeHeavy,
       switchDip: this.switchDip,
       evoPopScale: this.evoPopScale,
     });
 
-    // Smoothly fade floating cyan ADS holographic reticle (0 in hip-fire -> 0.95 in ADS).
-    const retOpacity = THREE.MathUtils.clamp((this.adsBlend - 0.15) / 0.65, 0, 1) * 0.95;
+    const isSniper = Boolean(base.sniperScope);
+    const retOpacity = isSniper
+      ? 0
+      : THREE.MathUtils.clamp((this.adsBlend - 0.15) / 0.65, 0, 1) * 0.95;
     for (const m of activeModel.reticleMaterials) {
       m.opacity = retOpacity;
     }
@@ -448,6 +511,9 @@ export class WeaponSystem {
       activeModel.parts,
       this.reload.phase,
       reloadProgress,
+      base.reloadMode,
+      base.cycleAction,
+      cycleProgress,
       this.adsBlend,
       this.inspectActive,
     );
@@ -456,21 +522,33 @@ export class WeaponSystem {
   }
 
   getReloadHudState(): ReloadHudState {
+    if (this.reload.phase === 'idle') return { active: false, progress: 0 };
+    const base = WEAPON_STATS[this.activeId];
+    if (base.reloadMode === 'shellByShell') {
+      const st = this.states.get(this.activeId)!;
+      const eff = getEffectiveStats(this.activeId, this.evolution);
+      const frac = Math.min(1, this.reload.elapsed / this.reload.duration);
+      return {
+        active: true,
+        progress: Math.min(1, (st.ammo + frac) / eff.magSize),
+      };
+    }
     return {
-      active: this.reload.phase !== 'idle',
-      progress: this.reload.phase === 'idle' ? 0 : Math.min(1, this.reload.elapsed / this.reload.duration),
+      active: true,
+      progress: Math.min(1, this.reload.elapsed / this.reload.duration),
     };
   }
 
+  /** Returns strictly the 2 equipped loadout weapons for HUD slots 1 & 2. */
   getSlotsHud(): WeaponHudSlot[] {
-    return WEAPON_ORDER.map((id) => {
+    return this.loadout.map((id, idx) => {
       const bp = WEAPON_BLUEPRINTS[id];
       const st = this.states.get(id)!;
       const eff = getEffectiveStats(id, this.evolution);
       return {
         id,
         label: bp.displayName,
-        slot: bp.slot,
+        slot: idx + 1,
         ammo: st.ammo,
         maxAmmo: eff.magSize,
         evolution: this.evolution,

@@ -65,7 +65,17 @@ export interface PlayerStatus {
 
 const BOT_NAMES_RED = ['BLOX-REX', 'TACO-CUBO', 'NOVA-7', 'SPARKY'];
 const BOT_NAMES_BLUE = ['CLACK-9', 'FROST-B', 'PIXEL-X', 'TURBO-4'];
-const BOT_WEAPONS: WeaponId[] = ['pistol', 'blaster', 'rifle', 'pistol'];
+const BOT_WEAPONS: WeaponId[] = [
+  'brick8Rail',
+  'snap9',
+  'arcBlaster',
+  'ak47',
+  'brickPump12',
+  'brickP90',
+  'eagle50',
+  'auto12',
+  'boltAwp',
+];
 
 export class EntityManager {
   readonly botRoot = new THREE.Group();
@@ -86,8 +96,6 @@ export class EntityManager {
   private tmpOrigin = new THREE.Vector3();
   private tmpDir = new THREE.Vector3();
   private tmpEnd = new THREE.Vector3();
-  private tmpToBot = new THREE.Vector3();
-  private tmpHitPt = new THREE.Vector3();
 
   constructor(
     arena: ArenaBlueprint,
@@ -362,16 +370,27 @@ export class EntityManager {
     );
     const dir = this.tmpDir.set(aimDir.x, aimDir.y, aimDir.z).normalize();
     const wStats = WEAPON_STATS[bot.weaponId];
-    const maxRange = bot.weaponId === 'sword' ? 3.2 : 52;
+    const maxRange = Math.min(58, wStats.range);
     const wallHit = world.raycast(origin, dir, maxRange);
     let bestDist = wallHit ? wallHit.distance : maxRange;
     let endPoint = wallHit
       ? this.tmpEnd.set(wallHit.point.x, wallHit.point.y, wallHit.point.z)
       : this.tmpEnd.copy(origin).addScaledVector(dir, maxRange);
 
+    const baseDmg = wStats.damage * (wStats.pellets > 1 ? 3 : 1);
     const botDmg = Math.max(
       9,
-      Math.round(wStats.damage * (bot.ai.profile.difficulty === 'easy' ? 0.36 : bot.ai.profile.difficulty === 'normal' ? 0.52 : 0.68)),
+      Math.min(
+        28,
+        Math.round(
+          baseDmg *
+            (bot.ai.profile.difficulty === 'easy'
+              ? 0.34
+              : bot.ai.profile.difficulty === 'normal'
+                ? 0.48
+                : 0.62),
+        ),
+      ),
     );
 
     const ffa = this.mode === 'ffa';
@@ -490,70 +509,6 @@ export class EntityManager {
       }
     }
     return { hit: false, headshot: false, kill: false };
-  }
-
-  /** Resolves a melee cone/sphere slash from the player's Block Sword. */
-  handlePlayerMelee(
-    eyeOrigin: THREE.Vector3,
-    forwardDir: THREE.Vector3,
-    range: number,
-    damage: number,
-    world: WorldCollider,
-    debris: DebrisPhysics,
-    vfx: CombatVFX,
-  ): { hit: boolean; kill: boolean } {
-    const ffa = this.mode === 'ffa';
-    vfx.spawnSlashArc(eyeOrigin, forwardDir, range, 0x84cc16);
-    let hitAny = false;
-    let killedAny = false;
-
-    for (const bot of this.bots) {
-      if (!bot.alive) continue;
-      if (!ffa && bot.team === this.player.team) continue;
-
-      const toBot = this.tmpToBot.set(
-        bot.state.pos.x - eyeOrigin.x,
-        bot.state.pos.y + 1.0 - eyeOrigin.y,
-        bot.state.pos.z - eyeOrigin.z,
-      );
-      const dist = toBot.length();
-      if (dist > range + 0.55) continue;
-      toBot.normalize();
-      if (toBot.dot(forwardDir) < 0.35) continue;
-
-      hitAny = true;
-      const prevHp = bot.hp;
-      const hitPt = this.tmpHitPt.set(bot.state.pos.x, bot.state.pos.y + 1.2, bot.state.pos.z);
-      vfx.spawnImpactSparks(hitPt, 0xffd029, 10);
-      const killed = this.damageBot(
-        bot,
-        damage,
-        false,
-        this.player.id,
-        this.player.name,
-        this.player.team,
-        'sword',
-        debris,
-      );
-      if (killed) killedAny = true;
-      const cracked = !killed && prevHp >= 38 && bot.hp < 38;
-      this.bus.emit('hit', {
-        headshot: false,
-        kill: killed,
-        cracked,
-        amount: damage,
-        point: { x: hitPt.x, y: hitPt.y, z: hitPt.z },
-        distance: dist,
-      });
-    }
-
-    // Sword also breaks destructible toy-bricks right in front!
-    const wallHit = world.raycast(eyeOrigin, forwardDir, range);
-    if (wallHit && wallHit.kind === 'destructible' && wallHit.brickId !== undefined) {
-      world.damageBrick(wallHit.brickId, damage * 1.4);
-    }
-
-    return { hit: hitAny, kill: killedAny };
   }
 
   private damagePlayer(amount: number, attacker: BotEntity, debris: DebrisPhysics): void {

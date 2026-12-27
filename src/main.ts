@@ -4,8 +4,9 @@ import { GameEngine } from './game/GameEngine.ts';
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const hudRoot = document.getElementById('hud-root') as HTMLElement;
 const menuRoot = document.getElementById('menu-root') as HTMLElement;
+const mobileRoot = document.getElementById('mobile-controls-root') as HTMLElement | null;
 
-const engine = new GameEngine(canvas, hudRoot, menuRoot);
+const engine = new GameEngine(canvas, hudRoot, menuRoot, mobileRoot ?? undefined);
 engine.init().catch((err) => {
   console.error('BRICKSHOT init failed:', err);
   menuRoot.classList.remove('hidden');

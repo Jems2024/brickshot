@@ -9,26 +9,33 @@ import {
 } from './BrickMetrics.ts';
 import { PlasticPalette } from './PlasticPalette.ts';
 
-export type BrickKind = 'box' | 'curvedSight' | 'swordTip' | 'holoSight';
+export type BrickKind = 'box' | 'curvedSight' | 'holoSight' | 'scopeLens';
+
+export type StudDirection = 'up' | 'down' | 'front' | 'back' | 'left' | 'right' | 'bothSides';
 
 export interface BrickSpec {
   id?: string;
   kind?: BrickKind;
-  /** Center position in normalized grid units; y is the bottom of the brick. */
+  /** Center position in normalized stud grid units; y is the bottom of the brick. */
   gx: number;
   y: number;
   gz: number;
-  /** Span in stud units (for box). */
+  /** Span in stud units. */
   sx: number;
   sz: number;
   height: BrickHeightKind | number;
   color: PlasticColorName;
   studs?: boolean;
-  /** Optional explicit stud offset positions relative to brick center (in stud units). */
-  studDirection?: 'up' | 'down' | 'front' | 'back' | 'left' | 'right';
-  /** Optional sub-group tag for reload/evolution animation. */
+  studDirection?: StudDirection;
+  /** Optional explicit stud row/col override for compact visual detailing. */
+  studCountX?: number;
+  studCountZ?: number;
+  /** Optional brick Euler rotations (radians) for angled grips, banana mags & bipod legs. */
+  rx?: number;
+  ry?: number;
+  rz?: number;
+  /** Optional sub-group tag for classic reload / cycle / evolution animation. */
   partGroup?: BrickPartGroup;
-  /** Cast shadows (true for viewmodels/props). */
   castShadow?: boolean;
 }
 
@@ -57,10 +64,8 @@ export class BrickBuilder {
       'base',
       'magazine',
       'slide',
-      'sightHinge',
-      'energyCore',
+      'bolt',
       'pump',
-      'bladeUpper',
       'evo2',
       'evo3',
     ];
@@ -74,18 +79,52 @@ export class BrickBuilder {
 
     const studGeom = this.geomFactory.getStudGeometry();
     const reticleMaterials: THREE.MeshBasicMaterial[] = [];
+    const studBuckets = new Map<string, { group: BrickPartGroup; color: PlasticColorName; mats: THREE.Matrix4[] }>();
+
+    const pushStud = (
+      groupName: BrickPartGroup,
+      color: PlasticColorName,
+      parentMatrix: THREE.Matrix4,
+      localPos: THREE.Vector3,
+      localRot: THREE.Euler,
+      studScale = 1.0,
+    ): void => {
+      const localMat = new THREE.Matrix4().compose(
+        localPos,
+        new THREE.Quaternion().setFromEuler(localRot),
+        new THREE.Vector3(studScale, studScale, studScale),
+      );
+      const finalMat = new THREE.Matrix4().multiplyMatrices(parentMatrix, localMat);
+      const key = `${groupName}|${color}`;
+      let bucket = studBuckets.get(key);
+      if (!bucket) {
+        bucket = { group: groupName, color, mats: [] };
+        studBuckets.set(key, bucket);
+      }
+      bucket.mats.push(finalMat);
+    };
+
+    const tmpPos = new THREE.Vector3();
+    const tmpQuat = new THREE.Quaternion();
+    const tmpEuler = new THREE.Euler();
+    const tmpScale = new THREE.Vector3(1, 1, 1);
+    const tmpParentMat = new THREE.Matrix4();
+    const tmpLocalPos = new THREE.Vector3();
+    const tmpLocalRot = new THREE.Euler();
+
     let brickCount = 0;
     let studCount = 0;
 
     for (const spec of specs) {
-      const targetGroup = parts[spec.partGroup ?? 'base'];
+      const groupName: BrickPartGroup = spec.partGroup ?? 'base';
+      const targetGroup = parts[groupName];
       const mat = this.palette.get(spec.color);
       const kind = spec.kind ?? 'box';
-      const castShadow = spec.castShadow ?? true;
+      const castShadow = spec.castShadow ?? false;
       brickCount++;
 
       if (kind === 'holoSight') {
-        // Pure floating translucent cyan holographic reticle — ZERO black box or solid frame!
+        // Pure floating circular cyan holographic reticle — ZERO opaque box or frame!
         const pieceGroup = new THREE.Group();
         pieceGroup.position.set(spec.gx * U, spec.y, spec.gz * U);
 
@@ -99,7 +138,7 @@ export class BrickBuilder {
           depthTest: false,
           side: THREE.DoubleSide,
         });
-        const reticle = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 1.12), reticleMat);
+        const reticle = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 1.18), reticleMat);
         reticle.name = 'holoReticle';
         reticle.renderOrder = 20;
         pieceGroup.add(reticle);
@@ -109,115 +148,136 @@ export class BrickBuilder {
         continue;
       }
 
-      if (kind === 'curvedSight') {
+      if (kind === 'scopeLens') {
         const pieceGroup = new THREE.Group();
         pieceGroup.position.set(spec.gx * U, spec.y, spec.gz * U);
-
-        const bodyMesh = new THREE.Mesh(this.geomFactory.getCurvedSightGeometry(), mat);
-        bodyMesh.castShadow = castShadow;
-        bodyMesh.receiveShadow = true;
-        pieceGroup.add(bodyMesh);
-
-        if (spec.studs !== false) {
-          // Elevated yellow stud seated on the flat rear shoulder (+Z) of the curved sight.
-          const studMesh = new THREE.Mesh(studGeom, mat);
-          studMesh.position.set(0, 0.94, 0.56);
-          studMesh.castShadow = castShadow;
-          studMesh.receiveShadow = true;
-          pieceGroup.add(studMesh);
-          studCount++;
-        }
-
+        const h = typeof spec.height === 'number' ? spec.height : brickHeight(spec.height);
+        const lensMat = new THREE.MeshBasicMaterial({
+          color: 0x22d3ee,
+          transparent: true,
+          opacity: 0.42,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const lens = new THREE.Mesh(new THREE.PlaneGeometry(spec.sx * U, h), lensMat);
+        lens.position.set(0, h * 0.5, 0);
+        if (spec.rx) lens.rotation.x = spec.rx;
+        if (spec.ry) lens.rotation.y = spec.ry;
+        pieceGroup.add(lens);
         targetGroup.add(pieceGroup);
         continue;
       }
 
-      if (kind === 'swordTip') {
+      if (kind === 'curvedSight') {
         const pieceGroup = new THREE.Group();
         pieceGroup.position.set(spec.gx * U, spec.y, spec.gz * U);
-
-        const bodyMesh = new THREE.Mesh(this.geomFactory.getSwordTipGeometry(), mat);
+        const bodyMesh = new THREE.Mesh(this.geomFactory.getCurvedSightGeometry(), mat);
         bodyMesh.castShadow = castShadow;
         bodyMesh.receiveShadow = true;
+        bodyMesh.scale.set(spec.sx, 1, spec.sz / 2);
         pieceGroup.add(bodyMesh);
 
         if (spec.studs !== false) {
-          const studMesh = new THREE.Mesh(studGeom, mat);
-          studMesh.position.set(0, brickHeight('tall') - 0.14, 0);
-          studMesh.castShadow = castShadow;
-          studMesh.receiveShadow = true;
-          pieceGroup.add(studMesh);
-          studCount++;
+          tmpPos.set(spec.gx * U, spec.y, spec.gz * U);
+          tmpEuler.set(spec.rx ?? 0, spec.ry ?? 0, spec.rz ?? 0);
+          tmpQuat.setFromEuler(tmpEuler);
+          tmpParentMat.compose(tmpPos, tmpQuat, tmpScale);
+          const countX = Math.max(1, Math.round(spec.sx));
+          for (let ix = 0; ix < countX; ix++) {
+            const ox = (ix - (countX - 1) * 0.5) * U;
+            tmpLocalPos.set(ox, 0.94, 0.25 * (spec.sz / 2));
+            tmpLocalRot.set(0, 0, 0);
+            pushStud(groupName, spec.color, tmpParentMat, tmpLocalPos, tmpLocalRot, 0.92);
+            studCount++;
+          }
         }
-
         targetGroup.add(pieceGroup);
         continue;
       }
 
       const h = typeof spec.height === 'number' ? spec.height : brickHeight(spec.height);
       const bodyGeom = this.geomFactory.getBrickBodyGeometry(spec.sx, spec.sz, h);
-      const brickGroup = new THREE.Group();
-      brickGroup.position.set(spec.gx * U, spec.y, spec.gz * U);
-
       const bodyMesh = new THREE.Mesh(bodyGeom, mat);
+      bodyMesh.position.set(spec.gx * U, spec.y, spec.gz * U);
+      bodyMesh.rotation.set(spec.rx ?? 0, spec.ry ?? 0, spec.rz ?? 0);
       bodyMesh.castShadow = castShadow;
       bodyMesh.receiveShadow = true;
-      brickGroup.add(bodyMesh);
+      targetGroup.add(bodyMesh);
 
       if (spec.studs) {
+        tmpPos.set(spec.gx * U, spec.y, spec.gz * U);
+        tmpEuler.set(spec.rx ?? 0, spec.ry ?? 0, spec.rz ?? 0);
+        tmpQuat.setFromEuler(tmpEuler);
+        tmpParentMat.compose(tmpPos, tmpQuat, tmpScale);
+
         const dir = spec.studDirection ?? 'up';
-        if (dir === 'up') {
-          for (let ix = 0; ix < spec.sx; ix++) {
-            for (let iz = 0; iz < spec.sz; iz++) {
-              const sx = (ix - (spec.sx - 1) * 0.5) * U;
-              const sz = (iz - (spec.sz - 1) * 0.5) * U;
-              const stud = new THREE.Mesh(studGeom, mat);
-              stud.position.set(sx, h - 0.04, sz);
-              stud.castShadow = castShadow;
-              stud.receiveShadow = true;
-              brickGroup.add(stud);
+        const nx = Math.max(1, spec.studCountX ?? Math.floor(spec.sx + 0.05));
+        const nz = Math.max(1, spec.studCountZ ?? Math.floor(spec.sz + 0.05));
+        const ny = Math.max(1, Math.floor(h / 0.72 + 0.05));
+        const sScale = Math.min(1.0, Math.min(spec.sx / nx, spec.sz / nz) * 1.0);
+
+        if (dir === 'up' || dir === 'down') {
+          const sign = dir === 'up' ? 1 : -1;
+          for (let ix = 0; ix < nx; ix++) {
+            for (let iz = 0; iz < nz; iz++) {
+              const ox = (ix - (nx - 1) * 0.5) * (spec.sx * U / nx);
+              const oz = (iz - (nz - 1) * 0.5) * (spec.sz * U / nz);
+              tmpLocalPos.set(ox, dir === 'up' ? h - 0.03 : 0.03, oz);
+              tmpLocalRot.set(sign > 0 ? 0 : Math.PI, 0, 0);
+              pushStud(groupName, spec.color, tmpParentMat, tmpLocalPos, tmpLocalRot, sScale);
               studCount++;
             }
           }
         } else if (dir === 'front' || dir === 'back') {
           const sign = dir === 'front' ? -1 : 1;
-          for (let ix = 0; ix < spec.sx; ix++) {
-            const sx = (ix - (spec.sx - 1) * 0.5) * U;
-            const stud = new THREE.Mesh(studGeom, mat);
-            stud.rotation.x = sign * (Math.PI / 2);
-            stud.position.set(sx, h * 0.5, sign * (spec.sz * 0.5 * U - 0.04));
-            stud.castShadow = castShadow;
-            stud.receiveShadow = true;
-            brickGroup.add(stud);
-            studCount++;
+          for (let ix = 0; ix < nx; ix++) {
+            for (let iy = 0; iy < ny; iy++) {
+              const ox = (ix - (nx - 1) * 0.5) * (spec.sx * U / nx);
+              const oy = (iy + 0.5) * (h / ny);
+              tmpLocalPos.set(ox, oy, sign * (spec.sz * 0.5 * U - 0.03));
+              tmpLocalRot.set(sign * (Math.PI / 2), 0, 0);
+              pushStud(groupName, spec.color, tmpParentMat, tmpLocalPos, tmpLocalRot, Math.min(0.88, h / ny));
+              studCount++;
+            }
           }
-        } else if (dir === 'left' || dir === 'right') {
-          const sign = dir === 'right' ? 1 : -1;
-          for (let iz = 0; iz < spec.sz; iz++) {
-            const sz = (iz - (spec.sz - 1) * 0.5) * U;
-            const stud = new THREE.Mesh(studGeom, mat);
-            stud.rotation.z = -sign * (Math.PI / 2);
-            stud.position.set(sign * (spec.sx * 0.5 * U - 0.04), h * 0.5, sz);
-            stud.castShadow = castShadow;
-            stud.receiveShadow = true;
-            brickGroup.add(stud);
-            studCount++;
+        } else if (dir === 'left' || dir === 'right' || dir === 'bothSides') {
+          const signs = dir === 'bothSides' ? [-1, 1] : [dir === 'right' ? 1 : -1];
+          for (const sign of signs) {
+            for (let iz = 0; iz < nz; iz++) {
+              for (let iy = 0; iy < ny; iy++) {
+                const oz = (iz - (nz - 1) * 0.5) * (spec.sz * U / nz);
+                const oy = (iy + 0.5) * (h / ny);
+                tmpLocalPos.set(sign * (spec.sx * 0.5 * U - 0.03), oy, oz);
+                tmpLocalRot.set(0, 0, -sign * (Math.PI / 2));
+                pushStud(groupName, spec.color, tmpParentMat, tmpLocalPos, tmpLocalRot, Math.min(0.88, h / ny));
+                studCount++;
+              }
+            }
           }
         }
       }
-
-      targetGroup.add(brickGroup);
     }
 
-    // By default, evolution attachments and hidden energy core start hidden until triggered.
+    // Build ONE InstancedMesh per (partGroup, color) bucket for ultra-low draw calls!
+    for (const bucket of studBuckets.values()) {
+      const mat = this.palette.get(bucket.color);
+      const inst = new THREE.InstancedMesh(studGeom, mat, bucket.mats.length);
+      inst.castShadow = false;
+      inst.receiveShadow = true;
+      for (let i = 0; i < bucket.mats.length; i++) {
+        inst.setMatrixAt(i, bucket.mats[i]);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      parts[bucket.group].add(inst);
+    }
+
     parts.evo2.visible = false;
     parts.evo3.visible = false;
-    parts.energyCore.visible = false;
 
     return { root, parts, reticleMaterials, brickCount, studCount };
   }
 
-  /** Helper exposing stud height for sight calibration tests. */
   getStudTopOffset(): number {
     return STUD_HEIGHT;
   }

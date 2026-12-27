@@ -1,11 +1,36 @@
 import type {
   Difficulty,
   GameMode,
+  LoadoutPair,
   MatchConfig,
   MatchSummary,
   TeamId,
+  WeaponCategory,
+  WeaponId,
 } from '../core/Types.ts';
-import type { RoomSummary } from '../shared/Protocol.ts';
+import { DEFAULT_LOADOUT, type RoomSummary, sanitizeLoadoutPair } from '../shared/Protocol.ts';
+import { ALL_WEAPON_IDS } from '../weapons/WeaponBlueprints.ts';
+import { WEAPON_CATEGORIES, WEAPON_STATS } from '../weapons/WeaponStats.ts';
+
+const LOADOUT_STORAGE_KEY = 'brickshot_loadout_v2';
+
+export function loadSavedLoadout(): LoadoutPair {
+  try {
+    const raw = localStorage.getItem(LOADOUT_STORAGE_KEY);
+    if (!raw) return [...DEFAULT_LOADOUT];
+    return sanitizeLoadoutPair(JSON.parse(raw));
+  } catch {
+    return [...DEFAULT_LOADOUT];
+  }
+}
+
+function saveLoadout(pair: LoadoutPair): void {
+  try {
+    localStorage.setItem(LOADOUT_STORAGE_KEY, JSON.stringify(pair));
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
 
 export interface OnlineLobbyCreateOptions {
   name: string;
@@ -13,12 +38,15 @@ export interface OnlineLobbyCreateOptions {
   mode: GameMode;
   difficulty: Difficulty;
   fillBots: boolean;
+  loadout: LoadoutPair;
 }
 
 export class MenuController {
   private root: HTMLElement;
   private config: MatchConfig;
   private tab: 'local' | 'online' = 'local';
+  private editingSlot: 0 | 1 = 0;
+  private activeCategory: WeaponCategory = 'rifle';
   private nickname = 'OPERADOR';
   private fillBots = true;
   private joinCode = '';
@@ -30,7 +58,7 @@ export class MenuController {
   private onResume: () => void;
   private onSettingsChange: (cfg: MatchConfig) => void;
   private onCreateOnlineRoom: (opts: OnlineLobbyCreateOptions) => void;
-  private onJoinOnlineRoom: (code: string, name: string, team: TeamId) => void;
+  private onJoinOnlineRoom: (code: string, name: string, team: TeamId, loadout: LoadoutPair) => void;
   private onRefreshRooms: () => void;
   private onLeaveToMenu: () => void;
   private onServerUrlChange?: (url: string) => void;
@@ -43,7 +71,7 @@ export class MenuController {
       onResume: () => void;
       onSettingsChange: (cfg: MatchConfig) => void;
       onCreateOnlineRoom: (opts: OnlineLobbyCreateOptions) => void;
-      onJoinOnlineRoom: (code: string, name: string, team: TeamId) => void;
+      onJoinOnlineRoom: (code: string, name: string, team: TeamId, loadout: LoadoutPair) => void;
       onRefreshRooms: () => void;
       onLeaveToMenu: () => void;
       onServerUrlChange?: (url: string) => void;
@@ -51,7 +79,11 @@ export class MenuController {
     },
   ) {
     this.root = root;
-    this.config = { ...initialConfig };
+    this.config = {
+      ...initialConfig,
+      loadout: sanitizeLoadoutPair(initialConfig.loadout ?? loadSavedLoadout()),
+    };
+    this.activeCategory = WEAPON_STATS[this.config.loadout[0]].category;
     this.onStart = callbacks.onStart;
     this.onResume = callbacks.onResume;
     this.onSettingsChange = callbacks.onSettingsChange;
@@ -62,7 +94,6 @@ export class MenuController {
     this.onServerUrlChange = callbacks.onServerUrlChange;
     this.serverUrl = callbacks.initialServerUrl ?? '';
 
-    // Auto-open Online tab if a shareable ?room=XXXXXX link was opened!
     const urlRoom = new URLSearchParams(window.location.search).get('room');
     if (urlRoom) {
       this.tab = 'online';
@@ -101,6 +132,21 @@ export class MenuController {
     this.root.innerHTML = '';
   }
 
+  private selectWeaponForActiveSlot(id: WeaponId): void {
+    const otherSlot: 0 | 1 = this.editingSlot === 0 ? 1 : 0;
+    const cur: LoadoutPair = [this.config.loadout[0], this.config.loadout[1]];
+    if (cur[otherSlot] === id) {
+      // Swap so player always carries exactly 2 distinct weapons.
+      cur[otherSlot] = cur[this.editingSlot];
+      cur[this.editingSlot] = id;
+    } else {
+      cur[this.editingSlot] = id;
+    }
+    this.config.loadout = sanitizeLoadoutPair(cur);
+    saveLoadout(this.config.loadout);
+    this.onSettingsChange({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair });
+  }
+
   private renderRoomRows(): string {
     if (this.rooms.length === 0) {
       return '<div class="room-empty">No hay salas activas. Crea una y comparte el código.</div>';
@@ -123,22 +169,99 @@ export class MenuController {
     this.root.querySelectorAll('[data-join-code]').forEach((el) => {
       el.addEventListener('click', () => {
         const code = (el as HTMLElement).dataset.joinCode ?? '';
-        this.onJoinOnlineRoom(code, this.nickname, this.config.playerTeam);
+        this.onJoinOnlineRoom(code, this.nickname, this.config.playerTeam, [...this.config.loadout] as LoadoutPair);
       });
     });
+  }
+
+  private renderLoadoutSection(): string {
+    const primary = WEAPON_STATS[this.config.loadout[0]];
+    const secondary = WEAPON_STATS[this.config.loadout[1]];
+
+    const catTabs = WEAPON_CATEGORIES.map(
+      (c) =>
+        `<button type="button" class="lo-cat-btn ${this.activeCategory === c.id ? 'active' : ''}" data-cat="${c.id}">${c.label}</button>`,
+    ).join('');
+
+    const cards = ALL_WEAPON_IDS.map((id) => WEAPON_STATS[id])
+      .filter((st) => st.category === this.activeCategory)
+      .map((st) => {
+        const slotIdx = this.config.loadout.indexOf(st.id);
+        const equippedBadge =
+          slotIdx === 0
+            ? '<span class="lo-eq-badge s1">1 · PRIM</span>'
+            : slotIdx === 1
+              ? '<span class="lo-eq-badge s2">2 · SEC</span>'
+              : '';
+        const totalDmg = st.damage * st.pellets;
+        const dmgPct = Math.min(100, Math.round((totalDmg / 150) * 100));
+        const rpmPct = Math.min(100, Math.round((st.rpm / 900) * 100));
+        const rngPct = Math.min(100, Math.round((st.range / 185) * 100));
+        const magPct = Math.min(100, Math.round((st.magSize / 50) * 100));
+        const dmgLabel = st.pellets > 1 ? `${st.damage}×${st.pellets}` : String(st.damage);
+
+        return `
+          <button type="button" class="lo-wpn-card ${slotIdx >= 0 ? 'equipped' : ''}" data-pick-wpn="${st.id}">
+            <div class="lo-wpn-head">
+              <div>
+                <div class="lo-wpn-name">${st.displayName}</div>
+                <div class="lo-wpn-sub">${st.subtitle}</div>
+              </div>
+              ${equippedBadge}
+            </div>
+            <div class="lo-stats">
+              <div class="lo-stat"><span>DAÑO ${dmgLabel}</span><div class="lo-bar"><i style="width:${dmgPct}%"></i></div></div>
+              <div class="lo-stat"><span>CAD ${st.cadenceLabel}</span><div class="lo-bar"><i style="width:${rpmPct}%"></i></div></div>
+              <div class="lo-stat"><span>ALC ${st.rangeLabel}</span><div class="lo-bar"><i style="width:${rngPct}%"></i></div></div>
+              <div class="lo-stat"><span>CARG ${st.magSize}/${st.magSize}</span><div class="lo-bar"><i style="width:${magPct}%"></i></div></div>
+            </div>
+          </button>`;
+      })
+      .join('');
+
+    return `
+      <div class="menu-group loadout-section">
+        <div class="lo-header-row">
+          <div class="menu-label">ARMAMENTO · ELIGE SOLO 2 ARMAS</div>
+          <span class="lo-hint">Pulsa ranura 1 o 2 y elige un arma</span>
+        </div>
+
+        <div class="lo-slots-row">
+          <button type="button" class="lo-slot-card ${this.editingSlot === 0 ? 'active' : ''}" data-edit-slot="0">
+            <span class="lo-slot-num">1</span>
+            <div class="lo-slot-meta">
+              <small>PRIMARIA</small>
+              <b>${primary.displayName}</b>
+            </div>
+            <span class="lo-slot-cat">${primary.categoryLabel}</span>
+          </button>
+          <button type="button" class="lo-slot-card ${this.editingSlot === 1 ? 'active' : ''}" data-edit-slot="1">
+            <span class="lo-slot-num">2</span>
+            <div class="lo-slot-meta">
+              <small>SECUNDARIA</small>
+              <b>${secondary.displayName}</b>
+            </div>
+            <span class="lo-slot-cat">${secondary.categoryLabel}</span>
+          </button>
+        </div>
+
+        <div class="lo-cat-row">${catTabs}</div>
+        <div class="lo-wpn-grid">${cards}</div>
+      </div>
+    `;
   }
 
   showStartMenu(): void {
     this.root.classList.remove('hidden');
     this.root.innerHTML = `
       <div class="menu-backdrop">
-        <div class="menu-card">
+        <div class="menu-card menu-card-wide">
           <div class="brand-row">
             <div>
               <div class="brand-title">BRICKSHOT</div>
-              <div class="brand-sub">Cyber-Voxel FPS · Fase 2 Multijugador &amp; Bots</div>
+              <div class="brand-sub">Cyber-Voxel FPS · Arsenal Modular 10 Armas</div>
             </div>
-            <div class="phase-badge">WEBGPU // WS</div>
+            <div class="phase-badge">2 ARMAS · WEBGPU</div>
           </div>
 
           <div class="seg-row">
@@ -146,16 +269,19 @@ export class MenuController {
             <button class="seg-btn ${this.tab === 'online' ? 'active' : ''}" id="tab-online">MULTIJUGADOR ONLINE</button>
           </div>
 
+          ${this.renderLoadoutSection()}
+
           ${this.tab === 'local' ? this.renderLocalBody() : this.renderOnlineBody()}
 
           <div class="controls-bar">
             <span><b>WASD</b> Moverse</span>
             <span><b>Shift</b> Sprint</span>
             <span><b>C / Ctrl</b> Slide</span>
-            <span><b>Espacio</b> Saltar / Mantle</span>
+            <span><b>Espacio</b> Saltar</span>
             <span><b>Clic Izq</b> Disparar</span>
-            <span><b>Clic Der</b> ADS Holo</span>
-            <span><b>R</b> Snap Reload</span>
+            <span><b>Clic Der</b> ADS / Mira</span>
+            <span><b>R</b> Recargar</span>
+            <span><b>1 / 2 / Q</b> Cambiar arma</span>
             <span><b>F</b> Inspeccionar</span>
             <span><b>TAB</b> Marcador</span>
           </div>
@@ -172,6 +298,30 @@ export class MenuController {
       this.tab = 'online';
       this.showStartMenu();
       this.onRefreshRooms();
+    });
+
+    this.root.querySelectorAll('[data-edit-slot]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const idx = Number((el as HTMLElement).dataset.editSlot) === 1 ? 1 : 0;
+        this.editingSlot = idx;
+        this.activeCategory = WEAPON_STATS[this.config.loadout[idx]].category;
+        this.showStartMenu();
+      });
+    });
+
+    this.root.querySelectorAll('[data-cat]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.activeCategory = (el as HTMLElement).dataset.cat as WeaponCategory;
+        this.showStartMenu();
+      });
+    });
+
+    this.root.querySelectorAll('[data-pick-wpn]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const id = (el as HTMLElement).dataset.pickWpn as WeaponId;
+        this.selectWeaponForActiveSlot(id);
+        this.showStartMenu();
+      });
     });
 
     this.root.querySelectorAll('[data-mode]').forEach((el) => {
@@ -201,7 +351,7 @@ export class MenuController {
       sensInput.addEventListener('input', () => {
         this.config.sensitivity = parseFloat(sensInput.value);
         sensVal.textContent = this.config.sensitivity.toFixed(1);
-        this.onSettingsChange({ ...this.config });
+        this.onSettingsChange({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair });
       });
     }
 
@@ -211,13 +361,13 @@ export class MenuController {
       volInput.addEventListener('input', () => {
         this.config.volume = parseFloat(volInput.value);
         volVal.textContent = `${Math.round(this.config.volume * 100)}%`;
-        this.onSettingsChange({ ...this.config });
+        this.onSettingsChange({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair });
       });
     }
 
     if (this.tab === 'local') {
       this.root.querySelector('#btn-play')!.addEventListener('click', () => {
-        this.onStart({ ...this.config });
+        this.onStart({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair });
       });
     } else {
       const nickInput = this.root.querySelector('#lobby-nick') as HTMLInputElement;
@@ -258,6 +408,7 @@ export class MenuController {
           mode: this.config.mode,
           difficulty: this.config.difficulty,
           fillBots: this.fillBots,
+          loadout: [...this.config.loadout] as LoadoutPair,
         });
       });
 
@@ -268,7 +419,7 @@ export class MenuController {
           return;
         }
         this.lobbyError = '';
-        this.onJoinOnlineRoom(this.joinCode, this.nickname, this.config.playerTeam);
+        this.onJoinOnlineRoom(this.joinCode, this.nickname, this.config.playerTeam, [...this.config.loadout] as LoadoutPair);
       });
 
       this.bindRoomJoinButtons();
@@ -417,7 +568,7 @@ export class MenuController {
     sensInput.addEventListener('input', () => {
       this.config.sensitivity = parseFloat(sensInput.value);
       sensVal.textContent = this.config.sensitivity.toFixed(1);
-      this.onSettingsChange({ ...this.config });
+      this.onSettingsChange({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair });
     });
 
     const volInput = this.root.querySelector('#opt-vol') as HTMLInputElement;
@@ -425,7 +576,7 @@ export class MenuController {
     volInput.addEventListener('input', () => {
       this.config.volume = parseFloat(volInput.value);
       volVal.textContent = `${Math.round(this.config.volume * 100)}%`;
-      this.onSettingsChange({ ...this.config });
+      this.onSettingsChange({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair });
     });
 
     const copyBtn = this.root.querySelector('#btn-copy-room') as HTMLButtonElement | null;
@@ -440,7 +591,9 @@ export class MenuController {
     }
 
     this.root.querySelector('#btn-resume')!.addEventListener('click', () => this.onResume());
-    this.root.querySelector('#btn-restart')?.addEventListener('click', () => this.onStart({ ...this.config }));
+    this.root.querySelector('#btn-restart')?.addEventListener('click', () =>
+      this.onStart({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair }),
+    );
     this.root.querySelector('#btn-home')!.addEventListener('click', () => {
       this.onLeaveToMenu();
       this.showStartMenu();
@@ -475,7 +628,9 @@ export class MenuController {
       </div>
     `;
 
-    this.root.querySelector('#btn-rematch')!.addEventListener('click', () => this.onStart({ ...this.config }));
+    this.root.querySelector('#btn-rematch')!.addEventListener('click', () =>
+      this.onStart({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair }),
+    );
     this.root.querySelector('#btn-home')!.addEventListener('click', () => {
       this.onLeaveToMenu();
       this.showStartMenu();

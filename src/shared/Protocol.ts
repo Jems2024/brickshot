@@ -1,6 +1,7 @@
 import type {
   Difficulty,
   GameMode,
+  LoadoutPair,
   PlasticColorName,
   TeamId,
   Vec3,
@@ -23,7 +24,35 @@ export const NET_CONFIG = {
   TIME_LIMIT_SEC: 240,
 } as const;
 
-export const VALID_WEAPONS: readonly WeaponId[] = ['pistol', 'blaster', 'rifle', 'sword'];
+export const VALID_WEAPONS: readonly WeaponId[] = [
+  'snap9',
+  'eagle50',
+  'arcBlaster',
+  'brickP90',
+  'brick8Rail',
+  'ak47',
+  'brickPump12',
+  'auto12',
+  'boltAwp',
+  'block50Cal',
+];
+
+export const DEFAULT_LOADOUT: LoadoutPair = ['brick8Rail', 'snap9'];
+
+export function isValidWeaponId(v: unknown): v is WeaponId {
+  return typeof v === 'string' && (VALID_WEAPONS as readonly string[]).includes(v);
+}
+
+export function sanitizeLoadoutPair(raw: unknown): LoadoutPair {
+  if (Array.isArray(raw) && raw.length >= 2 && isValidWeaponId(raw[0]) && isValidWeaponId(raw[1])) {
+    if (raw[0] !== raw[1]) {
+      return [raw[0], raw[1]];
+    }
+    const fallbackSecond: WeaponId = raw[0] === 'snap9' ? 'brick8Rail' : 'snap9';
+    return [raw[0], fallbackSecond];
+  }
+  return [DEFAULT_LOADOUT[0], DEFAULT_LOADOUT[1]];
+}
 
 export function sanitizeCallsign(raw: unknown): string {
   if (typeof raw !== 'string') return `OPERADOR-${Math.floor(10 + Math.random() * 89)}`;
@@ -43,10 +72,6 @@ export function generateRoomCode(): string {
     code += ROOM_ALPHABET[(Math.random() * ROOM_ALPHABET.length) | 0];
   }
   return code;
-}
-
-export function isValidWeaponId(v: unknown): v is WeaponId {
-  return typeof v === 'string' && (VALID_WEAPONS as readonly string[]).includes(v);
 }
 
 export function isValidTeam(v: unknown): v is TeamId {
@@ -133,6 +158,7 @@ export type ClientPacket =
       mode: GameMode;
       difficulty: Difficulty;
       fillBots: boolean;
+      loadout?: LoadoutPair;
       roomCode?: string;
     }
   | {
@@ -140,6 +166,7 @@ export type ClientPacket =
       roomCode: string;
       name: string;
       team?: TeamId;
+      loadout?: LoadoutPair;
     }
   | {
       type: 'c:input';
@@ -152,7 +179,6 @@ export type ClientPacket =
       yaw: number;
       pitch: number;
       ads: boolean;
-      heavy: boolean;
       shotServerTime: number;
     }
   | {
@@ -179,6 +205,7 @@ export type ServerPacket =
       mode: GameMode;
       difficulty: Difficulty;
       fillBots: boolean;
+      loadout: LoadoutPair;
       spawn: Vec3;
       yaw: number;
       serverTime: number;

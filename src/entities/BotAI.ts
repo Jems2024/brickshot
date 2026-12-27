@@ -1,5 +1,6 @@
 import type { Difficulty, TeamId, Vec3, WeaponId } from '../core/Types.ts';
 import type { WorldCollider } from '../physics/WorldCollider.ts';
+import { WEAPON_STATS } from '../weapons/WeaponStats.ts';
 
 export interface BotProfile {
   difficulty: Difficulty;
@@ -201,14 +202,15 @@ export class BotAI {
       const dist = Math.hypot(dx, dz) || 0.01;
       desiredYaw = Math.atan2(-dx, -dz);
 
-      // Combat positioning based on weapon range.
-      const preferredDist = this.weaponId === 'sword' ? 1.8 : this.weaponId === 'rifle' ? 7.5 : 11.5;
+      // Combat positioning based on weapon category range.
+      const cat = WEAPON_STATS[this.weaponId].category;
+      const preferredDist = cat === 'shotgun' ? 6.5 : cat === 'rifle' ? 12.5 : cat === 'sniper' ? 18.0 : 9.5;
       forward = dist > preferredDist + 2 ? 1 : dist < preferredDist - 2 ? -0.6 : 0;
       right = this.strafeDir * (this.profile.strafeChance > 0.4 ? 0.9 : 0.35);
-      sprint = this.weaponId === 'sword' && dist > 3.0;
+      sprint = cat === 'shotgun' && dist > 9.0;
       crouch = this.profile.difficulty === 'veteran' && dist < 12 && Math.random() < 0.02;
 
-      const maxEngageDist = this.weaponId === 'sword' ? 3.2 : 34;
+      const maxEngageDist = Math.min(44, WEAPON_STATS[this.weaponId].range);
       if (this.reactionTimer <= 0 && this.fireTimer <= 0 && dist <= maxEngageDist) {
         shouldFire = true;
         this.fireTimer = this.profile.fireBurstCooldownSec * (0.75 + Math.random() * 0.5);

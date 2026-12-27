@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu';
 import type { PlasticPalette } from '../bricks/PlasticPalette.ts';
-import type { BrickPartGroup, ReloadPhase } from '../core/Types.ts';
+import type { BrickPartGroup, PlasticColorName, ReloadPhase, WeaponId } from '../core/Types.ts';
 import type { WeaponBlueprint } from './WeaponBlueprints.ts';
+import { type CycleAction, type ReloadMode, WEAPON_STATS } from './WeaponStats.ts';
 
 interface ArticulatedHandRig {
   root: THREE.Group;
@@ -10,14 +11,33 @@ interface ArticulatedHandRig {
   thumbTip: THREE.Group;
 }
 
+const SPARE_MAG_VISUAL: Record<
+  WeaponId,
+  { color: PlasticColorName; sx: number; sy: number; sz: number }
+> = {
+  snap9: { color: 'cyan', sx: 1.0, sy: 1.0, sz: 1.0 },
+  eagle50: { color: 'darkGray', sx: 0.95, sy: 1.12, sz: 0.95 },
+  arcBlaster: { color: 'royalBlue', sx: 0.95, sy: 1.25, sz: 1.05 },
+  brickP90: { color: 'amberTranslucent', sx: 1.35, sy: 0.34, sz: 2.55 },
+  brick8Rail: { color: 'royalBlue', sx: 1.0, sy: 1.35, sz: 1.15 },
+  ak47: { color: 'orange', sx: 1.02, sy: 1.48, sz: 1.25 },
+  brickPump12: { color: 'orange', sx: 0.65, sy: 0.42, sz: 1.05 },
+  auto12: { color: 'darkGray', sx: 2.25, sy: 1.15, sz: 1.65 },
+  boltAwp: { color: 'darkGray', sx: 1.05, sy: 0.9, sz: 1.35 },
+  block50Cal: { color: 'darkGray', sx: 1.18, sy: 1.35, sz: 1.65 },
+};
+
 /**
  * Ergonomic matte-black tactical gloved hands with armored segmented knuckles,
  * thin glowing cyan trim lines, and articulated 2-phalanx fingers + thumb.
- * Also holds a fresh cyan Mega Blok spare magazine during classic pistol reload (Ref Image 3).
+ * Carries a weapon-matched spare brick mag / drum / shell during reload.
  */
 export class FirstPersonHands {
   readonly root = new THREE.Group();
   readonly spareMagMesh: THREE.Group;
+  private spareMagBody: THREE.Mesh;
+  private spareMagStud: THREE.Mesh;
+  private palette: PlasticPalette;
   private rightRig: ArticulatedHandRig;
   private leftRig: ArticulatedHandRig;
   private rightRest = new THREE.Vector3();
@@ -26,23 +46,27 @@ export class FirstPersonHands {
   private leftRestRot = new THREE.Euler();
 
   constructor(palette: PlasticPalette) {
+    this.palette = palette;
     const carbonMat = palette.get('carbon');
     const gunmetalMat = palette.get('gunmetal');
     const slateMat = palette.get('slate');
     const neonCyanMat = palette.get('neonCyan');
-    const cyanBrickMat = palette.get('cyan');
 
     this.rightRig = this.buildHandRig(false, carbonMat, gunmetalMat, slateMat, neonCyanMat);
     this.leftRig = this.buildHandRig(true, carbonMat, gunmetalMat, slateMat, neonCyanMat);
 
-    // Fresh cyan Mega Blok magazine carried by left hand during classic pistol reload.
     this.spareMagMesh = new THREE.Group();
     this.spareMagMesh.name = 'spareMag';
-    const magBody = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.056, 0.026), cyanBrickMat);
-    magBody.position.set(0, 0, 0);
-    const magStud = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0095, 0.011, 12), cyanBrickMat);
-    magStud.position.set(0, 0.033, 0);
-    this.spareMagMesh.add(magBody, magStud);
+    this.spareMagBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.026, 0.056, 0.026),
+      palette.get('cyan'),
+    );
+    this.spareMagStud = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0085, 0.0095, 0.011, 12),
+      palette.get('cyan'),
+    );
+    this.spareMagStud.position.set(0, 0.033, 0);
+    this.spareMagMesh.add(this.spareMagBody, this.spareMagStud);
     this.spareMagMesh.position.set(0.026, 0.018, -0.028);
     this.spareMagMesh.rotation.set(0.25, 0.15, -0.45);
     this.spareMagMesh.visible = false;
@@ -61,21 +85,18 @@ export class FirstPersonHands {
     const side = isLeft ? -1 : 1;
     const handRoot = new THREE.Group();
 
-    // Forearm tactical sleeve angling smoothly back toward shoulder.
     const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.052, 0.21), carbon);
     sleeve.position.set(side * 0.024, -0.024, 0.125);
     sleeve.rotation.y = side * 0.22;
     sleeve.rotation.x = 0.15;
     handRoot.add(sleeve);
 
-    // Thin glowing cyan seam line along outer forearm.
     const sleeveLine = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.004, 0.15), neonCyan);
     sleeveLine.position.set(side * 0.054, -0.002, 0.11);
     sleeveLine.rotation.y = side * 0.22;
     sleeveLine.rotation.x = 0.15;
     handRoot.add(sleeveLine);
 
-    // Segmented armored wrist cuff + glowing cyan telemetry pip.
     const cuff = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.024, 0.052), gunmetal);
     cuff.position.set(side * 0.016, 0.006, 0.048);
     cuff.rotation.y = side * 0.16;
@@ -86,12 +107,9 @@ export class FirstPersonHands {
     cuffTrim.rotation.y = side * 0.16;
     handRoot.add(cuffTrim);
 
-    // Ergonomic palm body.
     const palm = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.052, 0.058), carbon);
-    palm.position.set(side * 0.002, 0.0, 0.0);
     handRoot.add(palm);
 
-    // Back-of-hand armored dorsal plate + thin cyan energy ridge.
     const dorsal = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.042, 0.048), gunmetal);
     dorsal.position.set(side * 0.02, 0.004, 0.002);
     handRoot.add(dorsal);
@@ -100,7 +118,6 @@ export class FirstPersonHands {
     ridgeLine.position.set(side * 0.028, 0.01, 0.002);
     handRoot.add(ridgeLine);
 
-    // Segmented armored knuckle plates (4 bumps across finger base).
     const knuckleGeom = new THREE.BoxGeometry(0.014, 0.012, 0.013);
     for (let i = 0; i < 4; i++) {
       const k = new THREE.Mesh(knuckleGeom, slate);
@@ -108,7 +125,6 @@ export class FirstPersonHands {
       handRoot.add(k);
     }
 
-    // 4 articulated fingers (2 phalanges each).
     const proxGeom = new THREE.BoxGeometry(0.012, 0.012, 0.026);
     const distGeom = new THREE.BoxGeometry(0.011, 0.011, 0.022);
     const fingers: { proximal: THREE.Group; distal: THREE.Group }[] = [];
@@ -134,7 +150,6 @@ export class FirstPersonHands {
       fingers.push({ proximal, distal });
     }
 
-    // Articulated thumb (2 phalanges).
     const thumbBase = new THREE.Group();
     thumbBase.position.set(-side * 0.01, 0.026, -0.002);
     const tProx = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.026), carbon);
@@ -195,18 +210,22 @@ export class FirstPersonHands {
     this.leftRig.root.visible = true;
     this.spareMagMesh.visible = false;
 
-    if (bp.id === 'pistol') {
+    const vis = SPARE_MAG_VISUAL[bp.id];
+    const mat = this.palette.get(vis.color);
+    this.spareMagBody.material = mat;
+    this.spareMagStud.material = mat;
+    this.spareMagMesh.scale.set(vis.sx, vis.sy, vis.sz);
+
+    const cat = WEAPON_STATS[bp.id].category;
+    if (cat === 'pistol') {
       this.setFingerCurl(this.rightRig, false, 0.78, 0.6);
       this.setFingerCurl(this.leftRig, true, 0.62, 0.45);
-    } else if (bp.id === 'rifle') {
-      this.setFingerCurl(this.rightRig, false, 0.8, 0.55);
-      this.setFingerCurl(this.leftRig, true, 0.52, 0.25);
-    } else if (bp.id === 'blaster') {
+    } else if (cat === 'smg') {
       this.setFingerCurl(this.rightRig, false, 0.82, 0.62);
-      this.setFingerCurl(this.leftRig, true, 0.65, 0.4);
+      this.setFingerCurl(this.leftRig, true, 0.62, 0.4);
     } else {
-      this.setFingerCurl(this.rightRig, false, 0.88, 0.7);
-      this.setFingerCurl(this.leftRig, true, 0.8, 0.6);
+      this.setFingerCurl(this.rightRig, false, 0.8, 0.55);
+      this.setFingerCurl(this.leftRig, true, 0.54, 0.28);
     }
   }
 
@@ -215,12 +234,19 @@ export class FirstPersonHands {
     parts: Record<BrickPartGroup, THREE.Group>,
     reloadPhase: ReloadPhase,
     reloadProgress: number,
+    reloadMode: ReloadMode,
+    cycleAction: CycleAction,
+    cycleProgress: number,
     adsBlend: number,
     inspectActive: boolean,
   ): void {
-    this.rightRig.root.position.copy(this.rightRest);
-    this.rightRig.root.rotation.copy(this.rightRestRot);
-    this.rightRig.root.position.y -= adsBlend * 0.004;
+    const s = bp.scale;
+    let rx = this.rightRest.x;
+    let ry = this.rightRest.y - adsBlend * 0.004;
+    let rz = this.rightRest.z;
+    let rrx = this.rightRestRot.x;
+    let rry = this.rightRestRot.y;
+    let rrz = this.rightRestRot.z;
 
     let lx = this.leftRest.x;
     let ly = this.leftRest.y;
@@ -230,23 +256,85 @@ export class FirstPersonHands {
     let lrz = this.leftRestRot.z;
     this.spareMagMesh.visible = false;
 
-    // On rifle ADS keep left gloved hand visibly cradling the side of the multicolor handguard (Ref Image 2).
-    if (adsBlend > 0.2 && bp.id === 'rifle') {
+    const cat = WEAPON_STATS[bp.id].category;
+    if (adsBlend > 0.2 && (cat === 'rifle' || cat === 'shotgun')) {
       ly += adsBlend * 0.004;
       lx += adsBlend * 0.003;
-    } else if (adsBlend > 0.25 && bp.id !== 'sword') {
-      ly -= adsBlend * 0.018;
-      lx -= adsBlend * 0.014;
+    } else if (adsBlend > 0.25) {
+      ly -= adsBlend * 0.016;
+      lx -= adsBlend * 0.012;
     }
 
-    // Classic reload hand choreography (matches Reference Image 3 clearly!).
+    // Pump-action ride on left hand.
+    if (cycleAction === 'pump' && cycleProgress > 0) {
+      lz += parts.pump.position.z * s * 0.024;
+      ly += parts.pump.position.y * s * 0.02;
+    }
+
+    // Bolt-action ride on right hand.
+    if (cycleAction === 'bolt' && cycleProgress > 0) {
+      const wave = Math.sin(cycleProgress * Math.PI);
+      rx += wave * 0.032;
+      ry += wave * 0.056;
+      rz += wave * 0.048;
+      rrx += wave * 0.28;
+      rry -= wave * 0.25;
+      rrz -= wave * 0.3;
+    }
+
     if (reloadPhase === 'reloading') {
       const p = reloadProgress;
-      const s = bp.scale;
-
-      if (bp.id === 'pistol') {
+      if (reloadMode === 'topMag') {
+        // BRICK-P90: reach over top amber mag, lift off, drop fresh 6x1 block and palm-slap down.
+        if (p < 0.32) {
+          const k = p / 0.32;
+          lx += k * 0.01;
+          ly += k * 0.075;
+          lz -= k * 0.02;
+          lrx -= k * 0.32;
+        } else if (p < 0.78) {
+          const u = (p - 0.32) / 0.46;
+          this.spareMagMesh.visible = u < 0.88;
+          lx += 0.01 - Math.sin(u * Math.PI) * 0.028;
+          ly += 0.095 - u * 0.03;
+          lz -= 0.025;
+          lrx -= 0.38 * (1 - u * 0.5);
+        } else {
+          const slap = Math.sin(((p - 0.78) / 0.22) * Math.PI);
+          ly += 0.052 - slap * 0.034;
+          lz -= 0.02;
+          lrx -= 0.2 * (1 - slap);
+        }
+      } else if (reloadMode === 'drum') {
+        // AUTO-12 BLOCK: drop heavy 4x4 drum and heave fresh drum up.
+        if (p < 0.34) {
+          const k = p / 0.34;
+          lx -= k * 0.06;
+          ly -= k * 0.095;
+          lz += k * 0.045;
+          lrx += k * 0.38;
+        } else if (p < 0.84) {
+          const u = (p - 0.34) / 0.5;
+          this.spareMagMesh.visible = u < 0.92;
+          lx += -0.06 + u * 0.065;
+          ly += -0.095 + u * 0.1;
+          lz += 0.045 - u * 0.03;
+          lrx += 0.35 * (1 - u);
+        } else {
+          const bump = Math.sin(((p - 0.84) / 0.16) * Math.PI);
+          ly += bump * 0.032;
+        }
+      } else if (reloadMode === 'shellByShell') {
+        // BRICK-PUMP 12: bring fresh orange shell up into loading port each cycle.
+        const arc = Math.sin(p * Math.PI);
+        this.spareMagMesh.visible = p < 0.82;
+        lx += arc * 0.028;
+        ly += -0.055 + arc * 0.072;
+        lz += 0.035 - arc * 0.03;
+        lrx += (1 - arc) * 0.25;
+      } else {
+        // Classic magazine reload (pistols, SMGs, rifles, snipers).
         if (p < 0.28) {
-          // Pull down from grip as spent cyan magazine drops free.
           const k = p / 0.28;
           lx -= k * 0.05;
           ly -= k * 0.07;
@@ -254,7 +342,6 @@ export class FirstPersonHands {
           lrx += k * 0.35;
           this.setFingerCurl(this.leftRig, true, 0.45, 0.25);
         } else if (p < 0.76) {
-          // Lift fresh cyan Mega Blok magazine up into full foreground view & seat it!
           const u = (p - 0.28) / 0.48;
           const arc = Math.sin(u * Math.PI);
           this.spareMagMesh.visible = u < 0.92;
@@ -265,28 +352,21 @@ export class FirstPersonHands {
           lry += -0.2 * arc;
           this.setFingerCurl(this.leftRig, true, 0.72, 0.65);
         } else {
-          // Firm slide rack on the orange/red top slide.
           const rackAmt = Math.sin(((p - 0.76) / 0.24) * Math.PI);
           lx += rackAmt * 0.028;
-          ly += rackAmt * 0.088;
-          lz += rackAmt * 0.015 + parts.slide.position.z * s;
-          lrx -= rackAmt * 0.48;
+          ly += rackAmt * 0.082;
+          lz += rackAmt * 0.015;
+          lrx -= rackAmt * 0.42;
           this.setFingerCurl(this.leftRig, true, 0.65, 0.45);
         }
-      } else if (bp.id === 'blaster') {
-        const reach = p < 0.25 ? p / 0.25 : p < 0.75 ? 1 : 1 - (p - 0.75) / 0.25;
-        ly += reach * 0.062;
-        lz += reach * 0.018;
-        lrx -= reach * 0.35;
-      } else if (bp.id === 'rifle') {
-        lz += parts.pump.position.z * s;
-        ly += parts.pump.position.y * s;
       }
     } else if (inspectActive) {
       ly -= 0.025;
       lx -= 0.03;
     }
 
+    this.rightRig.root.position.set(rx, ry, rz);
+    this.rightRig.root.rotation.set(rrx, rry, rrz);
     this.leftRig.root.position.set(lx, ly, lz);
     this.leftRig.root.rotation.set(lrx, lry, lrz);
   }

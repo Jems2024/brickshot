@@ -1,13 +1,17 @@
-import type { HudState } from '../core/Types.ts';
+import type { HudState, WeaponId } from '../core/Types.ts';
 
 export class HudController {
   private root: HTMLElement;
   private radarCanvas!: HTMLCanvasElement;
   private radarCtx!: CanvasRenderingContext2D | null;
   private onRelockClick: () => void;
+  private onWeaponSelect?: (id: WeaponId) => void;
+  private onPauseClick?: () => void;
+  private touchMode = false;
 
   private els!: {
     vignette: HTMLElement;
+    sniperScope: HTMLElement;
     dmgLayer: HTMLElement;
     nameplates: HTMLElement;
     scoreboardModal: HTMLElement;
@@ -43,6 +47,7 @@ export class HudController {
     ammoMax: HTMLElement;
     slots: HTMLElement;
     lockHint: HTMLElement;
+    pauseBtn: HTMLButtonElement;
   };
 
   private dmgPool: HTMLDivElement[] = [];
@@ -51,10 +56,24 @@ export class HudController {
   private lastSlotsKey = '';
   private lastBoardKey = '';
 
-  constructor(root: HTMLElement, onRelockClick: () => void) {
+  constructor(
+    root: HTMLElement,
+    onRelockClick: () => void,
+    callbacks?: {
+      onWeaponSelect?: (id: WeaponId) => void;
+      onPauseClick?: () => void;
+    },
+  ) {
     this.root = root;
     this.onRelockClick = onRelockClick;
+    this.onWeaponSelect = callbacks?.onWeaponSelect;
+    this.onPauseClick = callbacks?.onPauseClick;
     this.renderShell();
+  }
+
+  setTouchMode(enabled: boolean): void {
+    this.touchMode = enabled;
+    this.root.classList.toggle('touch-mode', enabled);
   }
 
   setVisible(visible: boolean): void {
@@ -64,6 +83,29 @@ export class HudController {
   private renderShell(): void {
     this.root.innerHTML = `
       <div class="hud-damage-vignette" id="hud-vignette"></div>
+      <div class="hud-sniper-scope" id="hud-sniper-scope">
+        <div class="scope-frame">
+          <div class="scope-studs-top"><i></i><i></i><i></i><i></i></div>
+          <div class="scope-window">
+            <svg viewBox="0 0 260 260" class="scope-reticle-svg" aria-hidden="true">
+              <circle cx="130" cy="130" r="68" fill="none" stroke="#00f2fe" stroke-width="2" opacity="0.82"/>
+              <circle cx="130" cy="130" r="24" fill="none" stroke="#00f2fe" stroke-width="1.6" opacity="0.9"/>
+              <line x1="18" y1="130" x2="104" y2="130" stroke="#00f2fe" stroke-width="1.8"/>
+              <line x1="156" y1="130" x2="242" y2="130" stroke="#00f2fe" stroke-width="1.8"/>
+              <line x1="130" y1="18" x2="130" y2="104" stroke="#00f2fe" stroke-width="1.8"/>
+              <line x1="130" y1="156" x2="130" y2="242" stroke="#00f2fe" stroke-width="1.8"/>
+              <line x1="118" y1="168" x2="142" y2="168" stroke="#00f2fe" stroke-width="1.4" opacity="0.75"/>
+              <line x1="122" y1="186" x2="138" y2="186" stroke="#00f2fe" stroke-width="1.2" opacity="0.6"/>
+              <line x1="118" y1="92" x2="142" y2="92" stroke="#00f2fe" stroke-width="1.4" opacity="0.75"/>
+              <line x1="92" y1="118" x2="92" y2="142" stroke="#00f2fe" stroke-width="1.4" opacity="0.75"/>
+              <line x1="168" y1="118" x2="168" y2="142" stroke="#00f2fe" stroke-width="1.4" opacity="0.75"/>
+              <path d="M26 52 L26 26 L52 26 M208 26 L234 26 L234 52 M26 208 L26 234 L52 234 M208 234 L234 234 L234 208" fill="none" stroke="#00f2fe" stroke-width="2.4" opacity="0.85"/>
+              <circle cx="130" cy="130" r="2.8" fill="#00f2fe"/>
+            </svg>
+          </div>
+          <div class="scope-studs-bot"><i></i><i></i></div>
+        </div>
+      </div>
       <div class="hud-world-layer" id="hud-nameplates"></div>
       <div class="hud-world-layer" id="hud-dmg-layer"></div>
 
@@ -88,10 +130,13 @@ export class HudController {
       </div>
 
       <div class="hud-top-right">
-        <div class="hud-perf-badge">
-          <span id="hud-online-badge" style="display:none;color:#00f2fe"></span>
-          <span id="hud-fps">60 FPS</span>
-          <span class="backend-chip" id="hud-backend">WebGPU</span>
+        <div class="hud-top-right-row">
+          <div class="hud-perf-badge">
+            <span id="hud-online-badge" style="display:none;color:#00f2fe"></span>
+            <span id="hud-fps">60 FPS</span>
+            <span class="backend-chip" id="hud-backend">WebGPU</span>
+          </div>
+          <button type="button" class="hud-pause-btn" id="hud-pause-btn" aria-label="Pausa">❚❚</button>
         </div>
         <div class="hud-killfeed" id="hud-killfeed"></div>
       </div>
@@ -168,6 +213,7 @@ export class HudController {
 
     this.els = {
       vignette: this.root.querySelector('#hud-vignette')!,
+      sniperScope: this.root.querySelector('#hud-sniper-scope')!,
       dmgLayer: this.root.querySelector('#hud-dmg-layer')!,
       nameplates: this.root.querySelector('#hud-nameplates')!,
       scoreboardModal: this.root.querySelector('#hud-tab-board')!,
@@ -203,6 +249,7 @@ export class HudController {
       ammoMax: this.root.querySelector('#hud-ammo-max')!,
       slots: this.root.querySelector('#hud-slots')!,
       lockHint: this.root.querySelector('#hud-lock-hint')!,
+      pauseBtn: this.root.querySelector('#hud-pause-btn')!,
     };
 
     // Pre-allocate pooled DOM nodes for zero per-frame innerHTML churn.
@@ -236,6 +283,18 @@ export class HudController {
     }
 
     this.els.lockHint.addEventListener('click', () => this.onRelockClick());
+    this.els.pauseBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onPauseClick?.();
+    });
+    this.els.slots.addEventListener('pointerdown', (e) => {
+      const target = (e.target as HTMLElement).closest('[data-weapon-id]') as HTMLElement | null;
+      if (!target) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.onWeaponSelect?.(target.dataset.weaponId as WeaponId);
+    });
     this.setVisible(false);
   }
 
@@ -268,8 +327,11 @@ export class HudController {
       this.els.respawnTime.textContent = `Reapareciendo en ${s.respawnTimer.toFixed(1)}s...`;
     }
 
-    // Crosshair hides cleanly in ADS so player looks straight through 3D holographic sight.
-    this.els.crosshair.classList.toggle('ads-dim', s.isAds);
+    // Crosshair hides cleanly in ADS / Sniper scope so player looks straight through reticle.
+    this.els.crosshair.classList.toggle('ads-dim', s.isAds || s.sniperScopeActive);
+    this.els.sniperScope.classList.toggle('visible', s.sniperScopeActive);
+    this.els.sniperScope.classList.toggle('scope-olive', s.sniperScopeTint === 'olive');
+    this.els.sniperScope.classList.toggle('scope-gray', s.sniperScopeTint !== 'olive');
     this.els.hitmarker.classList.toggle('visible', s.hitmarkerTimer > 0);
     this.els.hitmarker.classList.toggle('head', s.hitmarkerKind === 'head');
     this.els.hitmarker.classList.toggle('kill', s.hitmarkerKind === 'kill');
@@ -343,7 +405,7 @@ export class HudController {
       this.els.reloadBar.style.width = `${(s.reload.progress * 100).toFixed(1)}%`;
     }
 
-    this.els.lockHint.classList.toggle('visible', !s.pointerLocked && !s.matchEnded);
+    this.els.lockHint.classList.toggle('visible', !this.touchMode && !s.pointerLocked && !s.matchEnded);
 
     // Health
     const hpInt = Math.ceil(s.hp);
@@ -371,9 +433,9 @@ export class HudController {
 
     // Active weapon
     this.els.weaponName.textContent = s.weaponName;
-    this.els.ammoCur.textContent = s.activeWeapon === 'sword' ? '∞' : String(s.ammo);
-    this.els.ammoCur.classList.toggle('low', s.activeWeapon !== 'sword' && s.ammo <= Math.ceil(s.maxAmmo * 0.25));
-    this.els.ammoMax.textContent = s.activeWeapon === 'sword' ? 'HOJA' : `/ ${s.maxAmmo}`;
+    this.els.ammoCur.textContent = String(s.ammo);
+    this.els.ammoCur.classList.toggle('low', s.ammo <= Math.ceil(s.maxAmmo * 0.25));
+    this.els.ammoMax.textContent = `/ ${s.maxAmmo}`;
 
     // Weapon slots
     const slotsKey = `${s.activeWeapon}|${s.slots.map((x) => `${x.id}:${x.ammo}`).join(',')}`;
@@ -382,7 +444,7 @@ export class HudController {
       this.els.slots.innerHTML = s.slots
         .map(
           (slot) =>
-            `<div class="w-slot ${slot.id === s.activeWeapon ? 'active' : ''}"><span class="slot-key">${slot.slot}</span><span>${slot.label}</span></div>`,
+            `<button type="button" data-weapon-id="${slot.id}" class="w-slot ${slot.id === s.activeWeapon ? 'active' : ''}"><span class="slot-key">${slot.slot}</span><span class="slot-label">${slot.label}</span></button>`,
         )
         .join('');
     }

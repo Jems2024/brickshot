@@ -1,18 +1,41 @@
 export type TeamId = 'red' | 'blue';
 export type GameMode = 'tdm' | 'ffa';
 export type Difficulty = 'easy' | 'normal' | 'veteran';
-export type WeaponId = 'pistol' | 'blaster' | 'rifle' | 'sword';
+
+export type WeaponCategory = 'pistol' | 'smg' | 'rifle' | 'shotgun' | 'sniper';
+
+export type WeaponId =
+  | 'snap9'
+  | 'eagle50'
+  | 'arcBlaster'
+  | 'brickP90'
+  | 'brick8Rail'
+  | 'ak47'
+  | 'brickPump12'
+  | 'auto12'
+  | 'boltAwp'
+  | 'block50Cal';
+
+export type LoadoutPair = [WeaponId, WeaponId];
+
 export type WeaponEvolutionLevel = 1 | 2 | 3;
 
 export type PlasticColorName =
   | 'orange'
   | 'red'
+  | 'darkRed'
   | 'cyan'
   | 'lime'
   | 'yellow'
+  | 'amberTranslucent'
   | 'darkGreen'
+  | 'olive'
   | 'darkBlue'
+  | 'royalBlue'
   | 'purple'
+  | 'woodBrown'
+  | 'silver'
+  | 'darkGray'
   | 'white'
   | 'slate'
   | 'sand'
@@ -31,10 +54,8 @@ export type BrickPartGroup =
   | 'base'
   | 'magazine'
   | 'slide'
-  | 'sightHinge'
-  | 'energyCore'
+  | 'bolt'
   | 'pump'
-  | 'bladeUpper'
   | 'evo2'
   | 'evo3';
 
@@ -57,6 +78,7 @@ export interface MatchConfig {
   mode: GameMode;
   difficulty: Difficulty;
   playerTeam: TeamId;
+  loadout: LoadoutPair;
   scoreLimit: number;
   timeLimitSec: number;
   sensitivity: number;
@@ -82,7 +104,7 @@ export type ReloadPhase = 'idle' | 'reloading';
 
 export interface ReloadHudState {
   active: boolean;
-  progress: number;     // 0..1
+  progress: number; // 0..1
 }
 
 export interface KillFeedEntry {
@@ -108,7 +130,7 @@ export interface RadarBlip {
 export interface WeaponHudSlot {
   id: WeaponId;
   label: string;
-  slot: number;
+  slot: number; // 1 or 2
   ammo: number;
   maxAmmo: number;
   evolution: WeaponEvolutionLevel;
@@ -116,8 +138,8 @@ export interface WeaponHudSlot {
 
 export interface DamageNumberPopup {
   id: number;
-  screenX: number; // 0..1 viewport normalized
-  screenY: number; // 0..1 viewport normalized
+  screenX: number;
+  screenY: number;
   amount: number;
   headshot: boolean;
   cracked: boolean;
@@ -165,6 +187,8 @@ export interface HudState {
   nextEvoCubes: number | null;
   streak: number;
   isAds: boolean;
+  sniperScopeActive: boolean;
+  sniperScopeTint: 'olive' | 'gray';
   isSprinting: boolean;
   isSliding: boolean;
   reload: ReloadHudState;

@@ -4,6 +4,7 @@ import { createBrickboxArena, type ArenaBlueprint } from '../src/arena/ArenaBlue
 import type {
   Difficulty,
   GameMode,
+  LoadoutPair,
   PlasticColorName,
   TeamId,
   Vec3,
@@ -18,8 +19,11 @@ import {
 } from '../src/physics/CharacterPhysics.ts';
 import { WorldCollider } from '../src/physics/WorldCollider.ts';
 import {
+  DEFAULT_LOADOUT,
   NET_CONFIG,
   sanitizeCallsign,
+  sanitizeLoadoutPair,
+  VALID_WEAPONS,
   type NetCombatantSnapshot,
   type NetCubeSnapshot,
   type RoomSummary,
@@ -62,11 +66,13 @@ interface ServerCombatant {
   respawnTimer: number;
   spawnInvuln: number;
   timeSinceDamage: number;
+  loadout: LoadoutPair;
   weaponId: WeaponId;
   cubes: number;
   evolution: WeaponEvolutionLevel;
   ammo: Record<WeaponId, number>;
   reloadTimer: number;
+  reloadWeaponId: WeaponId | null;
   kills: number;
   deaths: number;
   streak: number;
@@ -87,17 +93,26 @@ interface ServerEvoCube {
 }
 
 function createFullAmmo(evolution: WeaponEvolutionLevel): Record<WeaponId, number> {
-  return {
-    pistol: getEffectiveStats('pistol', evolution).magSize,
-    blaster: getEffectiveStats('blaster', evolution).magSize,
-    rifle: getEffectiveStats('rifle', evolution).magSize,
-    sword: 999,
-  };
+  const out = {} as Record<WeaponId, number>;
+  for (const id of VALID_WEAPONS) {
+    out[id] = getEffectiveStats(id, evolution).magSize;
+  }
+  return out;
 }
 
 const BOT_NAMES_RED = ['BLOX-REX', 'TACO-CUBO', 'NOVA-7', 'SPARKY'];
 const BOT_NAMES_BLUE = ['CLACK-9', 'FROST-B', 'PIXEL-X', 'TURBO-4'];
-const BOT_WEAPONS: WeaponId[] = ['pistol', 'blaster', 'rifle', 'pistol'];
+const BOT_WEAPONS: WeaponId[] = [
+  'brick8Rail',
+  'snap9',
+  'arcBlaster',
+  'ak47',
+  'brickPump12',
+  'brickP90',
+  'eagle50',
+  'auto12',
+  'boltAwp',
+];
 
 export class MultiplayerRoom {
   readonly roomCode: string;
@@ -210,19 +225,24 @@ export class MultiplayerRoom {
       else blueHumans++;
     }
     if (preferred) {
-      // Allow preferred team if it doesn't exceed max team size (4 humans).
       if (preferred === 'red' && redHumans < 4) return 'red';
       if (preferred === 'blue' && blueHumans < 4) return 'blue';
     }
     return redHumans <= blueHumans ? 'red' : 'blue';
   }
 
-  addHuman(ws: WebSocket, rawName: string, preferredTeam?: TeamId): ServerCombatant | null {
+  addHuman(
+    ws: WebSocket,
+    rawName: string,
+    preferredTeam?: TeamId,
+    rawLoadout?: LoadoutPair,
+  ): ServerCombatant | null {
     if (this.getHumanCount() >= this.maxPlayers) {
       this.send(ws, { type: 's:error', message: 'La sala está llena.' });
       return null;
     }
 
+    const loadout = sanitizeLoadoutPair(rawLoadout ?? DEFAULT_LOADOUT);
     const team = this.chooseBalancedTeam(preferredTeam);
     const id = `p_${randomUUID().slice(0, 8)}`;
     const spawn = this.pickSpawn(team);
@@ -241,11 +261,13 @@ export class MultiplayerRoom {
       respawnTimer: 0,
       spawnInvuln: 1.5,
       timeSinceDamage: 10,
-      weaponId: 'pistol',
+      loadout,
+      weaponId: loadout[0],
       cubes: 0,
       evolution: 1,
       ammo: createFullAmmo(1),
       reloadTimer: 0,
+      reloadWeaponId: null,
       kills: 0,
       deaths: 0,
       streak: 0,
@@ -280,6 +302,7 @@ export class MultiplayerRoom {
       mode: this.mode,
       difficulty: this.difficulty,
       fillBots: this.fillBots,
+      loadout,
       spawn,
       yaw,
       serverTime: now,
@@ -303,7 +326,6 @@ export class MultiplayerRoom {
     }
   }
 
-  /** Automatically fills empty team slots with bots (or removes bots when humans join). */
   private syncBots(): void {
     if (!this.fillBots) {
       for (const [id, c] of this.combatants) {
@@ -360,6 +382,7 @@ export class MultiplayerRoom {
     const seq = this.nextBotSeq++;
     const names = team === 'red' ? BOT_NAMES_RED : BOT_NAMES_BLUE;
     const weaponId = BOT_WEAPONS[seq % BOT_WEAPONS.length];
+    const sidearm: WeaponId = weaponId === 'snap9' ? 'brick8Rail' : 'snap9';
     const ai = new BotAI(this.difficulty, weaponId, seq * 3);
     const spawn = this.pickSpawn(team);
     const id = `bot_${team}_${seq}`;
@@ -378,11 +401,13 @@ export class MultiplayerRoom {
       respawnTimer: 0,
       spawnInvuln: 1.0,
       timeSinceDamage: 10,
+      loadout: [weaponId, sidearm],
       weaponId,
       cubes: 0,
       evolution: 1,
       ammo: createFullAmmo(1),
       reloadTimer: 0,
+      reloadWeaponId: null,
       kills: 0,
       deaths: 0,
       streak: 0,
@@ -400,6 +425,7 @@ export class MultiplayerRoom {
     const c = this.getCombatantBySocket(ws);
     if (!c || this.matchEnded) return;
     if (c.inputQueue.length >= 24) c.inputQueue.shift();
+    const safeWeapon: WeaponId = c.loadout.includes(input.weaponId) ? input.weaponId : c.weaponId;
     c.inputQueue.push({
       seq: Math.floor(input.seq),
       dt: Math.max(0.005, Math.min(0.08, Number.isFinite(input.dt) ? input.dt : 1 / 30)),
@@ -411,7 +437,7 @@ export class MultiplayerRoom {
       ads: Boolean(input.ads),
       yaw: Number.isFinite(input.yaw) ? input.yaw : c.state.yaw,
       pitch: Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, Number.isFinite(input.pitch) ? input.pitch : 0)),
-      weaponId: input.weaponId,
+      weaponId: safeWeapon,
     });
   }
 
@@ -431,12 +457,16 @@ export class MultiplayerRoom {
   handleReload(ws: WebSocket, weaponId: WeaponId): void {
     const c = this.getCombatantBySocket(ws);
     if (!c || !c.alive || this.matchEnded) return;
+    if (!c.loadout.includes(weaponId)) return;
     const base = WEAPON_STATS[weaponId];
-    if (base.isMelee) return;
     c.weaponId = weaponId;
     const eff = getEffectiveStats(weaponId, c.evolution);
     if (c.ammo[weaponId] >= eff.magSize || c.reloadTimer > 0) return;
-    c.reloadTimer = Math.max(0.4, base.reloadSec);
+    c.reloadWeaponId = weaponId;
+    c.reloadTimer = Math.max(
+      0.35,
+      base.reloadMode === 'shellByShell' ? (base.shellReloadSec ?? 0.42) : base.reloadSec,
+    );
   }
 
   handleFire(
@@ -447,12 +477,12 @@ export class MultiplayerRoom {
       yaw: number;
       pitch: number;
       ads: boolean;
-      heavy: boolean;
       shotServerTime: number;
     },
   ): void {
     const shooter = this.getCombatantBySocket(ws);
     if (!shooter || !shooter.alive || this.matchEnded) return;
+    if (!shooter.loadout.includes(payload.weaponId)) return;
     if (shooter.fireCooldown > 0.01) return;
 
     const now = Date.now();
@@ -460,21 +490,34 @@ export class MultiplayerRoom {
     shooter.weaponId = wId;
     const base = WEAPON_STATS[wId];
 
-    // Authoritative ammo & reload enforcement for ranged weapons.
-    if (!base.isMelee) {
-      if (shooter.reloadTimer > 0) return;
-      if (shooter.ammo[wId] <= 0) {
-        shooter.reloadTimer = Math.max(0.4, base.reloadSec);
+    // Allow interrupting shell-by-shell shotgun reload if at least 1 shell is loaded.
+    if (shooter.reloadTimer > 0) {
+      if (base.reloadMode === 'shellByShell' && shooter.ammo[wId] > 0) {
+        shooter.reloadTimer = 0;
+        shooter.reloadWeaponId = null;
+      } else {
         return;
       }
-      shooter.ammo[wId]--;
     }
+
+    if (shooter.ammo[wId] <= 0) {
+      shooter.reloadWeaponId = wId;
+      shooter.reloadTimer = Math.max(
+        0.35,
+        base.reloadMode === 'shellByShell' ? (base.shellReloadSec ?? 0.42) : base.reloadSec,
+      );
+      return;
+    }
+    shooter.ammo[wId]--;
 
     shooter.state.yaw = Number.isFinite(payload.yaw) ? payload.yaw : shooter.state.yaw;
     shooter.state.pitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, Number.isFinite(payload.pitch) ? payload.pitch : 0));
 
     const eff = getEffectiveStats(wId, shooter.evolution);
-    shooter.fireCooldown = Math.max(0.05, (base.isMelee && payload.heavy ? (base.heavyCooldownSec ?? 0.78) : eff.fireIntervalSec) * 0.85);
+    const minInterval = base.cycleAction !== 'none'
+      ? Math.max(eff.fireIntervalSec, base.cycleSec)
+      : eff.fireIntervalSec;
+    shooter.fireCooldown = Math.max(0.05, minInterval * 0.85);
 
     const shotTime = this.lagComp.resolveShotTime(payload.shotServerTime, now);
     const origin: Vec3 = {
@@ -483,18 +526,9 @@ export class MultiplayerRoom {
       z: shooter.state.pos.z,
     };
     const baseFwd = dirFromYawPitch(shooter.state.yaw, shooter.state.pitch);
-    const spreadDeg = base.isMelee ? 0 : payload.ads ? base.adsSpreadDeg : base.hipSpreadDeg;
-    const range = base.isMelee
-      ? (payload.heavy ? (base.heavyRange ?? 4.1) : eff.reach) + (shooter.evolution - 1) * 0.45
-      : base.range;
-    const damage = base.isMelee && payload.heavy
-      ? Math.round((base.heavyDamage ?? 110) * (shooter.evolution === 3 ? 1.24 : shooter.evolution === 2 ? 1.12 : 1))
-      : eff.damage;
-
-    if (base.isMelee) {
-      this.resolveMelee(shooter, origin, baseFwd, range, damage, shotTime);
-      return;
-    }
+    const spreadDeg = payload.ads ? base.adsSpreadDeg : base.hipSpreadDeg;
+    const range = base.range;
+    const damage = eff.damage;
 
     const seed = createShotSeed(wId, payload.fireSeq, 0);
     const dirs = generatePelletDirections(baseFwd, spreadDeg, base.pellets, seed);
@@ -555,59 +589,6 @@ export class MultiplayerRoom {
       ends,
       damage: totalDamage,
       headshot: anyHead,
-      cracked: anyCracked,
-      killed: anyKilled,
-    });
-  }
-
-  private resolveMelee(
-    shooter: ServerCombatant,
-    origin: Vec3,
-    fwd: Vec3,
-    range: number,
-    damage: number,
-    shotTime: number,
-  ): void {
-    let hitAny: ServerCombatant | null = null;
-    let totalDmg = 0;
-    let anyCracked = false;
-    let anyKilled = false;
-
-    for (const other of this.combatants.values()) {
-      if (other.id === shooter.id) continue;
-      if (this.mode === 'tdm' && other.team === shooter.team) continue;
-      const pose = this.lagComp.getRewoundPose(other.id, shotTime);
-      if (!pose || !pose.alive || pose.spawnInvuln > 0) continue;
-
-      const dx = pose.pos.x - origin.x;
-      const dy = pose.pos.y + 1.0 - origin.y;
-      const dz = pose.pos.z - origin.z;
-      const dist = Math.hypot(dx, dy, dz);
-      if (dist > range + 0.65 || dist < 1e-4) continue;
-      const dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / dist;
-      if (dot < 0.3) continue;
-
-      const res = this.applyDamage(shooter, other, damage, false, 'sword');
-      hitAny = other;
-      totalDmg += damage;
-      if (res.cracked) anyCracked = true;
-      if (res.killed) anyKilled = true;
-    }
-
-    const wallHit = this.world.raycast(origin, fwd, range);
-    if (wallHit && wallHit.kind === 'destructible' && wallHit.brickId !== undefined) {
-      this.world.damageBrick(wallHit.brickId, damage * 1.4);
-    }
-
-    this.broadcast({
-      type: 's:hit',
-      shooterId: shooter.id,
-      victimId: hitAny?.id ?? null,
-      weaponId: 'sword',
-      origin,
-      ends: [hitAny ? { x: hitAny.state.pos.x, y: hitAny.state.pos.y + 1.1, z: hitAny.state.pos.z } : { x: origin.x + fwd.x * range, y: origin.y + fwd.y * range, z: origin.z + fwd.z * range }],
-      damage: totalDmg,
-      headshot: false,
       cracked: anyCracked,
       killed: anyKilled,
     });
@@ -715,6 +696,7 @@ export class MultiplayerRoom {
       c.evolution = 1;
       c.ammo = createFullAmmo(1);
       c.reloadTimer = 0;
+      c.reloadWeaponId = null;
       c.inputQueue.length = 0;
     }
   }
@@ -778,6 +760,7 @@ export class MultiplayerRoom {
           c.timeSinceDamage = 10;
           c.ammo = createFullAmmo(c.evolution);
           c.reloadTimer = 0;
+          c.reloadWeaponId = null;
           c.inputQueue.length = 0;
         }
         continue;
@@ -786,8 +769,20 @@ export class MultiplayerRoom {
       if (c.reloadTimer > 0) {
         c.reloadTimer = Math.max(0, c.reloadTimer - dt);
         if (c.reloadTimer === 0) {
-          const eff = getEffectiveStats(c.weaponId, c.evolution);
-          c.ammo[c.weaponId] = eff.magSize;
+          const rw = c.reloadWeaponId ?? c.weaponId;
+          const base = WEAPON_STATS[rw];
+          const eff = getEffectiveStats(rw, c.evolution);
+          if (base.reloadMode === 'shellByShell') {
+            c.ammo[rw] = Math.min(eff.magSize, c.ammo[rw] + 1);
+            if (c.ammo[rw] < eff.magSize) {
+              c.reloadTimer = Math.max(0.35, base.shellReloadSec ?? 0.42);
+            } else {
+              c.reloadWeaponId = null;
+            }
+          } else {
+            c.ammo[rw] = eff.magSize;
+            c.reloadWeaponId = null;
+          }
         }
       }
 
@@ -798,7 +793,6 @@ export class MultiplayerRoom {
       }
 
       if (!c.isBot) {
-        // Input-driven authoritative movement with real-time simBudgetMs anti-speed-hack.
         c.simBudgetMs = Math.min(220, c.simBudgetMs + dt * 1000);
         let processed = 0;
         while (c.inputQueue.length > 0 && processed < 8) {
@@ -807,7 +801,13 @@ export class MultiplayerRoom {
           if (cmd.seq <= c.lastInputSeq) continue;
           c.state.yaw = cmd.yaw;
           c.state.pitch = cmd.pitch;
-          c.weaponId = cmd.weaponId;
+          if (c.loadout.includes(cmd.weaponId)) {
+            if (c.weaponId !== cmd.weaponId) {
+              c.reloadTimer = 0;
+              c.reloadWeaponId = null;
+            }
+            c.weaponId = cmd.weaponId;
+          }
           c.lastInputSeq = cmd.seq;
 
           const dtMs = cmd.dt * 1000;
@@ -821,7 +821,7 @@ export class MultiplayerRoom {
                 sprint: cmd.sprint,
                 crouch: cmd.crouch,
                 moveSpeedMult: WEAPON_STATS[c.weaponId].moveSpeedMult,
-                adsHeld: cmd.ads && !WEAPON_STATS[c.weaponId].isMelee,
+                adsHeld: cmd.ads,
               },
               this.world,
               cmd.dt,
@@ -876,7 +876,6 @@ export class MultiplayerRoom {
       });
     }
 
-    // Update collectible Evo Cubes & magnetic pickup.
     for (let i = this.cubes.length - 1; i >= 0; i--) {
       const cube = this.cubes[i];
       cube.age += dt;
@@ -926,7 +925,7 @@ export class MultiplayerRoom {
     };
     const len = Math.hypot(aimDir.x, aimDir.y, aimDir.z) || 1;
     const d: Vec3 = { x: aimDir.x / len, y: aimDir.y / len, z: aimDir.z / len };
-    const maxDist = bot.weaponId === 'sword' ? 3.2 : 50;
+    const maxDist = Math.min(58, WEAPON_STATS[bot.weaponId].range);
     const wallHit = this.world.raycast(origin, d, maxDist);
     let bestDist = wallHit ? wallHit.distance : maxDist;
     let end: Vec3 = wallHit
@@ -945,8 +944,8 @@ export class MultiplayerRoom {
       }
     }
 
-    const baseDmg = WEAPON_STATS[bot.weaponId].damage;
-    const botDmg = Math.max(9, Math.round(baseDmg * (this.difficulty === 'easy' ? 0.36 : this.difficulty === 'normal' ? 0.52 : 0.68)));
+    const baseDmg = WEAPON_STATS[bot.weaponId].damage * (WEAPON_STATS[bot.weaponId].pellets > 1 ? 3 : 1);
+    const botDmg = Math.max(9, Math.min(28, Math.round(baseDmg * (this.difficulty === 'easy' ? 0.34 : this.difficulty === 'normal' ? 0.48 : 0.62))));
     let killed = false;
     let cracked = false;
     if (victim) {

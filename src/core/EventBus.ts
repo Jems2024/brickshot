@@ -16,6 +16,7 @@ export interface GameEvents {
   reloadStart: { weaponId: WeaponId };
   reloadMagIn: { weaponId: WeaponId };
   reloadComplete: { weaponId: WeaponId };
+  weaponCycle: { weaponId: WeaponId; kind: 'pump' | 'bolt' };
   cubePickup: { entityId: string; totalCubes: number; isPlayer: boolean };
   weaponEvolve: { weaponId: WeaponId; level: WeaponEvolutionLevel; isPlayer: boolean };
   brickBreak: { brickId: number; position: Vec3; color: PlasticColorName };

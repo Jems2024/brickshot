@@ -1,10 +1,17 @@
-import type { WeaponEvolutionLevel, WeaponId } from '../core/Types.ts';
+import type { WeaponCategory, WeaponEvolutionLevel, WeaponId } from '../core/Types.ts';
+
+export type ReloadMode = 'mag' | 'topMag' | 'drum' | 'shellByShell';
+export type CycleAction = 'none' | 'pump' | 'bolt';
 
 export interface WeaponBaseStats {
   id: WeaponId;
   displayName: string;
+  subtitle: string;
+  category: WeaponCategory;
+  categoryLabel: string;
+  rangeLabel: string;
+  cadenceLabel: string;
   auto: boolean;
-  isMelee: boolean;
   rpm: number;
   damage: number;
   headshotMult: number;
@@ -13,17 +20,30 @@ export interface WeaponBaseStats {
   adsSpreadDeg: number;
   magSize: number;
   reloadSec: number;
+  /** Per-shell insertion duration when reloadMode === 'shellByShell'. */
+  shellReloadSec?: number;
+  reloadMode: ReloadMode;
+  cycleAction: CycleAction;
+  cycleSec: number;
   adsTimeSec: number;
+  adsWorldFov: number;
+  adsVmFov: number;
+  sniperScope?: 'olive' | 'gray';
   recoilKickZ: number;
   recoilPitchRad: number;
   recoilYawRad: number;
   range: number;
-  heavyRange?: number;
-  heavyDamage?: number;
-  heavyCooldownSec?: number;
   moveSpeedMult: number;
   tracerColor: number;
 }
+
+export const WEAPON_CATEGORIES: { id: WeaponCategory; label: string }[] = [
+  { id: 'pistol', label: 'PISTOLAS' },
+  { id: 'smg', label: 'SUBFUSILES' },
+  { id: 'rifle', label: 'FUSILES' },
+  { id: 'shotgun', label: 'ESCOPETAS' },
+  { id: 'sniper', label: 'FRANCOTIRADORES' },
+];
 
 export const EVO_THRESHOLDS: { level: WeaponEvolutionLevel; cubes: number }[] = [
   { level: 1, cubes: 0 },
@@ -32,92 +52,317 @@ export const EVO_THRESHOLDS: { level: WeaponEvolutionLevel; cubes: number }[] = 
 ];
 
 export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
-  pistol: {
-    id: 'pistol',
+  // ==================== PISTOLAS (2) ====================
+  snap9: {
+    id: 'snap9',
     displayName: 'SNAP-9',
+    subtitle: 'Pistola Compacta',
+    category: 'pistol',
+    categoryLabel: 'PISTOLA',
+    rangeLabel: 'CORTO',
+    cadenceLabel: '550 RPM',
     auto: true,
-    isMelee: false,
-    rpm: 680,
-    damage: 22,
+    rpm: 550,
+    damage: 25,
     headshotMult: 1.75,
     pellets: 1,
-    hipSpreadDeg: 2.3,
-    adsSpreadDeg: 0.45,
+    hipSpreadDeg: 2.1,
+    adsSpreadDeg: 0.42,
     magSize: 24,
-    reloadSec: 1.55,
-    adsTimeSec: 0.13,
-    recoilKickZ: 0.036,
-    recoilPitchRad: 0.022,
+    reloadSec: 1.45,
+    reloadMode: 'mag',
+    cycleAction: 'none',
+    cycleSec: 0,
+    adsTimeSec: 0.12,
+    adsWorldFov: 60,
+    adsVmFov: 50,
+    recoilKickZ: 0.032,
+    recoilPitchRad: 0.02,
     recoilYawRad: 0.008,
-    range: 75,
-    moveSpeedMult: 1.04,
-    tracerColor: 0x26b7e8,
+    range: 65,
+    moveSpeedMult: 1.06,
+    tracerColor: 0x29abe2,
   },
-  blaster: {
-    id: 'blaster',
-    displayName: 'ARC-BLASTER',
-    auto: true,
-    isMelee: false,
-    rpm: 270,
-    damage: 38,
-    headshotMult: 1.75,
+  eagle50: {
+    id: 'eagle50',
+    displayName: 'BLOCK EAGLE .50',
+    subtitle: 'Pistola Pesada',
+    category: 'pistol',
+    categoryLabel: 'PISTOLA',
+    rangeLabel: 'MEDIO',
+    cadenceLabel: '180 RPM',
+    auto: false,
+    rpm: 180,
+    damage: 55,
+    headshotMult: 2.0,
     pellets: 1,
-    hipSpreadDeg: 2.0,
-    adsSpreadDeg: 0.35,
-    magSize: 12,
-    reloadSec: 1.9,
-    adsTimeSec: 0.17,
-    recoilKickZ: 0.056,
-    recoilPitchRad: 0.044,
-    recoilYawRad: 0.014,
-    range: 85,
-    moveSpeedMult: 0.99,
-    tracerColor: 0xfacc15,
+    hipSpreadDeg: 2.4,
+    adsSpreadDeg: 0.25,
+    magSize: 7,
+    reloadSec: 1.7,
+    reloadMode: 'mag',
+    cycleAction: 'none',
+    cycleSec: 0,
+    adsTimeSec: 0.14,
+    adsWorldFov: 58,
+    adsVmFov: 49,
+    recoilKickZ: 0.068,
+    recoilPitchRad: 0.058,
+    recoilYawRad: 0.015,
+    range: 82,
+    moveSpeedMult: 1.02,
+    tracerColor: 0xffb703,
   },
-  rifle: {
-    id: 'rifle',
-    displayName: 'BRICK-8 RAIL',
+
+  // ==================== SUBFUSILES (2) ====================
+  arcBlaster: {
+    id: 'arcBlaster',
+    displayName: 'ARC-BLASTER',
+    subtitle: 'Subfusil Táctico',
+    category: 'smg',
+    categoryLabel: 'SUBFUSIL',
+    rangeLabel: 'MEDIO-CORTO',
+    cadenceLabel: '800 RPM',
     auto: true,
-    isMelee: false,
-    rpm: 145,
+    rpm: 800,
     damage: 20,
     headshotMult: 1.65,
-    pellets: 5,
-    hipSpreadDeg: 5.2,
-    adsSpreadDeg: 0.65,
-    magSize: 8,
-    reloadSec: 2.0,
-    adsTimeSec: 0.19,
-    recoilKickZ: 0.072,
-    recoilPitchRad: 0.064,
-    recoilYawRad: 0.018,
-    range: 52,
-    moveSpeedMult: 0.97,
-    tracerColor: 0xff5e0e,
-  },
-  sword: {
-    id: 'sword',
-    displayName: 'BLOK-BLADE',
-    auto: false,
-    isMelee: true,
-    rpm: 165,
-    damage: 68,
-    headshotMult: 1.35,
     pellets: 1,
-    hipSpreadDeg: 0,
-    adsSpreadDeg: 0,
-    magSize: 3,
-    reloadSec: 1.0,
-    adsTimeSec: 0.12,
-    recoilKickZ: 0.04,
-    recoilPitchRad: 0.01,
+    hipSpreadDeg: 2.2,
+    adsSpreadDeg: 0.48,
+    magSize: 30,
+    reloadSec: 1.6,
+    reloadMode: 'mag',
+    cycleAction: 'none',
+    cycleSec: 0,
+    adsTimeSec: 0.13,
+    adsWorldFov: 58,
+    adsVmFov: 50,
+    recoilKickZ: 0.028,
+    recoilPitchRad: 0.018,
     recoilYawRad: 0.01,
-    range: 3.2,
-    heavyRange: 4.1,
-    heavyDamage: 115,
-    heavyCooldownSec: 0.78,
-    moveSpeedMult: 1.15,
-    tracerColor: 0x84cc16,
+    range: 68,
+    moveSpeedMult: 1.04,
+    tracerColor: 0xfacc15,
+  },
+  brickP90: {
+    id: 'brickP90',
+    displayName: 'BRICK-P90',
+    subtitle: 'Subfusil Compacto',
+    category: 'smg',
+    categoryLabel: 'SUBFUSIL',
+    rangeLabel: 'CORTO',
+    cadenceLabel: '900 RPM',
+    auto: true,
+    rpm: 900,
+    damage: 18,
+    headshotMult: 1.6,
+    pellets: 1,
+    hipSpreadDeg: 2.35,
+    adsSpreadDeg: 0.55,
+    magSize: 50,
+    reloadSec: 1.95,
+    reloadMode: 'topMag',
+    cycleAction: 'none',
+    cycleSec: 0,
+    adsTimeSec: 0.13,
+    adsWorldFov: 58,
+    adsVmFov: 50,
+    recoilKickZ: 0.024,
+    recoilPitchRad: 0.016,
+    recoilYawRad: 0.011,
+    range: 60,
+    moveSpeedMult: 1.05,
+    tracerColor: 0xf59e0b,
+  },
+
+  // ==================== FUSILES DE ASALTO (2) ====================
+  brick8Rail: {
+    id: 'brick8Rail',
+    displayName: 'BRICK-8 RAIL',
+    subtitle: 'Fusil de Asalto M4',
+    category: 'rifle',
+    categoryLabel: 'FUSIL',
+    rangeLabel: 'MEDIO-LARGO',
+    cadenceLabel: '650 RPM',
+    auto: true,
+    rpm: 650,
+    damage: 30,
+    headshotMult: 1.75,
+    pellets: 1,
+    hipSpreadDeg: 2.8,
+    adsSpreadDeg: 0.28,
+    magSize: 30,
+    reloadSec: 1.8,
+    reloadMode: 'mag',
+    cycleAction: 'none',
+    cycleSec: 0,
+    adsTimeSec: 0.16,
+    adsWorldFov: 54,
+    adsVmFov: 48,
+    recoilKickZ: 0.038,
+    recoilPitchRad: 0.025,
+    recoilYawRad: 0.01,
+    range: 95,
+    moveSpeedMult: 0.98,
+    tracerColor: 0x00f2fe,
+  },
+  ak47: {
+    id: 'ak47',
+    displayName: 'AK-BLOCK 47',
+    subtitle: 'Fusil Pesado AK',
+    category: 'rifle',
+    categoryLabel: 'FUSIL',
+    rangeLabel: 'MEDIO-LARGO',
+    cadenceLabel: '580 RPM',
+    auto: true,
+    rpm: 580,
+    damage: 36,
+    headshotMult: 1.8,
+    pellets: 1,
+    hipSpreadDeg: 3.1,
+    adsSpreadDeg: 0.34,
+    magSize: 30,
+    reloadSec: 1.9,
+    reloadMode: 'mag',
+    cycleAction: 'none',
+    cycleSec: 0,
+    adsTimeSec: 0.17,
+    adsWorldFov: 54,
+    adsVmFov: 48,
+    recoilKickZ: 0.046,
+    recoilPitchRad: 0.034,
+    recoilYawRad: 0.014,
+    range: 95,
+    moveSpeedMult: 0.96,
+    tracerColor: 0xff7300,
+  },
+
+  // ==================== ESCOPETAS (2) ====================
+  brickPump12: {
+    id: 'brickPump12',
+    displayName: 'BRICK-PUMP 12',
+    subtitle: 'Escopeta de Bombeo',
+    category: 'shotgun',
+    categoryLabel: 'ESCOPETA',
+    rangeLabel: 'CORTO',
+    cadenceLabel: 'BOMBEO',
+    auto: false,
+    rpm: 78,
+    damage: 12,
+    headshotMult: 1.45,
+    pellets: 8,
+    hipSpreadDeg: 5.2,
+    adsSpreadDeg: 3.4,
+    magSize: 6,
+    reloadSec: 2.4,
+    shellReloadSec: 0.42,
+    reloadMode: 'shellByShell',
+    cycleAction: 'pump',
+    cycleSec: 0.56,
+    adsTimeSec: 0.16,
+    adsWorldFov: 58,
+    adsVmFov: 50,
+    recoilKickZ: 0.078,
+    recoilPitchRad: 0.068,
+    recoilYawRad: 0.02,
+    range: 36,
+    moveSpeedMult: 0.99,
+    tracerColor: 0xff9e00,
+  },
+  auto12: {
+    id: 'auto12',
+    displayName: 'AUTO-12 BLOCK',
+    subtitle: 'Escopeta Automática',
+    category: 'shotgun',
+    categoryLabel: 'ESCOPETA',
+    rangeLabel: 'CORTO',
+    cadenceLabel: '300 RPM',
+    auto: true,
+    rpm: 300,
+    damage: 8,
+    headshotMult: 1.4,
+    pellets: 8,
+    hipSpreadDeg: 6.2,
+    adsSpreadDeg: 4.3,
+    magSize: 20,
+    reloadSec: 2.35,
+    reloadMode: 'drum',
+    cycleAction: 'none',
+    cycleSec: 0,
+    adsTimeSec: 0.18,
+    adsWorldFov: 58,
+    adsVmFov: 50,
+    recoilKickZ: 0.055,
+    recoilPitchRad: 0.045,
+    recoilYawRad: 0.018,
+    range: 32,
+    moveSpeedMult: 0.94,
+    tracerColor: 0xfef08a,
+  },
+
+  // ==================== FRANCOTIRADORES (2) ====================
+  boltAwp: {
+    id: 'boltAwp',
+    displayName: 'BOLT-AWP .338',
+    subtitle: 'Francotirador Cerrojo',
+    category: 'sniper',
+    categoryLabel: 'SNIPER',
+    rangeLabel: 'MUY LARGO',
+    cadenceLabel: 'CERROJO',
+    auto: false,
+    rpm: 50,
+    damage: 110,
+    headshotMult: 2.2,
+    pellets: 1,
+    hipSpreadDeg: 6.5,
+    adsSpreadDeg: 0.03,
+    magSize: 5,
+    reloadSec: 2.3,
+    reloadMode: 'mag',
+    cycleAction: 'bolt',
+    cycleSec: 0.92,
+    adsTimeSec: 0.21,
+    adsWorldFov: 26,
+    adsVmFov: 38,
+    sniperScope: 'olive',
+    recoilKickZ: 0.088,
+    recoilPitchRad: 0.078,
+    recoilYawRad: 0.014,
+    range: 160,
+    moveSpeedMult: 0.91,
+    tracerColor: 0x38bdf8,
+  },
+  block50Cal: {
+    id: 'block50Cal',
+    displayName: 'BLOCK-50 CAL',
+    subtitle: 'Francotirador Pesado',
+    category: 'sniper',
+    categoryLabel: 'SNIPER',
+    rangeLabel: 'EXTREMO',
+    cadenceLabel: 'SEMIAUTO',
+    auto: false,
+    rpm: 110,
+    damage: 150,
+    headshotMult: 2.2,
+    pellets: 1,
+    hipSpreadDeg: 7.4,
+    adsSpreadDeg: 0.05,
+    magSize: 10,
+    reloadSec: 2.65,
+    reloadMode: 'mag',
+    cycleAction: 'none',
+    cycleSec: 0,
+    adsTimeSec: 0.24,
+    adsWorldFov: 24,
+    adsVmFov: 36,
+    sniperScope: 'gray',
+    recoilKickZ: 0.105,
+    recoilPitchRad: 0.098,
+    recoilYawRad: 0.02,
+    range: 185,
+    moveSpeedMult: 0.87,
+    tracerColor: 0xf43f5e,
   },
 };
 
@@ -147,11 +392,10 @@ export function getEffectiveStats(
   evo: WeaponEvolutionLevel,
 ): EffectiveWeaponStats {
   const base = WEAPON_STATS[id];
-  const dmgMult = evo === 3 ? 1.24 : evo === 2 ? 1.12 : 1.0;
-  const rpmMult = evo === 3 ? 1.18 : evo === 2 ? 1.08 : 1.0;
-  const magBonus = base.isMelee ? 0 : evo === 3 ? Math.ceil(base.magSize * 0.35) : evo === 2 ? Math.ceil(base.magSize * 0.18) : 0;
+  const dmgMult = evo === 3 ? 1.22 : evo === 2 ? 1.11 : 1.0;
+  const rpmMult = evo === 3 ? 1.15 : evo === 2 ? 1.07 : 1.0;
+  const magBonus = evo === 3 ? Math.max(1, Math.ceil(base.magSize * 0.3)) : evo === 2 ? Math.max(1, Math.ceil(base.magSize * 0.15)) : 0;
   const recoilMult = evo === 3 ? 0.72 : evo === 2 ? 0.85 : 1.0;
-  const reachBonus = base.isMelee ? (evo === 3 ? 0.9 : evo === 2 ? 0.45 : 0) : 0;
 
   const rpm = base.rpm * rpmMult;
   return {
@@ -159,7 +403,7 @@ export function getEffectiveStats(
     rpm,
     magSize: base.magSize + magBonus,
     recoilMult,
-    reach: base.range + reachBonus,
+    reach: base.range,
     fireIntervalSec: 60 / rpm,
   };
 }

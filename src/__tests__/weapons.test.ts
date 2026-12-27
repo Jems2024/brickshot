@@ -4,8 +4,8 @@ import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import { EventBus } from '../core/EventBus.ts';
 import { FirstPersonHands } from '../weapons/FirstPersonHands.ts';
-import { WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
-import { WEAPON_ORDER, WeaponSystem } from '../weapons/WeaponSystem.ts';
+import { ALL_WEAPON_IDS, WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
+import { WeaponSystem } from '../weapons/WeaponSystem.ts';
 import { getEffectiveStats, getEvolutionLevel, WEAPON_STATS } from '../weapons/WeaponStats.ts';
 
 function makeSystem(): WeaponSystem {
@@ -15,29 +15,95 @@ function makeSystem(): WeaponSystem {
   return new WeaponSystem(builder, new EventBus(), palette);
 }
 
-describe('Weapon Blueprints & Evolution', () => {
-  it('builds all 4 real Mega Bloks weapons with required sub-groups and valid ADS sight', () => {
+const IDLE_OPTS = {
+  fireHeld: false,
+  adsHeld: false,
+  reloadPressed: false,
+  inspectPressed: false,
+  switchTo: null,
+  speedRatio: 0,
+  isGrounded: true,
+  isSprinting: false,
+  isSliding: false,
+  yawDelta: 0,
+  pitchDelta: 0,
+  alive: true,
+};
+
+describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
+  it('builds all 10 modular brick firearms with instanced studs, evo2/evo3 and exact requested stats', () => {
     const geom = new BrickGeometryFactory();
     const palette = new PlasticPalette();
     const builder = new BrickBuilder(geom, palette);
 
-    for (const id of WEAPON_ORDER) {
+    expect(ALL_WEAPON_IDS).toHaveLength(10);
+
+    for (const id of ALL_WEAPON_IDS) {
       const bp = WEAPON_BLUEPRINTS[id];
       const model = builder.buildModel(bp.specs, bp.scale);
       expect(model.brickCount).toBeGreaterThanOrEqual(8);
-      expect(model.studCount).toBeGreaterThanOrEqual(1);
+      expect(model.studCount).toBeGreaterThanOrEqual(4);
       expect(model.parts.evo2.children.length).toBeGreaterThan(0);
       expect(model.parts.evo3.children.length).toBeGreaterThan(0);
       expect(Number.isFinite(bp.adsSightLocal.y)).toBe(true);
     }
 
-    // Specific detachable classic reload parts matching the real toy guns:
-    expect(builder.buildModel(WEAPON_BLUEPRINTS.pistol.specs).parts.magazine.children.length).toBeGreaterThan(0);
-    expect(builder.buildModel(WEAPON_BLUEPRINTS.pistol.specs).parts.slide.children.length).toBeGreaterThan(0);
-    expect(builder.buildModel(WEAPON_BLUEPRINTS.blaster.specs).parts.sightHinge.children.length).toBeGreaterThan(0);
-    expect(builder.buildModel(WEAPON_BLUEPRINTS.blaster.specs).parts.energyCore.children.length).toBeGreaterThan(0);
-    expect(builder.buildModel(WEAPON_BLUEPRINTS.rifle.specs).parts.pump.children.length).toBeGreaterThan(0);
-    expect(builder.buildModel(WEAPON_BLUEPRINTS.sword.specs).parts.bladeUpper.children.length).toBeGreaterThan(0);
+    // Verify exact stats specified in concept art sheets.
+    expect(WEAPON_STATS.snap9.damage).toBe(25);
+    expect(WEAPON_STATS.snap9.magSize).toBe(24);
+    expect(WEAPON_STATS.eagle50.damage).toBe(55);
+    expect(WEAPON_STATS.eagle50.magSize).toBe(7);
+    expect(WEAPON_STATS.arcBlaster.damage).toBe(20);
+    expect(WEAPON_STATS.arcBlaster.magSize).toBe(30);
+    expect(WEAPON_STATS.brickP90.damage).toBe(18);
+    expect(WEAPON_STATS.brickP90.magSize).toBe(50);
+    expect(WEAPON_STATS.brick8Rail.damage).toBe(30);
+    expect(WEAPON_STATS.brick8Rail.magSize).toBe(30);
+    expect(WEAPON_STATS.ak47.damage).toBe(36);
+    expect(WEAPON_STATS.ak47.magSize).toBe(30);
+    expect(WEAPON_STATS.brickPump12.damage).toBe(12);
+    expect(WEAPON_STATS.brickPump12.pellets).toBe(8);
+    expect(WEAPON_STATS.brickPump12.magSize).toBe(6);
+    expect(WEAPON_STATS.auto12.damage).toBe(8);
+    expect(WEAPON_STATS.auto12.pellets).toBe(8);
+    expect(WEAPON_STATS.auto12.magSize).toBe(20);
+    expect(WEAPON_STATS.boltAwp.damage).toBe(110);
+    expect(WEAPON_STATS.boltAwp.magSize).toBe(5);
+    expect(WEAPON_STATS.block50Cal.damage).toBe(150);
+    expect(WEAPON_STATS.block50Cal.magSize).toBe(10);
+
+    // Detachable sub-parts for signature animations.
+    expect(builder.buildModel(WEAPON_BLUEPRINTS.snap9.specs).parts.magazine.children.length).toBeGreaterThan(0);
+    expect(builder.buildModel(WEAPON_BLUEPRINTS.brickP90.specs).parts.magazine.children.length).toBeGreaterThan(0);
+    expect(builder.buildModel(WEAPON_BLUEPRINTS.brickPump12.specs).parts.pump.children.length).toBeGreaterThan(0);
+    expect(builder.buildModel(WEAPON_BLUEPRINTS.auto12.specs).parts.magazine.children.length).toBeGreaterThan(0);
+    expect(builder.buildModel(WEAPON_BLUEPRINTS.boltAwp.specs).parts.bolt.children.length).toBeGreaterThan(0);
+
+    palette.dispose();
+    geom.dispose();
+  });
+
+  it('strictly enforces a 2-weapon loadout (slots 1 & 2 only, blocks unequipped 3rd weapon)', () => {
+    const sys = makeSystem();
+    sys.resetForNewMatch(['snap9', 'brickPump12']);
+
+    expect(sys.getLoadout()).toEqual(['snap9', 'brickPump12']);
+    expect(sys.getActiveId()).toBe('snap9');
+
+    const slots = sys.getSlotsHud();
+    expect(slots).toHaveLength(2);
+    expect(slots.map((s) => s.id)).toEqual(['snap9', 'brickPump12']);
+    expect(slots.map((s) => s.slot)).toEqual([1, 2]);
+
+    // Switching to an unequipped weapon MUST be blocked.
+    expect(sys.switchWeapon('ak47')).toBe(false);
+    expect(sys.getActiveId()).toBe('snap9');
+
+    // Cycling toggles strictly between slot 1 and slot 2.
+    expect(sys.cycleEquippedWeapon()).toBe(true);
+    expect(sys.getActiveId()).toBe('brickPump12');
+    expect(sys.cycleEquippedWeapon()).toBe(true);
+    expect(sys.getActiveId()).toBe('snap9');
   });
 
   it('evolves weapons from Lv1 -> Lv2 -> Lv3 at 4 and 10 cubes with stat upgrades', () => {
@@ -47,14 +113,14 @@ describe('Weapon Blueprints & Evolution', () => {
     expect(getEvolutionLevel(4)).toBe(2);
     expect(getEvolutionLevel(10)).toBe(3);
 
-    const basePistol = getEffectiveStats('pistol', 1);
-    const lv2Pistol = getEffectiveStats('pistol', 2);
-    const lv3Pistol = getEffectiveStats('pistol', 3);
+    const base = getEffectiveStats('brick8Rail', 1);
+    const lv2 = getEffectiveStats('brick8Rail', 2);
+    const lv3 = getEffectiveStats('brick8Rail', 3);
 
-    expect(lv2Pistol.damage).toBeGreaterThan(basePistol.damage);
-    expect(lv2Pistol.magSize).toBeGreaterThan(basePistol.magSize);
-    expect(lv3Pistol.damage).toBeGreaterThan(lv2Pistol.damage);
-    expect(lv3Pistol.rpm).toBeGreaterThan(lv2Pistol.rpm);
+    expect(lv2.damage).toBeGreaterThan(base.damage);
+    expect(lv2.magSize).toBeGreaterThan(base.magSize);
+    expect(lv3.damage).toBeGreaterThan(lv2.damage);
+    expect(lv3.rpm).toBeGreaterThan(lv2.rpm);
 
     sys.addCubes(4);
     expect(sys.getEvolutionLevel()).toBe(2);
@@ -62,131 +128,109 @@ describe('Weapon Blueprints & Evolution', () => {
     expect(sys.getEvolutionLevel()).toBe(3);
   });
 
-  it('executes classic magazine reload (ejects block, blocks firing, refills ammo, sword ignored)', () => {
+  it('executes classic magazine reload on SNAP-9 and topMag amber reload on BRICK-P90', () => {
     const sys = makeSystem();
-    const maxAmmo = getEffectiveStats('pistol', 1).magSize;
+    sys.resetForNewMatch(['snap9', 'brickP90']);
+    const maxAmmo = getEffectiveStats('snap9', 1).magSize;
 
-    // Spend one bullet so reload starts.
-    const shot = sys.update(0.016, 0, {
-      fireHeld: true,
-      adsHeld: false,
-      reloadPressed: false,
-      inspectPressed: false,
-      switchTo: null,
-      speedRatio: 0,
-      isGrounded: true,
-      isSprinting: false,
-      isSliding: false,
-      yawDelta: 0,
-      pitchDelta: 0,
-      alive: true,
-    });
+    // Wait out brief equip dip so weapon can fire.
+    sys.update(0.25, 0.25, IDLE_OPTS);
+    const shot = sys.update(0.016, 0.26, { ...IDLE_OPTS, fireHeld: true });
     expect(shot?.fired).toBe(true);
     expect(sys.getActiveState().ammo).toBe(maxAmmo - 1);
 
     expect(sys.triggerReload()).toBe('started');
     expect(sys.getReloadHudState().active).toBe(true);
+    expect(sys.update(0.15, 0.41, { ...IDLE_OPTS, fireHeld: true })).toBeNull();
 
-    // Firing is blocked while reloading (no Snap Reload click shortcut).
-    const blocked = sys.update(0.15, 0.15, {
-      fireHeld: true,
-      adsHeld: false,
-      reloadPressed: false,
-      inspectPressed: false,
-      switchTo: null,
-      speedRatio: 0,
-      isGrounded: true,
-      isSprinting: false,
-      isSliding: false,
-      yawDelta: 0,
-      pitchDelta: 0,
-      alive: true,
-    });
-    expect(blocked).toBeNull();
-
-    // Past 26% progress -> spent cyan brick ejects.
-    sys.update(WEAPON_STATS.pistol.reloadSec * 0.25, 0.5, {
-      fireHeld: false,
-      adsHeld: false,
-      reloadPressed: false,
-      inspectPressed: false,
-      switchTo: null,
-      speedRatio: 0,
-      isGrounded: true,
-      isSprinting: false,
-      isSliding: false,
-      yawDelta: 0,
-      pitchDelta: 0,
-      alive: true,
-    });
+    // Past 28% progress -> spent cyan mag brick ejects.
+    sys.update(WEAPON_STATS.snap9.reloadSec * 0.26, 0.8, IDLE_OPTS);
     const eject = sys.consumeEjectEvent();
-    expect(eject).not.toBeNull();
     expect(eject?.color).toBe('cyan');
 
-    // Finish reload -> magazine refilled cleanly.
-    sys.update(WEAPON_STATS.pistol.reloadSec, 2.5, {
-      fireHeld: false,
-      adsHeld: false,
-      reloadPressed: false,
-      inspectPressed: false,
-      switchTo: null,
-      speedRatio: 0,
-      isGrounded: true,
-      isSprinting: false,
-      isSliding: false,
-      yawDelta: 0,
-      pitchDelta: 0,
-      alive: true,
-    });
+    sys.update(WEAPON_STATS.snap9.reloadSec, 2.5, IDLE_OPTS);
     expect(sys.getReloadHudState().active).toBe(false);
     expect(sys.getActiveState().ammo).toBe(maxAmmo);
 
-    // Sword never needs magazine reload.
-    sys.switchWeapon('sword');
-    expect(sys.triggerReload()).toBe('ignored');
+    // Switch to BRICK-P90 and confirm amber topMag ejection.
+    sys.switchWeapon('brickP90');
+    sys.update(0.25, 2.8, IDLE_OPTS);
+    expect(sys.update(0.016, 2.82, { ...IDLE_OPTS, fireHeld: true })?.fired).toBe(true);
+    expect(sys.triggerReload()).toBe('started');
+    sys.update(WEAPON_STATS.brickP90.reloadSec * 0.35, 3.6, IDLE_OPTS);
+    expect(sys.consumeEjectEvent()?.color).toBe('amberTranslucent');
   });
 
-  it('fades floating cyan ADS reticle cleanly (no solid black box) and shows spare mag on pistol reload', () => {
+  it('supports interruptible shell-by-shell reload on BRICK-PUMP 12', () => {
     const sys = makeSystem();
-    expect(sys.getReticleOpacity('pistol')).toBe(0);
+    sys.resetForNewMatch(['brickPump12', 'snap9']);
+    sys.update(0.25, 0.25, IDLE_OPTS);
 
-    // Hold ADS until reticle fades in cleanly.
-    for (let i = 0; i < 15; i++) {
-      sys.update(0.02, i * 0.02, {
-        fireHeld: false,
-        adsHeld: true,
-        reloadPressed: false,
-        inspectPressed: false,
-        switchTo: null,
-        speedRatio: 0,
-        isGrounded: true,
-        isSprinting: false,
-        isSliding: false,
-        yawDelta: 0,
-        pitchDelta: 0,
-        alive: true,
-      });
+    // Fire 2 shells (leaving 4/6).
+    expect(sys.update(0.016, 0.3, { ...IDLE_OPTS, fireHeld: true })?.fired).toBe(true);
+    sys.update(0.85, 1.15, IDLE_OPTS);
+    expect(sys.update(0.016, 1.2, { ...IDLE_OPTS, fireHeld: true })?.fired).toBe(true);
+    expect(sys.getActiveState().ammo).toBe(4);
+
+    // Advance out of pump cycle and start reload.
+    sys.update(0.8, 2.0, IDLE_OPTS);
+    expect(sys.triggerReload()).toBe('started');
+    sys.update((WEAPON_STATS.brickPump12.shellReloadSec ?? 0.42) + 0.02, 2.5, IDLE_OPTS);
+    expect(sys.getActiveState().ammo).toBe(5);
+    expect(sys.getReloadHudState().active).toBe(true);
+
+    // Firing mid-reload immediately interrupts reload and shoots!
+    const interruptShot = sys.update(0.016, 2.52, { ...IDLE_OPTS, fireHeld: true });
+    expect(interruptShot?.fired).toBe(true);
+    expect(sys.getReloadHudState().active).toBe(false);
+    expect(sys.getActiveState().ammo).toBe(4);
+  });
+
+  it('activates sniper scope overlay in ADS on BOLT-AWP .338 and shows clean holo reticle on non-snipers', () => {
+    const sys = makeSystem();
+    sys.resetForNewMatch(['boltAwp', 'eagle50']);
+    sys.update(0.25, 0.25, IDLE_OPTS);
+
+    expect(sys.isSniperScopeActive()).toBe(false);
+    for (let i = 0; i < 20; i++) {
+      sys.update(0.02, 0.3 + i * 0.02, { ...IDLE_OPTS, adsHeld: true });
     }
-    expect(sys.getReticleOpacity('pistol')).toBeGreaterThan(0.8);
+    expect(sys.isSniperScopeActive()).toBe(true);
+    expect(sys.getSniperScopeTint()).toBe('olive');
 
+    // Firing triggers bolt cycle and eases sniper scope back out.
+    expect(sys.update(0.016, 0.72, { ...IDLE_OPTS, adsHeld: true, fireHeld: true })?.fired).toBe(true);
+    for (let i = 0; i < 12; i++) {
+      sys.update(0.02, 0.74 + i * 0.02, { ...IDLE_OPTS, adsHeld: true });
+    }
+    expect(sys.isSniperScopeActive()).toBe(false);
+
+    // Non-sniper holo reticle opacity & FirstPersonHands spare mag check.
     const geom = new BrickGeometryFactory();
     const palette = new PlasticPalette();
     const builder = new BrickBuilder(geom, palette);
     const hands = new FirstPersonHands(palette);
 
-    for (const id of WEAPON_ORDER) {
+    for (const id of ALL_WEAPON_IDS) {
       const bp = WEAPON_BLUEPRINTS[id];
       const model = builder.buildModel(bp.specs, bp.scale);
-      if (!bp.isMelee) {
+      if (!WEAPON_STATS[id].sniperScope) {
         expect(bp.specs.some((s) => s.kind === 'holoSight')).toBe(true);
-        expect(model.reticleMaterials.length).toBe(1);
         expect(model.reticleMaterials[0].opacity).toBe(0);
       }
       hands.attachToWeapon(bp);
-      hands.update(bp, model.parts, 'reloading', 0.5, 0, false);
-      expect(hands.spareMagMesh.visible).toBe(id === 'pistol');
-      hands.update(bp, model.parts, 'idle', 0, 0.9, false);
-      expect(hands.spareMagMesh.visible).toBe(false);
+      hands.update(
+        bp,
+        model.parts,
+        'reloading',
+        0.5,
+        WEAPON_STATS[id].reloadMode,
+        WEAPON_STATS[id].cycleAction,
+        0,
+        0,
+        false,
+      );
+      expect(hands.spareMagMesh.visible).toBe(true);
     }
 
     palette.dispose();

@@ -1,13 +1,5 @@
-import type { PlayerInputFrame, WeaponId } from './Types.ts';
-
-const WEAPON_KEYS: Record<string, WeaponId> = {
-  Digit1: 'pistol',
-  Digit2: 'blaster',
-  Digit3: 'rifle',
-  Digit4: 'sword',
-};
-
-const WEAPON_ORDER: WeaponId[] = ['pistol', 'blaster', 'rifle', 'sword'];
+import type { LoadoutPair, PlayerInputFrame, WeaponId } from './Types.ts';
+import { DEFAULT_LOADOUT } from '../shared/Protocol.ts';
 
 export class InputManager {
   private canvas: HTMLCanvasElement;
@@ -24,14 +16,38 @@ export class InputManager {
   private lastUnlockTime = 0;
   private sensitivity = 1.0;
   private activeWeaponGetter: () => WeaponId;
+  private loadoutGetter: () => LoadoutPair;
   private lockListeners = new Set<(locked: boolean) => void>();
   private fireClickListeners = new Set<() => void>();
   private allowLock = false;
 
-  constructor(canvas: HTMLCanvasElement, activeWeaponGetter: () => WeaponId) {
+  // Touch / Mobile Controls State
+  private touchMode = false;
+  private touchMoveX = 0; // -1 left .. +1 right
+  private touchMoveY = 0; // -1 forward .. +1 backward
+  private touchFire = false;
+  private touchAds = false;
+  private touchCrouch = false;
+  private touchJumpHeld = false;
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    activeWeaponGetter: () => WeaponId,
+    loadoutGetter: () => LoadoutPair = () => DEFAULT_LOADOUT,
+  ) {
     this.canvas = canvas;
     this.activeWeaponGetter = activeWeaponGetter;
+    this.loadoutGetter = loadoutGetter;
     this.bindEvents();
+  }
+
+  setTouchMode(enabled: boolean): void {
+    this.touchMode = enabled;
+    if (!enabled) this.resetTouchState();
+  }
+
+  isTouchMode(): boolean {
+    return this.touchMode;
   }
 
   setSensitivity(value: number): void {
@@ -40,13 +56,13 @@ export class InputManager {
 
   setAllowPointerLock(allow: boolean): void {
     this.allowLock = allow;
-    if (!allow && document.pointerLockElement === this.canvas) {
+    if (!allow && typeof document !== 'undefined' && document.pointerLockElement === this.canvas) {
       document.exitPointerLock();
     }
   }
 
   isLocked(): boolean {
-    return this.locked;
+    return this.touchMode ? true : this.locked;
   }
 
   isTabHeld(): boolean {
@@ -63,10 +79,69 @@ export class InputManager {
     return () => this.fireClickListeners.delete(cb);
   }
 
+  // --- Touch Control API ---
+  setTouchMove(x: number, y: number): void {
+    this.touchMoveX = Math.max(-1, Math.min(1, x));
+    this.touchMoveY = Math.max(-1, Math.min(1, y));
+  }
+
+  addTouchLookDelta(dx: number, dy: number): void {
+    const scale = 0.0044 * this.sensitivity;
+    this.yawDelta -= dx * scale;
+    this.pitchDelta -= dy * scale;
+  }
+
+  setTouchFire(held: boolean): void {
+    if (held && !this.touchFire) {
+      for (const cb of this.fireClickListeners) cb();
+    }
+    this.touchFire = held;
+  }
+
+  setTouchAds(held: boolean): void {
+    this.touchAds = held;
+  }
+
+  isTouchAdsActive(): boolean {
+    return this.touchAds;
+  }
+
+  toggleTouchAds(): boolean {
+    this.touchAds = !this.touchAds;
+    return this.touchAds;
+  }
+
+  setTouchCrouch(held: boolean): void {
+    this.touchCrouch = held;
+  }
+
+  setTouchJumpHeld(held: boolean): void {
+    if (held && !this.touchJumpHeld) {
+      this.pendingJump = true;
+    }
+    this.touchJumpHeld = held;
+  }
+
+  triggerReload(): void {
+    this.pendingReload = true;
+  }
+
+  triggerWeaponSwitch(id: WeaponId): void {
+    this.pendingSwitch = id;
+  }
+
+  resetTouchState(): void {
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchFire = false;
+    this.touchAds = false;
+    this.touchCrouch = false;
+    this.touchJumpHeld = false;
+  }
+
   requestPointerLock(): void {
-    if (!this.allowLock) return;
+    if (this.touchMode || !this.allowLock) return;
     if (document.pointerLockElement === this.canvas) return;
-    // Brief cooldown avoids browser SecurityError immediately after pressing ESC.
     if (performance.now() - this.lastUnlockTime < 220) return;
     try {
       const result = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
@@ -81,12 +156,12 @@ export class InputManager {
   }
 
   exitPointerLock(): void {
-    if (document.pointerLockElement === this.canvas) {
+    if (typeof document !== 'undefined' && document.pointerLockElement === this.canvas) {
       document.exitPointerLock();
     }
   }
 
-  /** Consumes accumulated mouse delta on every render frame (decoupled from fixed physics & hitstop). */
+  /** Consumes accumulated mouse/touch delta on every render frame (decoupled from fixed physics & hitstop). */
   consumeLookDelta(): { yawDelta: number; pitchDelta: number } {
     const out = { yawDelta: this.yawDelta, pitchDelta: this.pitchDelta };
     this.yawDelta = 0;
@@ -95,16 +170,23 @@ export class InputManager {
   }
 
   sampleFrame(): PlayerInputFrame {
-    const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    const right = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const kbForward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+    const kbRight = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const touchForward = -this.touchMoveY;
+    const touchRight = this.touchMoveX;
+    const touchSprint = touchForward > 0.78 && Math.hypot(touchForward, touchRight) > 0.8;
+
+    const forward = Math.max(-1, Math.min(1, kbForward + touchForward));
+    const right = Math.max(-1, Math.min(1, kbRight + touchRight));
+
     const frame: PlayerInputFrame = {
       forward,
       right,
-      jump: this.pendingJump || this.keys.has('Space'),
-      sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
-      crouch: this.keys.has('KeyC') || this.keys.has('ControlLeft'),
-      fire: this.mouseLeft && this.locked,
-      ads: this.mouseRight && this.locked,
+      jump: this.pendingJump || this.keys.has('Space') || this.touchJumpHeld,
+      sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || touchSprint,
+      crouch: this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.touchCrouch,
+      fire: (this.mouseLeft && this.locked) || this.touchFire,
+      ads: (this.mouseRight && this.locked) || this.touchAds,
       reload: this.pendingReload,
       inspect: this.pendingInspect,
       weaponSwitch: this.pendingSwitch,
@@ -125,6 +207,7 @@ export class InputManager {
     this.keys.clear();
     this.mouseLeft = false;
     this.mouseRight = false;
+    this.resetTouchState();
     this.yawDelta = 0;
     this.pitchDelta = 0;
     this.pendingReload = false;
@@ -149,9 +232,13 @@ export class InputManager {
     if (e.code === 'KeyF' && !e.repeat) {
       this.pendingInspect = true;
     }
-    const weapon = WEAPON_KEYS[e.code];
-    if (weapon && !e.repeat) {
-      this.pendingSwitch = weapon;
+    if (e.code === 'Digit1' && !e.repeat) {
+      this.pendingSwitch = this.loadoutGetter()[0];
+    } else if (e.code === 'Digit2' && !e.repeat) {
+      this.pendingSwitch = this.loadoutGetter()[1];
+    } else if (e.code === 'KeyQ' && !e.repeat) {
+      const pair = this.loadoutGetter();
+      this.pendingSwitch = this.activeWeaponGetter() === pair[0] ? pair[1] : pair[0];
     }
   };
 
@@ -167,10 +254,8 @@ export class InputManager {
   };
 
   private onMouseDown = (e: MouseEvent): void => {
-    if (!this.allowLock) return;
-    if (!this.locked) {
-      return;
-    }
+    if (!this.allowLock || this.touchMode) return;
+    if (!this.locked) return;
     if (e.button === 0) {
       this.mouseLeft = true;
       for (const cb of this.fireClickListeners) cb();
@@ -186,12 +271,10 @@ export class InputManager {
   };
 
   private onWheel = (e: WheelEvent): void => {
-    if (!this.allowLock || !this.locked) return;
+    if (!this.allowLock || !this.locked || this.touchMode) return;
     e.preventDefault();
-    const cur = WEAPON_ORDER.indexOf(this.activeWeaponGetter());
-    const dir = e.deltaY > 0 ? 1 : -1;
-    const next = (cur + dir + WEAPON_ORDER.length) % WEAPON_ORDER.length;
-    this.pendingSwitch = WEAPON_ORDER[next];
+    const pair = this.loadoutGetter();
+    this.pendingSwitch = this.activeWeaponGetter() === pair[0] ? pair[1] : pair[0];
   };
 
   private onContextMenu = (e: MouseEvent): void => {
@@ -213,6 +296,7 @@ export class InputManager {
   };
 
   private bindEvents(): void {
+    if (typeof window === 'undefined') return;
     window.addEventListener('keydown', this.onKeyDown, { passive: false });
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('mousemove', this.onMouseMove);
@@ -225,6 +309,7 @@ export class InputManager {
   }
 
   dispose(): void {
+    if (typeof window === 'undefined') return;
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('mousemove', this.onMouseMove);
