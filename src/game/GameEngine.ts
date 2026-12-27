@@ -368,6 +368,7 @@ export class GameEngine {
 
   private setupSceneGraph(): void {
     this.scene.environment = this.palette.getEnvironmentTexture();
+    this.scene.environmentIntensity = 0.62;
     this.scene.fog = new THREE.FogExp2(0xd99e72, 0.0038);
     this.scene.add(this.arenaBuilder.root);
     this.scene.add(this.debris.group);
@@ -379,6 +380,7 @@ export class GameEngine {
 
     // Dedicated viewmodel pass with Golden Hour 3-point lighting (sky fill + warm sun key + cerulean rim).
     this.vmScene.environment = this.palette.getEnvironmentTexture();
+    this.vmScene.environmentIntensity = 0.78;
     this.vmScene.add(new THREE.HemisphereLight(0x9bc4f2, 0x5c3e2c, 1.08));
     const vmKey = new THREE.DirectionalLight(0xffb468, 2.55);
     vmKey.position.set(-3.2, 4.4, 2.5);
@@ -712,6 +714,9 @@ export class GameEngine {
     this.recoil.reset();
     this.weapons.resetForNewMatch(cfg.loadout);
     this.entities.setupMatch(cfg.mode, cfg.difficulty, cfg.playerTeam, this.world);
+    if (new URLSearchParams(window.location.search).get('corner') === '1') {
+      this.entities.player.state = createCharacterState({ x: -3.2, y: 0.1, z: -3.2 }, Math.PI * 0.25);
+    }
     this.prevPlayerPos = { ...this.entities.player.state.pos };
     this.prevEyeHeight = this.entities.player.state.eyeHeight;
     this.visualCorrectionOffset = { x: 0, y: 0, z: 0 };
@@ -884,14 +889,14 @@ export class GameEngine {
 
       this.hud.update(this.buildHudState());
     } else if (this.phase === 'menu' || this.phase === 'ended') {
-      this.menuOrbitAngle += rawDt * 0.18;
-      const dist = 24;
+      this.menuOrbitAngle += rawDt * 0.16;
+      // Showcase camera gently sweeping across the Paso 3.0 NW Art-Direction Corner in golden backlight.
       this.camera.position.set(
-        Math.cos(this.menuOrbitAngle) * dist,
-        12.5 + Math.sin(this.menuOrbitAngle * 1.3) * 1.4,
-        Math.sin(this.menuOrbitAngle) * dist,
+        -2.5 + Math.cos(this.menuOrbitAngle) * 4.2,
+        5.2 + Math.sin(this.menuOrbitAngle * 1.1) * 0.45,
+        -1.8 + Math.sin(this.menuOrbitAngle) * 4.2,
       );
-      this.camera.lookAt(0, 2.2, 0);
+      this.camera.lookAt(-10.5, 1.9, -10.5);
       this.vfx.update(rawDt);
     }
 

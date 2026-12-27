@@ -48,7 +48,14 @@ export type PlasticColorName =
   | 'neonCyan'
   | 'neonOrange'
   | 'neonMagenta'
-  | 'buildingDark';
+  | 'buildingDark'
+  | 'adGraphite'
+  | 'adConcrete'
+  | 'adConcreteDark'
+  | 'adSand'
+  | 'adAmber'
+  | 'adCyanMuted'
+  | 'adGlass';
 
 export type BrickPartGroup =
   | 'base'

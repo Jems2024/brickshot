@@ -332,7 +332,7 @@ export class ArenaBuilder {
       this.propRoot.add(prop);
     };
 
-    // Kenney Blaster Kit tactical crates placed near spawn wings, deck corners & flanks.
+    // Kenney Blaster Kit tactical crates (curated & clean, NW corner showcases art direction).
     place('crateWide', 1.45, -8.8, 0, 14.2, 0.25);
     place('crateSmall', 0.92, -8.5, 0.42, 14.1, -0.18);
     place('crateMedium', 1.15, 8.8, 0, -14.2, Math.PI - 0.2);
@@ -340,19 +340,21 @@ export class ArenaBuilder {
     place('crateMedium', 1.15, -2.9, 2.75, 1.8, 0.12);
     place('crateSmall', 0.85, 2.8, 2.75, -1.8, -0.35);
     place('crateWide', 1.4, 15.6, 0, 8.6, Math.PI * 0.5);
-    place('crateWide', 1.4, -15.6, 0, -8.6, Math.PI * 0.5);
+    place('crateMedium', 1.18, -14.6, 0, -9.8, 0.14);
+    place('crateSmall', 0.78, -14.55, 0.34, -9.85, -0.26);
 
     // Quaternius Cyberpunk tactical props (AC units, field terminal, antennas).
     place('ac', 1.05, -5.5, 0.85, 11.4, Math.PI);
     place('ac', 1.05, 5.5, 0.85, -11.4, 0);
     place('acStacked', 1.35, 11.0, 0, 7.2, -Math.PI * 0.5);
-    place('acStacked', 1.35, -11.0, 0, -7.2, Math.PI * 0.5);
+    place('acStacked', 1.22, -10.94, 0.72, -7.8, Math.PI * 0.5);
+    place('computer', 1.12, -6.2, 0, -13.1, Math.PI * 0.25);
     place('computer', 1.15, 0, 2.75, 0, 0);
-    place('antenna', 3.4, -18.8, 5.95, -16.5, 0.4);
+    place('antenna', 3.8, -18.2, 5.95, -16.8, 0.4);
     place('antenna', 3.4, 18.8, 5.95, 16.5, -0.4);
 
     // Kenney City Kit Industrial rooftop tanks & chimneys on perimeter parapets.
-    place('detailTank', 2.4, -12.5, 5.95, -19.8, 0);
+    place('detailTank', 2.3, -13.5, 5.95, -19.2, 0);
     place('detailTank', 2.4, 12.5, 5.95, 19.8, Math.PI);
     place('chimneyMedium', 4.6, 19.8, 5.95, -10.0, 0);
     place('chimneyMedium', 4.6, -19.8, 5.95, 10.0, Math.PI);
@@ -819,12 +821,12 @@ export class ArenaBuilder {
     this.goldenHourSky = new GoldenHourSky();
     this.root.add(this.goldenHourSky.mesh);
 
-    // Warm-key / cool-shadow Golden Hour illumination rig.
-    const hemi = new THREE.HemisphereLight(0x88b9ee, 0x6b4b38, 1.15);
+    // Warm-key / cool blue-gray shadow Golden Hour illumination rig (~12.7 deg sun).
+    const hemi = new THREE.HemisphereLight(0x7089ad, 0x4c4036, 0.74);
     this.root.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffb162, 3.4);
-    sun.position.copy(GOLDEN_HOUR_SUN_DIR).multiplyScalar(54);
+    const sun = new THREE.DirectionalLight(0xffb66c, 3.65);
+    sun.position.copy(GOLDEN_HOUR_SUN_DIR).multiplyScalar(56);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
     sun.shadow.mapSize.height = 2048;
@@ -839,8 +841,8 @@ export class ArenaBuilder {
     this.sunLight = sun;
     this.root.add(sun);
 
-    // Subtle anti-solar cerulean sky fill so shadowed block faces stay rich and legible.
-    const skyFill = new THREE.DirectionalLight(0x7aaee8, 0.52);
+    // Anti-solar cool blue-gray sky fill so shadowed planes stay crisp slate blue-gray.
+    const skyFill = new THREE.DirectionalLight(0x6c86a8, 0.36);
     skyFill.position.set(
       -GOLDEN_HOUR_SUN_DIR.x * 36,
       22,

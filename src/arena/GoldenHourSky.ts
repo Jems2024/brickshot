@@ -18,10 +18,10 @@ import {
 import type { GraphicsQuality } from '../core/Types.ts';
 
 /**
- * Canonical Golden Hour sun direction (low ~14.5 deg elevation in the NW skyline)
- * shared across the sky dome, directional key light, and procedural HDRI.
+ * Canonical Golden Hour sun direction (low ~12.7 deg elevation in the NW skyline)
+ * shared across the sky dome, directional key light, and HDRI alignment.
  */
-export const GOLDEN_HOUR_SUN_DIR = new THREE.Vector3(-0.66, 0.25, -0.708).normalize();
+export const GOLDEN_HOUR_SUN_DIR = new THREE.Vector3(-0.68, 0.22, -0.70).normalize();
 
 /**
  * Real-time TSL Golden Hour sky dome featuring Rayleigh/Mie scattering,

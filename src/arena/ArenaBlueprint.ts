@@ -29,7 +29,7 @@ export interface NeonStripSpec {
   w: number;
   h: number;
   d: number;
-  color: 'neonCyan' | 'neonOrange' | 'neonMagenta' | 'energyGold';
+  color: 'neonCyan' | 'neonOrange' | 'neonMagenta' | 'energyGold' | 'adCyanMuted' | 'adAmber';
 }
 
 export interface VentPanelSpec {
@@ -206,15 +206,43 @@ export function createBrickboxArena(): ArenaBlueprint {
   addWallOfBricks(-2.5, 2.75, -3.0, 6, 2, 'x', ['cyan', 'lime'], 1.0, 55);
 
   // --- Red (South, +Z) & Blue (North, -Z) Spawn Protective L-Walls ---
+  // NOTE: NW L-Wall (-5.5, -12.2) upgraded to Paso 3.0 Art-Direction vertical slice.
   add(-5.5, 0, 12.2, 6.2, 2.5, 1.2, 'red');
   add(5.5, 0, 12.2, 6.2, 2.5, 1.2, 'red');
-  add(-5.5, 0, -12.2, 6.2, 2.5, 1.2, 'darkBlue');
+  add(-5.5, 0, -12.2, 6.2, 2.5, 1.2, 'adConcrete');
+  add(-5.5, 0, -12.2, 6.32, 0.42, 1.32, 'adGraphite', false, true);
+  add(-5.5, 2.48, -12.2, 6.36, 0.16, 1.36, 'adSand', false, true);
   add(5.5, 0, -12.2, 6.2, 2.5, 1.2, 'darkBlue');
 
   addNeon(-5.5, 2.15, 11.56, 5.4, 0.1, 0.08, 'neonOrange');
   addNeon(5.5, 2.15, 11.56, 5.4, 0.1, 0.08, 'neonOrange');
-  addNeon(-5.5, 2.15, -11.56, 5.4, 0.1, 0.08, 'neonCyan');
+  addNeon(-5.5, 2.18, -11.56, 4.8, 0.06, 0.06, 'adAmber');
   addNeon(5.5, 2.15, -11.56, 5.4, 0.1, 0.08, 'neonCyan');
+
+  // --- Paso 3.0 Art-Direction Vertical Slice: NW Corner (x in [-19..-3], z in [-19..-3]) ---
+  // Desaturated architectural floor slab, concrete curbs, pilasters & smoked glass parapet.
+  add(-11.2, -0.015, -11.2, 15.4, 0.05, 15.4, 'adConcreteDark', false, true);
+  add(-11.2, 0.02, -3.55, 15.4, 0.06, 0.22, 'adSand', false, true);
+  add(-3.55, 0.02, -11.2, 0.22, 0.06, 15.4, 'adSand', false, true);
+  addNeon(-11.2, 0.055, -3.72, 14.8, 0.025, 0.08, 'adAmber');
+  // NW inner wall cladding & graphite pilasters framing the backlit Golden Hour skyline.
+  add(-11.2, 0, -18.92, 15.6, 5.4, 0.24, 'adConcreteDark', false, true);
+  add(-18.92, 0, -11.2, 0.24, 5.4, 15.6, 'adConcreteDark', false, true);
+  add(-11.2, 5.4, -18.92, 15.8, 0.56, 0.58, 'adSand', false, true);
+  add(-18.92, 5.4, -11.2, 0.58, 0.56, 15.8, 'adSand', false, true);
+  add(-15.6, 0, -18.78, 0.72, 5.45, 0.36, 'adGraphite', false, true);
+  add(-9.8, 0, -18.78, 0.72, 5.45, 0.36, 'adGraphite', false, true);
+  add(-4.2, 0, -18.78, 0.72, 5.45, 0.36, 'adGraphite', false, true);
+  add(-18.78, 0, -15.6, 0.36, 5.45, 0.72, 'adGraphite', false, true);
+  add(-18.78, 0, -9.8, 0.36, 5.45, 0.72, 'adGraphite', false, true);
+  add(-18.78, 0, -4.2, 0.36, 5.45, 0.72, 'adGraphite', false, true);
+  // Smoked architectural glass parapet panels along NW corner rim.
+  add(-12.7, 5.96, -18.9, 5.2, 0.85, 0.14, 'adGlass', false, true);
+  add(-7.0, 5.96, -18.9, 5.0, 0.85, 0.14, 'adGlass', false, true);
+  add(-18.9, 5.96, -12.7, 0.14, 0.85, 5.2, 'adGlass', false, true);
+  add(-18.9, 5.96, -7.0, 0.14, 0.85, 5.0, 'adGlass', false, true);
+  // Single muted cyan perimeter rim accent strictly inside NW corner.
+  addNeon(-12.7, 5.38, -18.74, 5.2, 0.06, 0.06, 'adCyanMuted');
 
   addVent(-5.5, 0.8, 11.58, 1.6, 0.7, 0.08);
   addVent(5.5, 0.8, 11.58, 1.6, 0.7, 0.08);
@@ -243,31 +271,33 @@ export function createBrickboxArena(): ArenaBlueprint {
   addVent(10.98, 1.35, 5.6, 0.08, 0.9, 1.1);
   addVent(10.98, 1.35, -5.6, 0.08, 0.9, 1.1);
 
-  // West lane (-X)
+  // West lane (-X) — NW monolith & step upgraded to Paso 3.0 Art-Direction palette
   add(-12.2, 0, 7.2, 2.4, 3.0, 5.2, 'darkBlue');
-  add(-12.2, 0, -7.2, 2.4, 3.0, 5.2, 'orange');
+  add(-12.2, 0, -7.2, 2.4, 3.0, 5.2, 'adGraphite');
+  add(-12.2, 2.74, -7.2, 2.54, 0.34, 5.34, 'adSand', false, true);
+  add(-10.97, 1.4, -5.8, 0.08, 1.1, 2.0, 'adGlass', false, true);
   add(-15.8, 0, 0, 2.2, 1.15, 4.4, 'darkGreen');
   add(-13.8, 0, 3.8, 1.4, 0.55, 1.4, 'yellow');
-  add(-13.8, 0, -3.8, 1.4, 0.55, 1.4, 'purple');
+  add(-13.8, 0, -3.8, 1.4, 0.55, 1.4, 'adSand');
 
   addNeon(-10.98, 2.55, 7.2, 0.08, 0.1, 4.4, 'neonCyan');
   addNeon(-10.98, 0.35, 7.2, 0.08, 0.09, 4.4, 'neonCyan');
-  addNeon(-10.98, 2.55, -7.2, 0.08, 0.1, 4.4, 'neonOrange');
-  addNeon(-10.98, 0.35, -7.2, 0.08, 0.09, 4.4, 'neonOrange');
+  addNeon(-10.96, 2.55, -7.2, 0.06, 0.055, 4.2, 'adCyanMuted');
   addNeon(-14.68, 0.92, 0, 0.08, 0.09, 3.8, 'neonCyan');
   addVent(-10.98, 1.35, 5.6, 0.08, 0.9, 1.1);
   addVent(-10.98, 1.35, -5.6, 0.08, 0.9, 1.1);
 
-  // Mid diagonal corner blocks for close peek battles (like Panel 03).
+  // Mid diagonal corner blocks for close peek battles (NW upgraded to Art Direction).
   add(7.4, 0, 7.4, 2.2, 2.0, 2.2, 'red');
   add(-7.4, 0, 7.4, 2.2, 2.0, 2.2, 'darkGreen');
   add(7.4, 0, -7.4, 2.2, 2.0, 2.2, 'orange');
-  add(-7.4, 0, -7.4, 2.2, 2.0, 2.2, 'darkBlue');
+  add(-7.4, 0, -7.4, 2.2, 2.0, 2.2, 'adConcreteDark');
+  add(-7.4, 1.92, -7.4, 2.34, 0.16, 2.34, 'adSand', false, true);
 
   addNeon(7.4, 1.72, 6.28, 1.9, 0.09, 0.08, 'neonOrange');
   addNeon(-7.4, 1.72, 6.28, 1.9, 0.09, 0.08, 'neonCyan');
   addNeon(7.4, 1.72, -6.28, 1.9, 0.09, 0.08, 'neonOrange');
-  addNeon(-7.4, 1.72, -6.28, 1.9, 0.09, 0.08, 'neonCyan');
+  addNeon(-7.4, 1.72, -6.28, 1.4, 0.055, 0.06, 'adAmber');
 
   addVent(6.28, 0.72, 7.4, 0.08, 0.65, 0.85);
   addVent(-6.28, 0.72, 7.4, 0.08, 0.65, 0.85);
@@ -289,12 +319,12 @@ export function createBrickboxArena(): ArenaBlueprint {
   addWallOfBricks(-1.0, 0, -5.2, 3, 2, 'x', ['cyan', 'darkBlue', 'lime'], 1.0, 60);
 
   addWallOfBricks(12.2, 0, -1.5, 4, 2, 'z', ['purple', 'cyan'], 1.0, 55);
-  addWallOfBricks(-12.2, 0, -1.5, 4, 2, 'z', ['lime', 'yellow'], 1.0, 55);
+  addWallOfBricks(-12.2, 0, -1.5, 4, 2, 'z', ['adConcreteDark', 'adSand', 'adAmber'], 1.0, 55);
 
   addWallOfBricks(8.5, 0, 12.2, 3, 2, 'x', ['orange', 'red'], 1.0, 50);
   addWallOfBricks(-10.5, 0, 12.2, 3, 2, 'x', ['yellow', 'orange'], 1.0, 50);
   addWallOfBricks(8.5, 0, -12.2, 3, 2, 'x', ['cyan', 'darkBlue'], 1.0, 50);
-  addWallOfBricks(-10.5, 0, -12.2, 3, 2, 'x', ['darkGreen', 'lime'], 1.0, 50);
+  addWallOfBricks(-10.5, 0, -12.2, 3, 2, 'x', ['adConcrete', 'adSand', 'adGraphite'], 1.0, 50);
 
   // --- Realistic 2-Ring Golden Hour Metropolitan Skyline (34 multi-tier buildings) ---
   // NW corridor along (-0.66, -0.708) stays open so the low Golden Hour sun shines between towers.

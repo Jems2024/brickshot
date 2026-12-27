@@ -83,8 +83,8 @@ export class PostFXPipeline {
         const invA = float(1.0).sub(clamp(vc.a, 0.0, 1.0));
         const combinedRgb = wc.rgb.mul(invA).add(vc.rgb);
         const combinedEmissive = we.rgb.mul(invA).add(ve.rgb);
-        const hdrHighlights = combinedRgb.mul(smoothstep(0.9, 1.45, luminance(combinedRgb)));
-        const bloomNode = bloom(vec4(combinedEmissive.add(hdrHighlights), 1.0), 0.52, 0.44, 0.06);
+        const hdrHighlights = combinedRgb.mul(smoothstep(1.25, 2.15, luminance(combinedRgb)));
+        const bloomNode = bloom(vec4(combinedEmissive.add(hdrHighlights), 1.0), 0.22, 0.38, 0.08);
         const vig = mix(
           float(0.89),
           float(1.0),
@@ -135,8 +135,8 @@ export class PostFXPipeline {
         const invA = float(1.0).sub(clamp(vc.a, 0.0, 1.0));
         const combinedRgb = worldShaded.mul(invA).add(vmShaded);
         const combinedEmissive = we.rgb.mul(invA).add(ve.rgb);
-        const hdrHighlights = combinedRgb.mul(smoothstep(0.9, 1.45, luminance(combinedRgb)));
-        const bloomNode = bloom(vec4(combinedEmissive.add(hdrHighlights), 1.0), 0.56, 0.46, 0.05);
+        const hdrHighlights = combinedRgb.mul(smoothstep(1.25, 2.15, luminance(combinedRgb)));
+        const bloomNode = bloom(vec4(combinedEmissive.add(hdrHighlights), 1.0), 0.24, 0.38, 0.08);
         const vig = mix(
           float(0.89),
           float(1.0),

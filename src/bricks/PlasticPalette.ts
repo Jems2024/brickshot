@@ -46,6 +46,13 @@ export const PLASTIC_HEX: Record<PlasticColorName, number> = {
   neonOrange: 0xff7300,
   neonMagenta: 0xe838bf,
   buildingDark: 0x131926,
+  adGraphite: 0x2b3038,
+  adConcrete: 0x787670,
+  adConcreteDark: 0x4b4c4a,
+  adSand: 0xa89a85,
+  adAmber: 0xc8894b,
+  adCyanMuted: 0x4e8d9e,
+  adGlass: 0x3e4c59,
 };
 
 function makeGrayDataTexture(
@@ -360,7 +367,76 @@ export class PlasticPalette {
     if (mat) return mat;
 
     const hex = PLASTIC_HEX[name];
-    if (name === 'neonCyan' || name === 'neonOrange' || name === 'neonMagenta') {
+    if (name === 'adGraphite') {
+      mat = new THREE.MeshPhysicalNodeMaterial({
+        color: hex,
+        roughness: 0.42,
+        metalness: 0.64,
+        clearcoat: 0.18,
+        clearcoatRoughness: 0.38,
+        roughnessMap: this.metalRoughnessMap,
+        bumpMap: this.metalRoughnessMap,
+        bumpScale: 0.008,
+        envMapIntensity: 1.25,
+      });
+      applyMoldedBrickShading(mat, 0.24, 0.42);
+    } else if (name === 'adConcrete' || name === 'adConcreteDark') {
+      mat = new THREE.MeshPhysicalNodeMaterial({
+        color: hex,
+        roughness: 0.86,
+        metalness: 0.06,
+        clearcoat: 0.0,
+        roughnessMap: this.polymerRoughnessMap,
+        bumpMap: this.polymerBumpMap,
+        bumpScale: 0.014,
+        envMapIntensity: 0.72,
+      });
+      applyMoldedBrickShading(mat, 0.14, 0.44);
+    } else if (name === 'adSand') {
+      mat = new THREE.MeshPhysicalNodeMaterial({
+        color: hex,
+        roughness: 0.78,
+        metalness: 0.06,
+        clearcoat: 0.04,
+        roughnessMap: this.polymerRoughnessMap,
+        bumpMap: this.polymerBumpMap,
+        bumpScale: 0.012,
+        envMapIntensity: 0.82,
+      });
+      applyMoldedBrickShading(mat, 0.16, 0.46);
+    } else if (name === 'adAmber') {
+      mat = new THREE.MeshPhysicalNodeMaterial({
+        color: hex,
+        roughness: 0.48,
+        metalness: 0.16,
+        clearcoat: 0.22,
+        clearcoatRoughness: 0.34,
+        roughnessMap: this.polymerRoughnessMap,
+        envMapIntensity: 1.05,
+      });
+      applyMoldedBrickShading(mat, 0.18, 0.48);
+    } else if (name === 'adCyanMuted') {
+      mat = new THREE.MeshPhysicalNodeMaterial({
+        color: hex,
+        emissive: hex,
+        emissiveIntensity: 0.92,
+        roughness: 0.26,
+        metalness: 0.22,
+        clearcoat: 0.45,
+        envMapIntensity: 1.1,
+      });
+    } else if (name === 'adGlass') {
+      mat = new THREE.MeshPhysicalNodeMaterial({
+        color: hex,
+        transparent: true,
+        opacity: 0.74,
+        roughness: 0.09,
+        metalness: 0.22,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        envMapIntensity: 1.65,
+      });
+    } else if (name === 'neonCyan' || name === 'neonOrange' || name === 'neonMagenta') {
       mat = new THREE.MeshPhysicalNodeMaterial({
         color: hex,
         emissive: hex,
@@ -548,7 +624,9 @@ export class PlasticPalette {
       }
     };
     applySet(['slate', 'sand'], pbr.concreteWall, 0.42);
+    applySet(['adConcrete', 'adConcreteDark', 'adSand'], pbr.concreteWall, 0.48);
     applySet(['gunmetal', 'darkGray', 'silver'], pbr.brushedMetal, 0.36);
+    applySet(['adGraphite'], pbr.brushedMetal, 0.34);
   }
 
   dispose(): void {

@@ -33,8 +33,8 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
   const configure = (r: THREE.WebGPURenderer): void => {
     r.setPixelRatio(getTargetPixelRatio(mobile));
     r.setSize(window.innerWidth, window.innerHeight, false);
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.06;
+    r.toneMapping = THREE.AgXToneMapping;
+    r.toneMappingExposure = 1.02;
     // Clear alpha 0 so the dedicated viewmodel PassNode composites cleanly over the world pass.
     r.setClearColor(0x000000, 0);
     r.shadowMap.enabled = !mobile;
