@@ -41,7 +41,7 @@ export interface VentPanelSpec {
   d: number;
 }
 
-export type BuildingStyle = 'glass' | 'limestone' | 'steel' | 'brick';
+export type BuildingStyle = 'glass' | 'limestone' | 'steel' | 'brick' | 'silhouette';
 
 export interface SkyscraperSpec {
   x: number;
@@ -50,6 +50,7 @@ export interface SkyscraperSpec {
   h: number;
   d: number;
   style: BuildingStyle;
+  layer?: 1 | 2 | 3;
   neonColor?: 'neonCyan' | 'neonOrange' | 'neonMagenta';
   hasPodium?: boolean;
   hasSetback?: boolean;
@@ -326,46 +327,66 @@ export function createBrickboxArena(): ArenaBlueprint {
   addWallOfBricks(8.5, 0, -12.2, 3, 2, 'x', ['cyan', 'darkBlue'], 1.0, 50);
   addWallOfBricks(-10.5, 0, -12.2, 3, 2, 'x', ['adConcrete', 'adSand', 'adGraphite'], 1.0, 50);
 
-  // --- Realistic 2-Ring Golden Hour Metropolitan Skyline (34 multi-tier buildings) ---
-  // NW corridor along (-0.66, -0.708) stays open so the low Golden Hour sun shines between towers.
+  // --- Realistic 3-Layer Golden Hour Metropolitan Skyline (52 multi-tier buildings) ---
+  // NW corridor along (-0.68, -0.70) stays open across all 3 layers for golden backlighting.
   const skyscrapers: SkyscraperSpec[] = [
-    // Inner urban ring (34-54m, 18 mid-rises/high-rises)
-    { x: -46, z: -18, w: 11, h: 36, d: 10, style: 'steel', hasPodium: true, hasSetback: true },
-    { x: -18, z: -46, w: 12, h: 42, d: 11, style: 'glass', hasPodium: true, hasSetback: true, hasSpire: true },
-    { x: -2, z: -44, w: 11, h: 34, d: 10, style: 'limestone', hasPodium: true },
-    { x: 16, z: -40, w: 10, h: 26, d: 9, style: 'brick', hasPodium: true },
-    { x: 32, z: -35, w: 12, h: 48, d: 11, style: 'glass', hasPodium: true, hasSetback: true, hasSpire: true },
-    { x: 40, z: -18, w: 11, h: 40, d: 10, style: 'steel', hasPodium: true, hasSetback: true },
-    { x: 44, z: 0, w: 13, h: 54, d: 12, style: 'glass', hasPodium: true, hasSetback: true, hasSpire: true },
-    { x: 39, z: 18, w: 10, h: 24, d: 9, style: 'brick', hasPodium: true },
-    { x: 34, z: 34, w: 11, h: 38, d: 10, style: 'limestone', hasPodium: true, hasSetback: true },
-    { x: 16, z: 42, w: 12, h: 46, d: 10, style: 'glass', hasPodium: true, hasSetback: true },
-    { x: -2, z: 46, w: 11, h: 36, d: 10, style: 'steel', hasPodium: true, hasSetback: true },
-    { x: -20, z: 42, w: 10, h: 28, d: 9, style: 'brick', hasPodium: true },
-    { x: -36, z: 33, w: 12, h: 50, d: 11, style: 'glass', hasPodium: true, hasSetback: true, hasSpire: true },
-    { x: -44, z: 16, w: 11, h: 32, d: 10, style: 'limestone', hasPodium: true },
-    { x: -46, z: -2, w: 12, h: 44, d: 11, style: 'glass', hasPodium: true, hasSetback: true },
-    { x: 48, z: -32, w: 11, h: 30, d: 11, style: 'limestone', hasPodium: true },
-    { x: 50, z: 26, w: 13, h: 52, d: 11, style: 'steel', hasPodium: true, hasSetback: true, hasSpire: true },
-    { x: -50, z: 28, w: 12, h: 46, d: 11, style: 'steel', hasPodium: true, hasSetback: true },
+    // Layer 1 — Inner urban ring (34-54m, 18 mid-rises/high-rises)
+    { x: -46, z: -18, w: 11, h: 36, d: 10, style: 'steel', layer: 1, hasPodium: true, hasSetback: true },
+    { x: -18, z: -46, w: 12, h: 42, d: 11, style: 'glass', layer: 1, hasPodium: true, hasSetback: true, hasSpire: true },
+    { x: -2, z: -44, w: 11, h: 34, d: 10, style: 'limestone', layer: 1, hasPodium: true },
+    { x: 16, z: -40, w: 10, h: 26, d: 9, style: 'brick', layer: 1, hasPodium: true },
+    { x: 32, z: -35, w: 12, h: 48, d: 11, style: 'glass', layer: 1, hasPodium: true, hasSetback: true, hasSpire: true },
+    { x: 40, z: -18, w: 11, h: 40, d: 10, style: 'steel', layer: 1, hasPodium: true, hasSetback: true },
+    { x: 44, z: 0, w: 13, h: 54, d: 12, style: 'glass', layer: 1, hasPodium: true, hasSetback: true, hasSpire: true },
+    { x: 39, z: 18, w: 10, h: 24, d: 9, style: 'brick', layer: 1, hasPodium: true },
+    { x: 34, z: 34, w: 11, h: 38, d: 10, style: 'limestone', layer: 1, hasPodium: true, hasSetback: true },
+    { x: 16, z: 42, w: 12, h: 46, d: 10, style: 'glass', layer: 1, hasPodium: true, hasSetback: true },
+    { x: -2, z: 46, w: 11, h: 36, d: 10, style: 'steel', layer: 1, hasPodium: true, hasSetback: true },
+    { x: -20, z: 42, w: 10, h: 28, d: 9, style: 'brick', layer: 1, hasPodium: true },
+    { x: -36, z: 33, w: 12, h: 50, d: 11, style: 'glass', layer: 1, hasPodium: true, hasSetback: true, hasSpire: true },
+    { x: -44, z: 16, w: 11, h: 32, d: 10, style: 'limestone', layer: 1, hasPodium: true },
+    { x: -46, z: -2, w: 12, h: 44, d: 11, style: 'glass', layer: 1, hasPodium: true, hasSetback: true },
+    { x: 48, z: -32, w: 11, h: 30, d: 11, style: 'limestone', layer: 1, hasPodium: true },
+    { x: 50, z: 26, w: 13, h: 52, d: 11, style: 'steel', layer: 1, hasPodium: true, hasSetback: true, hasSpire: true },
+    { x: -50, z: 28, w: 12, h: 46, d: 11, style: 'steel', layer: 1, hasPodium: true, hasSetback: true },
 
-    // Outer downtown skyline ring (66-112m, 16 landmark skyscrapers fading into golden haze)
-    { x: -88, z: -38, w: 16, h: 84, d: 14, style: 'glass', hasSetback: true, hasSpire: true },
-    { x: -40, z: -90, w: 16, h: 92, d: 15, style: 'steel', hasSetback: true, hasSpire: true },
-    { x: -14, z: -84, w: 15, h: 76, d: 14, style: 'glass', hasSetback: true },
-    { x: 16, z: -78, w: 14, h: 68, d: 13, style: 'steel', hasSetback: true },
-    { x: 46, z: -70, w: 16, h: 82, d: 14, style: 'glass', hasSetback: true, hasSpire: true },
-    { x: 72, z: -56, w: 14, h: 58, d: 13, style: 'limestone', hasSetback: true },
-    { x: 84, z: -24, w: 15, h: 74, d: 14, style: 'steel', hasSetback: true },
-    { x: 88, z: 12, w: 17, h: 88, d: 15, style: 'glass', hasSetback: true, hasSpire: true },
-    { x: 78, z: 46, w: 14, h: 64, d: 13, style: 'steel', hasSetback: true },
-    { x: 54, z: 72, w: 15, h: 78, d: 14, style: 'glass', hasSetback: true },
-    { x: 24, z: 86, w: 14, h: 60, d: 13, style: 'limestone', hasSetback: true },
-    { x: -14, z: 88, w: 16, h: 86, d: 15, style: 'glass', hasSetback: true, hasSpire: true },
-    { x: -48, z: 76, w: 15, h: 72, d: 14, style: 'steel', hasSetback: true },
-    { x: -78, z: 48, w: 15, h: 80, d: 14, style: 'glass', hasSetback: true, hasSpire: true },
-    { x: -92, z: 12, w: 15, h: 70, d: 14, style: 'steel', hasSetback: true },
-    { x: -74, z: -18, w: 14, h: 62, d: 13, style: 'glass', hasSetback: true },
+    // Layer 2 — Mid downtown skyline ring (66-112m, 16 landmark skyscrapers)
+    { x: -88, z: -38, w: 16, h: 84, d: 14, style: 'glass', layer: 2, hasSetback: true, hasSpire: true },
+    { x: -40, z: -90, w: 16, h: 92, d: 15, style: 'steel', layer: 2, hasSetback: true, hasSpire: true },
+    { x: -14, z: -84, w: 15, h: 76, d: 14, style: 'glass', layer: 2, hasSetback: true },
+    { x: 16, z: -78, w: 14, h: 68, d: 13, style: 'steel', layer: 2, hasSetback: true },
+    { x: 46, z: -70, w: 16, h: 82, d: 14, style: 'glass', layer: 2, hasSetback: true, hasSpire: true },
+    { x: 72, z: -56, w: 14, h: 58, d: 13, style: 'limestone', layer: 2, hasSetback: true },
+    { x: 84, z: -24, w: 15, h: 74, d: 14, style: 'steel', layer: 2, hasSetback: true },
+    { x: 88, z: 12, w: 17, h: 88, d: 15, style: 'glass', layer: 2, hasSetback: true, hasSpire: true },
+    { x: 78, z: 46, w: 14, h: 64, d: 13, style: 'steel', layer: 2, hasSetback: true },
+    { x: 54, z: 72, w: 15, h: 78, d: 14, style: 'glass', layer: 2, hasSetback: true },
+    { x: 24, z: 86, w: 14, h: 60, d: 13, style: 'limestone', layer: 2, hasSetback: true },
+    { x: -14, z: 88, w: 16, h: 86, d: 15, style: 'glass', layer: 2, hasSetback: true, hasSpire: true },
+    { x: -48, z: 76, w: 15, h: 72, d: 14, style: 'steel', layer: 2, hasSetback: true },
+    { x: -78, z: 48, w: 15, h: 80, d: 14, style: 'glass', layer: 2, hasSetback: true, hasSpire: true },
+    { x: -92, z: 12, w: 15, h: 70, d: 14, style: 'steel', layer: 2, hasSetback: true },
+    { x: -74, z: -18, w: 14, h: 62, d: 13, style: 'glass', layer: 2, hasSetback: true },
+
+    // Layer 3 — Distant atmospheric horizon megatowers (132-192m, 18 silhouettes in golden haze)
+    { x: -158, z: -62, w: 22, h: 128, d: 20, style: 'silhouette', layer: 3, hasSetback: true, hasSpire: true },
+    { x: -66, z: -162, w: 24, h: 148, d: 22, style: 'silhouette', layer: 3, hasSetback: true, hasSpire: true },
+    { x: -24, z: -148, w: 20, h: 112, d: 18, style: 'silhouette', layer: 3, hasSetback: true },
+    { x: 22, z: -142, w: 22, h: 134, d: 20, style: 'silhouette', layer: 3, hasSetback: true },
+    { x: 68, z: -136, w: 24, h: 152, d: 22, style: 'silhouette', layer: 3, hasSetback: true, hasSpire: true },
+    { x: 118, z: -112, w: 21, h: 118, d: 19, style: 'silhouette', layer: 3, hasSetback: true },
+    { x: 146, z: -64, w: 22, h: 108, d: 20, style: 'silhouette', layer: 3, hasSetback: true },
+    { x: 162, z: -16, w: 26, h: 156, d: 24, style: 'silhouette', layer: 3, hasSetback: true, hasSpire: true },
+    { x: 154, z: 36, w: 21, h: 122, d: 18, style: 'silhouette', layer: 3, hasSetback: true },
+    { x: 136, z: 88, w: 22, h: 136, d: 20, style: 'silhouette', layer: 3, hasSetback: true },
+    { x: 96, z: 126, w: 20, h: 102, d: 18, style: 'silhouette', layer: 3, hasSetback: true },
+    { x: 46, z: 148, w: 24, h: 142, d: 22, style: 'silhouette', layer: 3, hasSetback: true, hasSpire: true },
+    { x: -6, z: 156, w: 22, h: 118, d: 20, style: 'silhouette', layer: 3, hasSetback: true },
+    { x: -58, z: 146, w: 25, h: 146, d: 22, style: 'silhouette', layer: 3, hasSetback: true, hasSpire: true },
+    { x: -114, z: 118, w: 20, h: 96, d: 18, style: 'silhouette', layer: 3, hasSetback: true },
+    { x: -148, z: 74, w: 23, h: 130, d: 20, style: 'silhouette', layer: 3, hasSetback: true },
+    { x: -168, z: 22, w: 24, h: 140, d: 22, style: 'silhouette', layer: 3, hasSetback: true, hasSpire: true },
+    { x: -160, z: -24, w: 19, h: 88, d: 17, style: 'silhouette', layer: 3, hasSetback: true },
   ];
 
   return {

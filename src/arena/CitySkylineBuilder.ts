@@ -50,7 +50,7 @@ export class CitySkylineBuilder {
 
     const unitBox = new THREE.BoxGeometry(1, 1, 1);
     const spireGeom = new THREE.CylinderGeometry(0.04, 0.22, 1, 8);
-    const beaconGeom = new THREE.SphereGeometry(0.24, 8, 6);
+    const beaconGeom = new THREE.SphereGeometry(0.2, 8, 6);
     this.ownedResources.push(unitBox, spireGeom, beaconGeom);
 
     const styleBuckets: Record<BuildingStyle, BoxTransform[]> = {
@@ -58,6 +58,7 @@ export class CitySkylineBuilder {
       limestone: [],
       steel: [],
       brick: [],
+      silhouette: [],
     };
     const roofDetails: BoxTransform[] = [];
     const spires: { x: number; y: number; z: number; h: number }[] = [];
@@ -109,15 +110,17 @@ export class CitySkylineBuilder {
         });
       }
 
-      // 4-sided rooftop parapet rim ledges.
-      const pH = 0.72;
-      const pT = 0.36;
-      roofDetails.push(
-        { x: s.x, y: topY + pH * 0.5, z: s.z + (topD - pT) * 0.5, w: topW + 0.16, h: pH, d: pT },
-        { x: s.x, y: topY + pH * 0.5, z: s.z - (topD - pT) * 0.5, w: topW + 0.16, h: pH, d: pT },
-        { x: s.x + (topW - pT) * 0.5, y: topY + pH * 0.5, z: s.z, w: pT, h: pH, d: topD + 0.16 },
-        { x: s.x - (topW - pT) * 0.5, y: topY + pH * 0.5, z: s.z, w: pT, h: pH, d: topD + 0.16 },
-      );
+      // Rooftop parapet rim ledges (skipped on distant Layer 3 silhouettes to stay lean).
+      if (s.layer !== 3) {
+        const pH = 0.72;
+        const pT = 0.36;
+        roofDetails.push(
+          { x: s.x, y: topY + pH * 0.5, z: s.z + (topD - pT) * 0.5, w: topW + 0.16, h: pH, d: pT },
+          { x: s.x, y: topY + pH * 0.5, z: s.z - (topD - pT) * 0.5, w: topW + 0.16, h: pH, d: pT },
+          { x: s.x + (topW - pT) * 0.5, y: topY + pH * 0.5, z: s.z, w: pT, h: pH, d: topD + 0.16 },
+          { x: s.x - (topW - pT) * 0.5, y: topY + pH * 0.5, z: s.z, w: pT, h: pH, d: topD + 0.16 },
+        );
+      }
 
       // Rooftop mechanical elevator penthouse.
       const phW = Math.max(2.2, topW * 0.42);
@@ -132,8 +135,8 @@ export class CitySkylineBuilder {
         d: phD,
       });
 
-      // Rooftop HVAC chiller units on closer urban buildings.
-      if (dist < 62) {
+      // Rooftop HVAC chiller units strictly on Layer 1 buildings.
+      if (dist < 62 && s.layer !== 3) {
         const unitCount = hash2(i, 4.1) > 0.45 ? 2 : 1;
         for (let u = 0; u < unitCount; u++) {
           roofDetails.push({
@@ -156,8 +159,8 @@ export class CitySkylineBuilder {
       }
     }
 
-    // Build 1 instanced mesh per architectural facade style.
-    const styles: BuildingStyle[] = ['glass', 'limestone', 'steel', 'brick'];
+    // Build 1 instanced mesh per architectural facade style (including Layer 3 silhouettes).
+    const styles: BuildingStyle[] = ['glass', 'limestone', 'steel', 'brick', 'silhouette'];
     for (const style of styles) {
       const list = styleBuckets[style];
       if (list.length === 0) continue;
@@ -230,10 +233,10 @@ export class CitySkylineBuilder {
     // Red aviation warning beacons perched atop spires.
     if (beacons.length > 0) {
       const beaconMat = new THREE.MeshPhysicalNodeMaterial({
-        color: 0xff2828,
-        emissive: 0xff2424,
-        emissiveIntensity: 3.0,
-        roughness: 0.25,
+        color: 0xc24838,
+        emissive: 0xc24838,
+        emissiveIntensity: 1.85,
+        roughness: 0.3,
         metalness: 0.05,
         fog: true,
       });
@@ -257,7 +260,7 @@ export class CitySkylineBuilder {
 
   update(time: number): void {
     if (this.beaconMat) {
-      this.beaconMat.emissiveIntensity = 2.5 + Math.sin(time * 3.1) * 0.9;
+      this.beaconMat.emissiveIntensity = 1.85 + Math.sin(time * 2.6) * 0.45;
     }
   }
 
@@ -272,10 +275,11 @@ export class CitySkylineBuilder {
       BuildingStyle,
       { fallbackHex: number; fallbackRough: number; glassMetal: number; envInt: number; emissiveScale: number }
     > = {
-      glass: { fallbackHex: 0x3b4f68, fallbackRough: 0.16, glassMetal: 0.72, envInt: 1.65, emissiveScale: 0.85 },
-      limestone: { fallbackHex: 0x9c8c79, fallbackRough: 0.78, glassMetal: 0.35, envInt: 0.95, emissiveScale: 0.88 },
-      steel: { fallbackHex: 0x2c323b, fallbackRough: 0.34, glassMetal: 0.65, envInt: 1.6, emissiveScale: 0.78 },
-      brick: { fallbackHex: 0x7d4c3b, fallbackRough: 0.86, glassMetal: 0.25, envInt: 0.92, emissiveScale: 0.92 },
+      glass: { fallbackHex: 0x3b4f68, fallbackRough: 0.16, glassMetal: 0.72, envInt: 1.35, emissiveScale: 0.54 },
+      limestone: { fallbackHex: 0x9c8c79, fallbackRough: 0.78, glassMetal: 0.35, envInt: 0.85, emissiveScale: 0.58 },
+      steel: { fallbackHex: 0x2c323b, fallbackRough: 0.34, glassMetal: 0.65, envInt: 1.3, emissiveScale: 0.5 },
+      brick: { fallbackHex: 0x7d4c3b, fallbackRough: 0.86, glassMetal: 0.25, envInt: 0.82, emissiveScale: 0.62 },
+      silhouette: { fallbackHex: 0x3e4552, fallbackRough: 0.78, glassMetal: 0.22, envInt: 0.7, emissiveScale: 0.34 },
     };
     const cfg = config[style];
 
@@ -301,15 +305,21 @@ export class CitySkylineBuilder {
     const roughSample = texture(texSet.roughTex, facadeUv).r;
     const emissiveSample = texture(texSet.emissiveTex, facadeUv).rgb;
 
-    // Subtle street-level canyon ambient occlusion so skyscrapers anchor into the city base.
+    // Subtle street-level canyon ambient occlusion; Layer 3 blends warm sunlit upper rim.
     const heightAo = mix(float(0.64), float(1.0), smoothstep(float(0.0), float(16.0), positionWorld.y));
     const roofColor = vec3(0.085, 0.08, 0.086);
+    const silTint = mix(
+      vec3(0.95, 0.96, 1.0),
+      vec3(1.16, 1.02, 0.86),
+      smoothstep(float(32.0), float(130.0), positionWorld.y),
+    );
 
     const mat = new THREE.MeshPhysicalNodeMaterial({
       envMapIntensity: cfg.envInt,
       fog: true,
     });
-    mat.colorNode = mix(colorSample.mul(heightAo), roofColor, isRoof);
+    const baseCol = style === 'silhouette' ? colorSample.mul(heightAo).mul(silTint) : colorSample.mul(heightAo);
+    mat.colorNode = mix(baseCol, roofColor, isRoof);
     mat.roughnessNode = mix(roughSample, float(0.90), isRoof);
     mat.metalnessNode = mix(
       mix(float(cfg.glassMetal), float(0.06), roughSample),
@@ -338,7 +348,16 @@ export class CitySkylineBuilder {
     const floors = 16;
     const bayW = w / bays;
     const floorH = h / floors;
-    const seedOffset = style === 'glass' ? 11 : style === 'limestone' ? 37 : style === 'steel' ? 63 : 91;
+    const seedOffset =
+      style === 'glass'
+        ? 11
+        : style === 'limestone'
+          ? 37
+          : style === 'steel'
+            ? 63
+            : style === 'brick'
+              ? 91
+              : 127;
 
     // Default unlit emissive.
     ectx.fillStyle = '#000000';
@@ -386,17 +405,18 @@ export class CitySkylineBuilder {
             cctx.fillRect(bx + padX, fy + padTop, pw, blindH);
           }
 
-          // Sparse warm-white/tungsten lit office interior (~25%).
+          // Sparse small warm-white/tungsten lit office windows (~18%, rare muted cyan ~2%).
           const litRoll = hash2(b * 3.1 + seedOffset, f * 2.3 + 5);
-          if (litRoll > 0.75) {
-            const warm = litRoll > 0.88;
-            ectx.fillStyle = warm ? 'rgb(245, 198, 128)' : 'rgb(218, 224, 212)';
-            ectx.fillRect(bx + padX + 2, fy + padTop + 3, pw - 4, ph - 6);
-            // Dark silhouette ceiling strip / furniture band.
-            ectx.fillStyle = 'rgba(40, 32, 24, 0.45)';
-            ectx.fillRect(bx + padX + 2, fy + padTop + ph * 0.62, pw - 4, ph * 0.35);
-            ectx.fillStyle = 'rgba(255, 245, 220, 0.5)';
-            ectx.fillRect(bx + padX + 5, fy + padTop + 5, pw - 10, 4);
+          if (litRoll > 0.82) {
+            ectx.fillStyle =
+              litRoll > 0.97
+                ? 'rgb(112, 168, 184)'
+                : litRoll > 0.9
+                  ? 'rgb(232, 188, 124)'
+                  : 'rgb(212, 206, 192)';
+            ectx.fillRect(bx + padX + 8, fy + padTop + 10, pw - 16, ph - 20);
+            ectx.fillStyle = 'rgba(30, 26, 22, 0.55)';
+            ectx.fillRect(bx + bayW * 0.5 - 2, fy + padTop + 8, 4, ph - 16);
           }
         }
         // Horizontal spandrel floor slab cap.
@@ -506,19 +526,17 @@ export class CitySkylineBuilder {
           cctx.fillStyle = '#3b424d';
           cctx.fillRect(bx + 1, fy, 3, floorH);
 
-          // Subtle corporate floor illumination (~22%).
+          // Subtle corporate floor illumination (~16%).
           const litRoll = hash2(b * 3.7 + seedOffset, f * 2.9 + 1);
-          if (litRoll > 0.78) {
-            ectx.fillStyle = litRoll > 0.9 ? 'rgb(238, 198, 134)' : 'rgb(214, 212, 198)';
-            ectx.fillRect(bx + padX + 2, fy + padTop + 3, pw - 4, ph - 6);
-            ectx.fillStyle = 'rgba(30, 26, 22, 0.4)';
-            ectx.fillRect(bx + padX + 2, fy + padTop + ph * 0.58, pw - 4, ph * 0.36);
+          if (litRoll > 0.84) {
+            ectx.fillStyle = litRoll > 0.96 ? 'rgb(112, 168, 184)' : 'rgb(226, 186, 126)';
+            ectx.fillRect(bx + padX + 7, fy + padTop + 9, pw - 14, ph - 18);
           }
         }
         cctx.fillStyle = '#1e232a';
         cctx.fillRect(0, fy, w, 7);
       }
-    } else {
+    } else if (style === 'brick') {
       // Classic urban terracotta brick mid-rise with stone belt courses & cozy warm windows.
       cctx.fillStyle = '#7b4837';
       cctx.fillRect(0, 0, w, h);
@@ -570,13 +588,33 @@ export class CitySkylineBuilder {
           cctx.fillStyle = '#1b2026';
           cctx.fillRect(bx + padX, fy + padTop + ph * 0.48, pw, 3);
 
-          // Warm amber residential apartment lighting (~38% lit).
+          // Warm amber residential apartment lighting (~30% lit, compact pane).
           const litRoll = hash2(b * 2.3 + seedOffset, f * 3.1 + 7);
-          if (litRoll > 0.62) {
-            ectx.fillStyle = litRoll > 0.8 ? 'rgb(255, 188, 96)' : 'rgb(236, 160, 82)';
-            ectx.fillRect(bx + padX + 2, fy + padTop + 2, pw - 4, ph - 4);
-            ectx.fillStyle = 'rgba(28, 20, 14, 0.72)';
-            ectx.fillRect(bx + padX + 2, fy + padTop + ph * 0.48, pw - 4, 3);
+          if (litRoll > 0.70) {
+            ectx.fillStyle = litRoll > 0.86 ? 'rgb(238, 180, 102)' : 'rgb(218, 154, 86)';
+            ectx.fillRect(bx + padX + 5, fy + padTop + 6, pw - 10, ph - 12);
+            ectx.fillStyle = 'rgba(28, 20, 14, 0.78)';
+            ectx.fillRect(bx + padX + 4, fy + padTop + ph * 0.48, pw - 8, 3);
+          }
+        }
+      }
+    } else {
+      // Layer 3 distant horizon megatower silhouette with tiny sparse warm micro-window specks.
+      cctx.fillStyle = '#3b4350';
+      cctx.fillRect(0, 0, w, h);
+      rctx.fillStyle = '#c8c8c8'; // ~0.78 matte architectural silhouette.
+      rctx.fillRect(0, 0, w, h);
+
+      for (let f = 0; f < floors; f++) {
+        const fy = f * floorH;
+        cctx.fillStyle = 'rgba(36, 42, 52, 0.55)';
+        cctx.fillRect(0, fy, w, 4);
+        for (let b = 0; b < bays; b++) {
+          const bx = b * bayW;
+          const litRoll = hash2(b * 4.3 + seedOffset, f * 3.7 + 13);
+          if (litRoll > 0.88) {
+            ectx.fillStyle = litRoll > 0.96 ? 'rgb(122, 168, 180)' : 'rgb(228, 178, 112)';
+            ectx.fillRect(bx + bayW * 0.34, fy + floorH * 0.38, 12, 8);
           }
         }
       }

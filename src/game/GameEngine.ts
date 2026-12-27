@@ -80,7 +80,7 @@ export class GameEngine {
   private currentQuality: GraphicsQuality = 'low';
   private backend: 'WebGPU' | 'WebGL 2' = 'WebGPU';
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.06, 360);
+  private camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.06, 480);
   private vmScene = new THREE.Scene();
   private vmCamera = new THREE.PerspectiveCamera(VM_HIP_FOV, window.innerWidth / window.innerHeight, 0.01, 10);
 
@@ -369,7 +369,7 @@ export class GameEngine {
   private setupSceneGraph(): void {
     this.scene.environment = this.palette.getEnvironmentTexture();
     this.scene.environmentIntensity = 0.62;
-    this.scene.fog = new THREE.FogExp2(0xd99e72, 0.0038);
+    this.scene.fog = new THREE.FogExp2(0xd6a57c, 0.0042);
     this.scene.add(this.arenaBuilder.root);
     this.scene.add(this.debris.group);
     this.scene.add(this.entities.botRoot);
@@ -378,11 +378,11 @@ export class GameEngine {
 
     this.scene.add(this.camera);
 
-    // Dedicated viewmodel pass with Golden Hour 3-point lighting (sky fill + warm sun key + cerulean rim).
+    // Dedicated viewmodel pass with desaturated Golden Hour 3-point lighting.
     this.vmScene.environment = this.palette.getEnvironmentTexture();
     this.vmScene.environmentIntensity = 0.78;
-    this.vmScene.add(new THREE.HemisphereLight(0x9bc4f2, 0x5c3e2c, 1.08));
-    const vmKey = new THREE.DirectionalLight(0xffb468, 2.55);
+    this.vmScene.add(new THREE.HemisphereLight(0x7892b5, 0x4c4036, 0.85));
+    const vmKey = new THREE.DirectionalLight(0xffba74, 2.55);
     vmKey.position.set(-3.2, 4.4, 2.5);
     vmKey.castShadow = false;
     vmKey.shadow.mapSize.set(1024, 1024);
@@ -395,7 +395,7 @@ export class GameEngine {
     vmKey.shadow.bias = -0.0012;
     this.vmKeyLight = vmKey;
     this.vmScene.add(vmKey);
-    const vmRim = new THREE.DirectionalLight(0x7ec4ff, 0.95);
+    const vmRim = new THREE.DirectionalLight(0x7a96b8, 0.78);
     vmRim.position.set(3.4, 2.1, -2.4);
     this.vmScene.add(vmRim);
     this.vmScene.add(this.vmCamera);

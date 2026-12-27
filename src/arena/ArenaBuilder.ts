@@ -449,11 +449,11 @@ export class ArenaBuilder {
   }
 
   private addDustMotes(): void {
-    const geom = new THREE.BoxGeometry(0.045, 0.045, 0.045);
+    const geom = new THREE.BoxGeometry(0.04, 0.04, 0.04);
     const mat = new THREE.MeshBasicMaterial({
-      color: 0xffe3a8,
+      color: 0xf5d7a1,
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.22,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -481,28 +481,29 @@ export class ArenaBuilder {
   }
 
   private addDrones(): void {
-    const bodyMat = this.palette.get('gunmetal');
+    const bodyMat = this.palette.get('adGraphite');
     const rotorMat = new THREE.MeshBasicMaterial({
-      color: 0x00f2fe,
+      color: 0x8e9aa8,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.24,
       side: THREE.DoubleSide,
     });
-    const eyeCyanMat = this.palette.get('neonCyan');
-    const eyeOrangeMat = this.palette.get('neonOrange');
+    const navAmberMat = this.palette.get('adAmber');
+    const navCyanMat = this.palette.get('adCyanMuted');
+    this.ownedResources.push(rotorMat);
 
-    const bodyGeom = new THREE.BoxGeometry(0.9, 0.34, 0.9);
-    const armGeom = new THREE.BoxGeometry(1.7, 0.1, 0.12);
-    const rotorGeom = new THREE.RingGeometry(0.18, 0.42, 12);
+    const bodyGeom = new THREE.BoxGeometry(1.15, 0.36, 1.15);
+    const armGeom = new THREE.BoxGeometry(2.1, 0.1, 0.14);
+    const rotorGeom = new THREE.RingGeometry(0.22, 0.5, 12);
     rotorGeom.rotateX(-Math.PI / 2);
-    const eyeGeom = new THREE.BoxGeometry(0.38, 0.16, 0.14);
+    const eyeGeom = new THREE.BoxGeometry(0.24, 0.12, 0.12);
+    this.ownedResources.push(bodyGeom, armGeom, rotorGeom, eyeGeom);
 
+    // 3 quiet distant patrol drones cruising out among the skyline towers (minimalist atmosphere).
     const configs = [
-      { rx: 14, rz: 14, alt: 13.5, speed: 0.32, phase: 0.4, bob: 0.7, orange: false },
-      { rx: 20, rz: 16, alt: 16.5, speed: -0.24, phase: 2.1, bob: 0.9, orange: true },
-      { rx: 11, rz: 18, alt: 11.8, speed: 0.38, phase: 3.8, bob: 0.6, orange: false },
-      { rx: 24, rz: 22, alt: 18.0, speed: 0.19, phase: 5.1, bob: 1.1, orange: true },
-      { rx: 16, rz: 10, alt: 14.8, speed: -0.35, phase: 1.3, bob: 0.5, orange: false },
+      { rx: 44, rz: 40, alt: 26, speed: 0.09, phase: 0.7, bob: 0.8, amber: false },
+      { rx: 56, rz: 52, alt: 34, speed: -0.07, phase: 2.8, bob: 1.0, amber: true },
+      { rx: 66, rz: 62, alt: 42, speed: 0.06, phase: 4.9, bob: 1.2, amber: false },
     ];
 
     for (const cfg of configs) {
@@ -517,8 +518,8 @@ export class ArenaBuilder {
       armB.rotation.y = -Math.PI / 4;
       group.add(armB);
 
-      const eye = new THREE.Mesh(eyeGeom, cfg.orange ? eyeOrangeMat : eyeCyanMat);
-      eye.position.set(0, -0.04, 0.46);
+      const eye = new THREE.Mesh(eyeGeom, cfg.amber ? navAmberMat : navCyanMat);
+      eye.position.set(0, -0.04, 0.58);
       group.add(eye);
 
       const rotors: THREE.Mesh[] = [];
@@ -774,12 +775,12 @@ export class ArenaBuilder {
     this.floorMesh = floor;
     this.root.add(floor);
 
-    // Warm shadowed urban ground plane outside perimeter receiving Golden Hour aerial fog.
-    const outerFloorGeom = new THREE.PlaneGeometry(340, 340);
+    // Expanded urban ground skirt receiving Golden Hour aerial haze under all 3 skyline layers.
+    const outerFloorGeom = new THREE.PlaneGeometry(520, 520);
     const outerFloorMat = new THREE.MeshStandardMaterial({
-      color: 0x322d30,
-      roughness: 0.92,
-      metalness: 0.05,
+      color: 0x383331,
+      roughness: 0.94,
+      metalness: 0.04,
     });
     this.ownedResources.push(outerFloorGeom, outerFloorMat);
     const outerFloor = new THREE.Mesh(outerFloorGeom, outerFloorMat);
@@ -822,27 +823,28 @@ export class ArenaBuilder {
     this.root.add(this.goldenHourSky.mesh);
 
     // Warm-key / cool blue-gray shadow Golden Hour illumination rig (~12.7 deg sun).
-    const hemi = new THREE.HemisphereLight(0x7089ad, 0x4c4036, 0.74);
+    const hemi = new THREE.HemisphereLight(0x6e88ab, 0x4b4037, 0.72);
     this.root.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffb66c, 3.65);
-    sun.position.copy(GOLDEN_HOUR_SUN_DIR).multiplyScalar(56);
+    const sun = new THREE.DirectionalLight(0xffb56b, 3.7);
+    sun.position.copy(GOLDEN_HOUR_SUN_DIR).multiplyScalar(58);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
     sun.shadow.mapSize.height = 2048;
     sun.shadow.camera.near = 8;
-    sun.shadow.camera.far = 120;
-    sun.shadow.camera.left = -28;
-    sun.shadow.camera.right = 28;
-    sun.shadow.camera.top = 28;
-    sun.shadow.camera.bottom = -28;
-    sun.shadow.bias = -0.00045;
-    sun.shadow.normalBias = 0.035;
+    sun.shadow.camera.far = 130;
+    sun.shadow.camera.left = -30;
+    sun.shadow.camera.right = 30;
+    sun.shadow.camera.top = 30;
+    sun.shadow.camera.bottom = -30;
+    sun.shadow.radius = 2.6;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.032;
     this.sunLight = sun;
     this.root.add(sun);
 
     // Anti-solar cool blue-gray sky fill so shadowed planes stay crisp slate blue-gray.
-    const skyFill = new THREE.DirectionalLight(0x6c86a8, 0.36);
+    const skyFill = new THREE.DirectionalLight(0x6882a6, 0.36);
     skyFill.position.set(
       -GOLDEN_HOUR_SUN_DIR.x * 36,
       22,

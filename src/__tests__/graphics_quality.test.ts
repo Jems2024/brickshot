@@ -105,6 +105,7 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
 
     const sky = new GoldenHourSky();
     expect(sky.mesh.material).toBeInstanceOf(THREE.MeshBasicNodeMaterial);
+    expect((sky.mesh.geometry as THREE.SphereGeometry).parameters.radius).toBeGreaterThanOrEqual(300);
     sky.setQuality('low');
     expect(sky.mesh.material).toBeInstanceOf(THREE.MeshBasicNodeMaterial);
     sky.setQuality('high');
@@ -113,9 +114,19 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
     sky.dispose();
   });
 
-  it('builds all 34 multi-tier city skyline skyscrapers and full ArenaBuilder cleanly in Node', () => {
+  it('builds all 52 skyscrapers across 3 skyline layers and full ArenaBuilder cleanly in Node', () => {
     const bp = createBrickboxArena();
-    expect(bp.skyscrapers.length).toBe(34);
+    expect(bp.skyscrapers.length).toBe(52);
+    const avgDist = (layer: 1 | 2 | 3) => {
+      const group = bp.skyscrapers.filter((s) => s.layer === layer);
+      expect(group.length).toBeGreaterThanOrEqual(16);
+      return group.reduce((acc, s) => acc + Math.hypot(s.x, s.z), 0) / group.length;
+    };
+    const d1 = avgDist(1);
+    const d2 = avgDist(2);
+    const d3 = avgDist(3);
+    expect(d2).toBeGreaterThan(d1);
+    expect(d3).toBeGreaterThan(d2);
 
     const cityGroup = new THREE.Group();
     const skyline = new CitySkylineBuilder();

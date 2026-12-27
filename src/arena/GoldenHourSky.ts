@@ -36,7 +36,7 @@ export class GoldenHourSky {
   private timeUniform = uniform(0.0);
 
   constructor() {
-    this.geom = new THREE.SphereGeometry(210, 48, 32);
+    this.geom = new THREE.SphereGeometry(340, 48, 32);
     this.highMat = this.buildSkyMaterial(true);
     this.lowMat = this.buildSkyMaterial(false);
 
@@ -88,16 +88,16 @@ export class GoldenHourSky {
     const beltSunSide = vec3(0.76, 0.28, 0.12);
     const lowerBand = mix(beltAntiSolar, beltSunSide, sunSide);
 
-    const horizonAntiSolar = vec3(0.56, 0.34, 0.28);
-    const horizonSunSide = vec3(0.95, 0.58, 0.21);
+    const horizonAntiSolar = vec3(0.56, 0.36, 0.28);
+    const horizonSunSide = vec3(0.92, 0.57, 0.26);
     const horizonCol = mix(horizonAntiSolar, horizonSunSide, sunSide);
 
     const skyGrad1 = mix(horizonCol, lowerBand, smoothstep(0.0, 0.14, elev));
     const skyGrad2 = mix(skyGrad1, midSkyCol, smoothstep(0.09, 0.38, elev));
     const skyBase = mix(skyGrad2, zenithCol, smoothstep(0.30, 0.88, elev));
 
-    // Blend below-horizon hemisphere toward warm shadowed haze.
-    const groundHaze = vec3(0.14, 0.085, 0.068);
+    // Blend below-horizon hemisphere toward warm shadowed haze matching FogExp2(0xd6a57c).
+    const groundHaze = vec3(0.68, 0.39, 0.21).mul(0.28);
     const baseAtmo = mix(groundHaze, skyBase, smoothstep(-0.14, 0.01, dir.y));
 
     // Mie forward-scattering glow around low sun.
@@ -130,8 +130,8 @@ export class GoldenHourSky {
       );
       const cRaw = float(mx_fractal_noise_float(cirrusUv, 3, 2.15, 0.5));
       const cNorm = cRaw.mul(0.5).add(0.5);
-      const cirrusAlpha = smoothstep(0.55, 0.80, cNorm)
-        .mul(0.38)
+      const cirrusAlpha = smoothstep(0.58, 0.84, cNorm)
+        .mul(0.28)
         .mul(smoothstep(0.06, 0.28, dir.y));
       const cirrusCol = mix(
         vec3(0.68, 0.56, 0.54),
@@ -158,12 +158,12 @@ export class GoldenHourSky {
     const shadowOctaves = highDetail ? 3 : 2;
 
     const dRaw = float(mx_fractal_noise_float(vec3(sampleUv, float(0.5)), mainOctaves, 2.04, 0.52));
-    const density = smoothstep(0.46, 0.76, dRaw.mul(0.5).add(0.5));
+    const density = smoothstep(0.51, 0.81, dRaw.mul(0.5).add(0.5));
 
     const dSunRaw = float(
       mx_fractal_noise_float(vec3(sampleUv.add(sunStep), float(0.5)), shadowOctaves, 2.04, 0.52),
     );
-    const dSun = smoothstep(0.46, 0.76, dSunRaw.mul(0.5).add(0.5));
+    const dSun = smoothstep(0.51, 0.81, dSunRaw.mul(0.5).add(0.5));
 
     const transmittance = clamp(
       float(1.0).sub(dSun.mul(0.95)).add(density.mul(0.15)),
@@ -183,7 +183,7 @@ export class GoldenHourSky {
       vec3(0.62, 0.36, 0.13).mul(silverLining),
     );
 
-    const cloudAlpha = clamp(density.mul(0.92), 0.0, 0.94).mul(horizonFade);
+    const cloudAlpha = clamp(density.mul(0.76), 0.0, 0.72).mul(horizonFade);
 
     // Clouds physically occlude most of the sun disk when drifting across it.
     const sunOcclusion = float(1.0).sub(cloudAlpha.mul(0.78));
