@@ -10,7 +10,12 @@ export interface RendererBundle {
 
 export function getTargetPixelRatio(mobile: boolean, quality?: GraphicsQuality): number {
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-  if (quality === 'low' || (!quality && mobile)) {
+  if (mobile) {
+    if (quality === 'high') return Math.min(dpr, 1.25);
+    if (quality === 'ultra') return Math.min(dpr, 1.5);
+    return Math.min(dpr, 1.0);
+  }
+  if (quality === 'low') {
     return dpr >= 2.75 ? 1.25 : Math.min(dpr, 1.5);
   }
   if (quality === 'high') {

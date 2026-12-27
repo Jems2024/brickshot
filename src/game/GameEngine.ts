@@ -10,7 +10,7 @@ import { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import { CameraShake } from '../core/CameraShake.ts';
 import { EventBus } from '../core/EventBus.ts';
 import { InputManager } from '../core/InputManager.ts';
-import { isTouchDevice } from '../core/isMobile.ts';
+import { isCompactViewport, isTouchDevice } from '../core/isMobile.ts';
 import { PostFXPipeline } from '../core/PostFXPipeline.ts';
 import {
   createRenderer,
@@ -241,7 +241,12 @@ export class GameEngine {
       volume: savedSettings.masterVolume,
     };
 
-    this.menuStage = new MenuStage3D(this.brickBuilder, this.geomFactory, this.palette);
+    this.menuStage = new MenuStage3D(
+      this.brickBuilder,
+      this.geomFactory,
+      this.palette,
+      this.isTouch || isCompactViewport(),
+    );
     this.menuStage.setSelectedTeam(this.config.playerTeam);
     this.menuStage.setPrimaryWeapon(this.config.loadout[0]);
     this.menuStage.setPreviewWeapon(this.config.loadout[0]);
@@ -394,10 +399,11 @@ export class GameEngine {
   }
 
   async init(): Promise<void> {
+    const mobileEnv = this.isTouch || isCompactViewport();
     const bundle = await createRenderer(this.canvas, this.config.preferredRenderer);
     this.renderer = bundle.renderer;
     this.backend = bundle.backend;
-    this.isMobileRenderer = bundle.isMobile;
+    this.isMobileRenderer = bundle.isMobile || mobileEnv;
     this.renderer.autoClear = false;
     this.postFx = new PostFXPipeline(
       this.renderer,
@@ -406,17 +412,47 @@ export class GameEngine {
       this.vmScene,
       this.vmCamera,
     );
-    this.postFx.setBloomEnabled(this.config.bloomEnabled ?? true);
-    this.arenaBuilder.setFloorReflectionsEnabled(this.config.floorReflections ?? true);
 
-    const initialQuality = this.config.graphicsQuality ?? resolveDefaultQuality(this.isMobileRenderer, this.backend);
+    const saved = loadUserSettings();
+    const initialQuality =
+      this.isMobileRenderer && !saved.qualityUserSelected
+        ? 'low'
+        : (this.config.graphicsQuality ?? resolveDefaultQuality(this.isMobileRenderer, this.backend));
     this.config.graphicsQuality = initialQuality;
+    this.postFx.setBloomEnabled(this.isMobileRenderer && !saved.qualityUserSelected ? false : (this.config.bloomEnabled ?? true));
+    this.arenaBuilder.setFloorReflectionsEnabled(
+      this.isMobileRenderer && !saved.qualityUserSelected ? false : (this.config.floorReflections ?? true),
+    );
     this.menu.setGraphicsQuality(initialQuality);
     this.menu.setBackendStatus(this.backend, this.net.connected);
     this.applyGraphicsQuality(initialQuality);
 
-    // Load verified CC0 1.0 assets (Poly Haven HDRI/PBR, Kenney & Quaternius GLBs/animations).
-    await this.assets.loadAll();
+    this.prevPlayerPos = { ...this.entities.player.state.pos };
+    this.prevEyeHeight = this.entities.player.state.eyeHeight;
+
+    if (new URLSearchParams(window.location.search).get('debug') === '1') {
+      const el = document.createElement('div');
+      el.style.cssText = 'position:fixed;left:12px;top:156px;z-index:99;padding:6px 10px;background:rgba(6,10,18,0.82);border:1px solid rgba(0,242,254,0.45);color:#7dd3fc;font:700 11px/1.35 monospace;pointer-events:none;white-space:pre;';
+      document.body.appendChild(el);
+      this.debugEl = el;
+    }
+
+    // Show interactive menu and start render loop IMMEDIATELY (zero startup stall on phones!).
+    this.entities.botRoot.visible = false;
+    this.remotes.root.visible = false;
+    this.menuStage.setVisible(true);
+    this.menuStage.snapCamera(this.camera);
+    this.menu.showStartMenu();
+    this.lastTimeMs = performance.now();
+    this.rafId = requestAnimationFrame(this.loop);
+
+    // Load desktop CC0 HDRI/PBR/props in the background without blocking first frame.
+    void this.loadBackgroundAssets();
+  }
+
+  private async loadBackgroundAssets(): Promise<void> {
+    if (this.isMobileRenderer) return;
+    await this.assets.loadAll({ mobile: false });
     const hdri = this.assets.getEnvironmentTexture();
     if (hdri) {
       this.scene.environment = hdri;
@@ -433,36 +469,6 @@ export class GameEngine {
     this.weapons.applyGlbAssets(this.assets);
     this.entities.setAssetLibrary(this.assets);
     this.remotes.setAssetLibrary(this.assets);
-
-    this.entities.setupMatch(this.config.mode, this.config.difficulty, this.config.playerTeam, this.world);
-    this.prevPlayerPos = { ...this.entities.player.state.pos };
-    this.prevEyeHeight = this.entities.player.state.eyeHeight;
-
-    // Precompile WebGPU/WebGL2 shader pipelines for both world and viewmodel scenes at startup.
-    try {
-      const prevVis = this.weapons.viewModelRoot.visible;
-      this.weapons.viewModelRoot.visible = true;
-      await this.renderer.compileAsync(this.scene, this.camera);
-      await this.renderer.compileAsync(this.vmScene, this.vmCamera);
-      this.weapons.viewModelRoot.visible = prevVis;
-    } catch {
-      // Safe fallback if backend doesn't support compileAsync.
-    }
-
-    if (new URLSearchParams(window.location.search).get('debug') === '1') {
-      const el = document.createElement('div');
-      el.style.cssText = 'position:fixed;left:12px;top:156px;z-index:99;padding:6px 10px;background:rgba(6,10,18,0.82);border:1px solid rgba(0,242,254,0.45);color:#7dd3fc;font:700 11px/1.35 monospace;pointer-events:none;white-space:pre;';
-      document.body.appendChild(el);
-      this.debugEl = el;
-    }
-
-    this.entities.botRoot.visible = false;
-    this.remotes.root.visible = false;
-    this.menuStage.setVisible(true);
-    this.menuStage.snapCamera(this.camera);
-    this.menu.showStartMenu();
-    this.lastTimeMs = performance.now();
-    this.rafId = requestAnimationFrame(this.loop);
   }
 
   private applyGraphicsQuality(quality: GraphicsQuality): void {

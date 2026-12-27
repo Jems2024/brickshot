@@ -197,6 +197,68 @@ export const TEAM_ARMOR_COLORS = {
   },
 } as const;
 
+interface SharedTrooperMats {
+  undersuit: THREE.MeshStandardMaterial;
+  harness: THREE.MeshStandardMaterial;
+  buckle: THREE.MeshStandardMaterial;
+  skin: THREE.MeshStandardMaterial;
+  visor: Record<TeamId, THREE.MeshStandardMaterial>;
+  armor: Record<TeamId, THREE.MeshStandardMaterial>;
+  trim: Record<TeamId, THREE.MeshStandardMaterial>;
+}
+
+let sharedTrooperMats: SharedTrooperMats | null = null;
+function getSharedTrooperMats(): SharedTrooperMats {
+  if (sharedTrooperMats) return sharedTrooperMats;
+  sharedTrooperMats = {
+    undersuit: new THREE.MeshStandardMaterial({ color: 0x1a1f28, roughness: 0.78, metalness: 0.08 }),
+    harness: new THREE.MeshStandardMaterial({ color: 0x252c38, roughness: 0.65, metalness: 0.16 }),
+    buckle: new THREE.MeshStandardMaterial({ color: 0x7b8698, roughness: 0.32, metalness: 0.78 }),
+    skin: new THREE.MeshStandardMaterial({ color: 0xd6a584, roughness: 0.62, metalness: 0.02 }),
+    visor: {
+      red: new THREE.MeshStandardMaterial({
+        color: TEAM_ARMOR_COLORS.red.visor,
+        emissive: TEAM_ARMOR_COLORS.red.visorEmissive,
+        emissiveIntensity: TEAM_ARMOR_COLORS.red.visorIntensity,
+        roughness: 0.12,
+        metalness: 0.25,
+      }),
+      blue: new THREE.MeshStandardMaterial({
+        color: TEAM_ARMOR_COLORS.blue.visor,
+        emissive: TEAM_ARMOR_COLORS.blue.visorEmissive,
+        emissiveIntensity: TEAM_ARMOR_COLORS.blue.visorIntensity,
+        roughness: 0.12,
+        metalness: 0.25,
+      }),
+    },
+    armor: {
+      red: new THREE.MeshStandardMaterial({
+        color: TEAM_ARMOR_COLORS.red.armor,
+        roughness: 0.3,
+        metalness: 0.16,
+      }),
+      blue: new THREE.MeshStandardMaterial({
+        color: TEAM_ARMOR_COLORS.blue.armor,
+        roughness: 0.3,
+        metalness: 0.16,
+      }),
+    },
+    trim: {
+      red: new THREE.MeshStandardMaterial({
+        color: TEAM_ARMOR_COLORS.red.trim,
+        roughness: 0.38,
+        metalness: 0.18,
+      }),
+      blue: new THREE.MeshStandardMaterial({
+        color: TEAM_ARMOR_COLORS.blue.trim,
+        roughness: 0.38,
+        metalness: 0.18,
+      }),
+    },
+  };
+  return sharedTrooperMats;
+}
+
 /**
  * BRICKSHOT Modular Studded Brick Tactical Soldier:
  * - Default (preferSkeletal = false): high-detail 100% studded brick armor over matte charcoal
@@ -240,7 +302,8 @@ export class BlockCharacterMesh {
 
   private flashMaterials: FlashableMaterial[] = [];
   private ownedMaterials: THREE.Material[] = [];
-  private visorMat: THREE.MeshPhysicalNodeMaterial;
+  private visorMat: THREE.MeshStandardMaterial;
+  private sharedArmor = false;
 
   private mixer: THREE.AnimationMixer | null = null;
   private actions = new Map<string, THREE.AnimationAction>();
@@ -256,22 +319,15 @@ export class BlockCharacterMesh {
     palette: PlasticPalette,
     assets?: AssetLibrary,
     preferSkeletal = false,
+    sharedArmor = false,
   ) {
     this.team = team;
     this.weaponId = weaponId;
+    this.sharedArmor = sharedArmor;
     this.weaponMount.name = 'trooper_weapon_mount';
 
-    const cfg = TEAM_ARMOR_COLORS[team];
-    this.visorMat = new THREE.MeshPhysicalNodeMaterial({
-      color: cfg.visor,
-      emissive: cfg.visorEmissive,
-      emissiveIntensity: cfg.visorIntensity,
-      roughness: 0.1,
-      metalness: 0.25,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
-    });
-    this.ownedMaterials.push(this.visorMat);
+    const shared = getSharedTrooperMats();
+    this.visorMat = shared.visor[team];
 
     // Optional Quaternius CC0 skeletal path when explicitly requested.
     const ual = preferSkeletal ? assets?.cloneAnimatedCharacter(team) : null;
@@ -351,56 +407,30 @@ export class BlockCharacterMesh {
   }
 
   private buildModularBrickTrooper(weaponId: WeaponId, brickBuilder: BrickBuilder): void {
-    const cfg = TEAM_ARMOR_COLORS[this.team];
+    const shared = getSharedTrooperMats();
+    const undersuitMat = shared.undersuit;
+    const harnessMat = shared.harness;
+    const buckleMat = shared.buckle;
+    const skinMat = shared.skin;
 
-    const armorMat = new THREE.MeshPhysicalNodeMaterial({
-      color: cfg.armor,
-      roughness: 0.28,
-      metalness: 0.14,
-      clearcoat: 0.62,
-      clearcoatRoughness: 0.16,
-    });
-    const trimMat = new THREE.MeshPhysicalNodeMaterial({
-      color: cfg.trim,
-      roughness: 0.36,
-      metalness: 0.18,
-      clearcoat: 0.42,
-      clearcoatRoughness: 0.22,
-    });
-    const undersuitMat = new THREE.MeshPhysicalNodeMaterial({
-      color: 0x1a1f28,
-      roughness: 0.78,
-      metalness: 0.08,
-    });
-    const harnessMat = new THREE.MeshPhysicalNodeMaterial({
-      color: 0x252c38,
-      roughness: 0.65,
-      metalness: 0.16,
-    });
-    const buckleMat = new THREE.MeshPhysicalNodeMaterial({
-      color: 0x7b8698,
-      roughness: 0.32,
-      metalness: 0.78,
-    });
-    const skinMat = new THREE.MeshPhysicalNodeMaterial({
-      color: 0xd6a584,
-      roughness: 0.62,
-      metalness: 0.02,
-    });
+    const armorMat = this.sharedArmor ? shared.armor[this.team] : shared.armor[this.team].clone();
+    const trimMat = this.sharedArmor ? shared.trim[this.team] : shared.trim[this.team].clone();
 
-    this.ownedMaterials.push(armorMat, trimMat, undersuitMat, harnessMat, buckleMat, skinMat);
-    this.flashMaterials.push(
-      {
-        mat: armorMat as unknown as THREE.MeshStandardMaterial,
-        baseEmissiveHex: armorMat.emissive.getHex(),
-        baseEmissiveIntensity: armorMat.emissiveIntensity,
-      },
-      {
-        mat: trimMat as unknown as THREE.MeshStandardMaterial,
-        baseEmissiveHex: trimMat.emissive.getHex(),
-        baseEmissiveIntensity: trimMat.emissiveIntensity,
-      },
-    );
+    if (!this.sharedArmor) {
+      this.ownedMaterials.push(armorMat, trimMat);
+      this.flashMaterials.push(
+        {
+          mat: armorMat,
+          baseEmissiveHex: armorMat.emissive.getHex(),
+          baseEmissiveIntensity: armorMat.emissiveIntensity,
+        },
+        {
+          mat: trimMat,
+          baseEmissiveHex: trimMat.emissive.getHex(),
+          baseEmissiveIntensity: trimMat.emissiveIntensity,
+        },
+      );
+    }
 
     const addBox = (
       parent: THREE.Object3D,
@@ -587,15 +617,8 @@ export class BlockCharacterMesh {
     invScale: number,
     palette: PlasticPalette,
   ): void {
-    const cfg = TEAM_ARMOR_COLORS[this.team];
-    const armorMat = new THREE.MeshPhysicalNodeMaterial({
-      color: cfg.armor,
-      roughness: 0.28,
-      metalness: 0.14,
-      clearcoat: 0.62,
-    });
+    const armorMat = getSharedTrooperMats().armor[this.team];
     const trimMat = palette.get('adConcreteDark');
-    this.ownedMaterials.push(armorMat);
 
     if (headBone) {
       const helm = new THREE.Group();

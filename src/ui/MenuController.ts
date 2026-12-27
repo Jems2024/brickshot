@@ -992,6 +992,7 @@ export class MenuController {
         el.addEventListener('click', () => {
           this.cbs.onUiClick?.();
           this.settings.graphicsQuality = (el as HTMLElement).dataset.setGfx as GraphicsQuality;
+          this.settings.qualityUserSelected = true;
           this.emitConfigSync();
           this.showStartMenu();
         });
@@ -1135,6 +1136,7 @@ export class MenuController {
     this.root.querySelectorAll('[data-gfx]').forEach((el) => {
       el.addEventListener('click', () => {
         this.settings.graphicsQuality = (el as HTMLElement).dataset.gfx as GraphicsQuality;
+        this.settings.qualityUserSelected = true;
         saveUserSettings(this.settings);
         this.emitConfigSync();
         this.showPauseMenu(onlineRoomCode);

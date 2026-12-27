@@ -1,3 +1,4 @@
+import { isCompactViewport, isTouchDevice } from '../core/isMobile.ts';
 import type { GraphicsQuality, RendererPreference, TeamId } from '../core/Types.ts';
 import { loadAutoFirePref, saveAutoFirePref } from './MobileControls.ts';
 
@@ -6,6 +7,7 @@ const LEGACY_QUALITY_KEY = 'brickshot_quality_v1';
 
 export interface UserSettings {
   graphicsQuality: GraphicsQuality;
+  qualityUserSelected: boolean;
   preferredRenderer: RendererPreference;
   bloomEnabled: boolean;
   floorReflections: boolean;
@@ -24,6 +26,7 @@ export interface UserSettings {
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
   graphicsQuality: 'ultra',
+  qualityUserSelected: false,
   preferredRenderer: 'webgpu',
   bloomEnabled: true,
   floorReflections: true,
@@ -52,6 +55,7 @@ function sanitizeNickname(raw: unknown): string {
 }
 
 export function loadUserSettings(): UserSettings {
+  const mobile = isTouchDevice() || isCompactViewport();
   const autoFireDefault = loadAutoFirePref();
   let legacyQuality: GraphicsQuality | null = null;
   try {
@@ -63,7 +67,10 @@ export function loadUserSettings(): UserSettings {
 
   const base: UserSettings = {
     ...DEFAULT_USER_SETTINGS,
-    graphicsQuality: legacyQuality ?? DEFAULT_USER_SETTINGS.graphicsQuality,
+    graphicsQuality: mobile ? 'low' : (legacyQuality ?? DEFAULT_USER_SETTINGS.graphicsQuality),
+    qualityUserSelected: false,
+    bloomEnabled: !mobile,
+    floorReflections: !mobile,
     autoFire: autoFireDefault,
   };
 
@@ -71,13 +78,28 @@ export function loadUserSettings(): UserSettings {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return base;
     const p = JSON.parse(raw) as Partial<UserSettings>;
+    const userPickedQuality = p.qualityUserSelected === true;
     const q = p.graphicsQuality;
+    const savedQuality: GraphicsQuality =
+      q === 'low' || q === 'high' || q === 'ultra' ? q : base.graphicsQuality;
+
+    // Rescue mobile devices stuck on the old 'ultra' default until the user explicitly picks quality.
+    const rescueMobile = mobile && !userPickedQuality;
+
     return {
-      graphicsQuality: q === 'low' || q === 'high' || q === 'ultra' ? q : base.graphicsQuality,
+      graphicsQuality: rescueMobile ? 'low' : savedQuality,
+      qualityUserSelected: userPickedQuality,
       preferredRenderer: p.preferredRenderer === 'webgl2' ? 'webgl2' : 'webgpu',
-      bloomEnabled: typeof p.bloomEnabled === 'boolean' ? p.bloomEnabled : base.bloomEnabled,
-      floorReflections:
-        typeof p.floorReflections === 'boolean' ? p.floorReflections : base.floorReflections,
+      bloomEnabled: rescueMobile
+        ? false
+        : typeof p.bloomEnabled === 'boolean'
+          ? p.bloomEnabled
+          : base.bloomEnabled,
+      floorReflections: rescueMobile
+        ? false
+        : typeof p.floorReflections === 'boolean'
+          ? p.floorReflections
+          : base.floorReflections,
       showFps: typeof p.showFps === 'boolean' ? p.showFps : base.showFps,
       fov: Math.round(clampNum(p.fov, 70, 110, base.fov)),
       sensitivity: Number(clampNum(p.sensitivity, 0.3, 3.0, base.sensitivity).toFixed(2)),
@@ -106,7 +128,14 @@ export function saveUserSettings(settings: UserSettings): void {
 }
 
 export function resetUserSettings(): UserSettings {
-  const fresh: UserSettings = { ...DEFAULT_USER_SETTINGS };
+  const mobile = isTouchDevice() || isCompactViewport();
+  const fresh: UserSettings = {
+    ...DEFAULT_USER_SETTINGS,
+    graphicsQuality: mobile ? 'low' : DEFAULT_USER_SETTINGS.graphicsQuality,
+    bloomEnabled: !mobile,
+    floorReflections: !mobile,
+    qualityUserSelected: false,
+  };
   saveUserSettings(fresh);
   return fresh;
 }

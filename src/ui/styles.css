@@ -3241,3 +3241,55 @@ body,
     display: none;
   }
 }
+
+/* ==================== MOBILE GPU & TOUCH SCROLL OPTIMIZATIONS ==================== */
+.cm-play-panel,
+.cm-arsenal-left,
+.cm-set-body,
+.cm-rooms-list,
+.cm-page-arsenal {
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mc-joy-zone {
+  z-index: 15;
+}
+
+@media (pointer: coarse), (max-width: 960px) {
+  .cm-shell,
+  .cm-shell.cm-bg-settings,
+  .cm-topbar,
+  .cm-glass,
+  .cm-team-card,
+  .cm-hw-badge,
+  .cm-mini-link,
+  .cm-modal-scrim,
+  .hud-scoreboard,
+  .hud-card,
+  .mc-btn {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .cm-topbar {
+    background: rgba(10, 15, 24, 0.94);
+  }
+
+  .cm-glass,
+  .cm-team-card,
+  .cm-hw-badge,
+  .cm-mini-link {
+    background: rgba(12, 18, 28, 0.9);
+  }
+
+  .cm-shell.cm-bg-settings,
+  .cm-modal-scrim {
+    background: rgba(6, 10, 17, 0.86);
+  }
+
+  .hud-scoreboard,
+  .hud-card {
+    background: rgba(14, 18, 24, 0.84);
+  }
+}

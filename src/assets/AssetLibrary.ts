@@ -400,11 +400,16 @@ export class AssetLibrary {
   }
 
   /**
-   * Loads all verified CC0 1.0 assets in parallel. Safe in headless Node/Vitest
-   * (no-op when `window` is unavailable).
+   * Loads only actively rendered CC0 1.0 assets in parallel (HDRI, PBR maps & arena props).
+   * Weapons, attachments, and characters are 100% modular brick models so their 17 unused GLBs
+   * are no longer fetched. Mobile skips heavy 1K PBR textures & prop GLBs for fast, stable 60 FPS.
    */
-  async loadAll(): Promise<void> {
+  async loadAll(opts?: { mobile?: boolean }): Promise<void> {
     if (this.loaded || typeof window === 'undefined') return;
+    if (opts?.mobile) {
+      this.loaded = true;
+      return;
+    }
 
     const gltfLoader = new GLTFLoader();
     const hdrLoader = new HDRLoader();
@@ -472,56 +477,7 @@ export class AssetLibrary {
       );
     }
 
-    // 3. All 10 Kenney + Quaternius weapon GLBs
-    for (const id of Object.keys(ASSET_PATHS.weapons) as WeaponId[]) {
-      tasks.push(
-        loadGltf(ASSET_PATHS.weapons[id])
-          .then((gltf) => {
-            this.weapons.set(id, gltf.scene);
-          })
-          .catch(() => {
-            // Procedural BrickBuilder model remains as fallback.
-          }),
-      );
-    }
-
-    // 4. Kenney weapon attachments (EVO upgrades + reload spare mag)
-    for (const key of Object.keys(ASSET_PATHS.attachments) as AttachmentKey[]) {
-      tasks.push(
-        loadGltf(ASSET_PATHS.attachments[key])
-          .then((gltf) => {
-            this.attachments.set(key, gltf.scene);
-          })
-          .catch(() => {}),
-      );
-    }
-
-    // 5. Quaternius Universal Animation Library (53 bones, 46 clips)
-    tasks.push(
-      loadGltf(ASSET_PATHS.characters.ualRig)
-        .then((gltf) => {
-          this.ualCharacter = { scene: gltf.scene, animations: gltf.animations };
-        })
-        .catch(() => {}),
-    );
-
-    // 6. Kenney Blocky Characters (27 clips)
-    tasks.push(
-      loadGltf(ASSET_PATHS.characters.kenneyRed)
-        .then((gltf) => {
-          this.kenneyCharacters.set('red', { scene: gltf.scene, animations: gltf.animations });
-        })
-        .catch(() => {}),
-    );
-    tasks.push(
-      loadGltf(ASSET_PATHS.characters.kenneyBlue)
-        .then((gltf) => {
-          this.kenneyCharacters.set('blue', { scene: gltf.scene, animations: gltf.animations });
-        })
-        .catch(() => {}),
-    );
-
-    // 7. Kenney + Quaternius arena props & mid-ground industrial buildings
+    // 3. Kenney + Quaternius arena props & mid-ground industrial buildings
     for (const key of Object.keys(ASSET_PATHS.props) as PropKey[]) {
       tasks.push(
         loadGltf(ASSET_PATHS.props[key])

@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu';
 import { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
+import { getTargetPixelRatio } from '../core/RendererFactory.ts';
 import { MenuStage3D } from '../ui/MenuStage3D.ts';
 import {
   DEFAULT_USER_SETTINGS,
@@ -12,7 +13,7 @@ import {
 } from '../ui/SettingsStore.ts';
 import { ALL_WEAPON_IDS } from '../weapons/WeaponBlueprints.ts';
 
-describe('4-Page Cyberpunk Menu Stage 3D & SettingsStore', () => {
+describe('4-Page Cyberpunk Menu Stage 3D, SettingsStore & Mobile Optimization', () => {
   it('saves, loads and resets UserSettings cleanly with safe defaults', () => {
     const store = new Map<string, string>();
     const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
@@ -29,6 +30,7 @@ describe('4-Page Cyberpunk Menu Stage 3D & SettingsStore', () => {
       const def = loadUserSettings();
       expect(def.graphicsQuality).toBe(DEFAULT_USER_SETTINGS.graphicsQuality);
       expect(def.fov).toBe(DEFAULT_USER_SETTINGS.fov);
+      expect(def.qualityUserSelected).toBe(false);
 
       saveUserSettings({
         ...def,
@@ -38,6 +40,7 @@ describe('4-Page Cyberpunk Menu Stage 3D & SettingsStore', () => {
         floorReflections: false,
         invertY: true,
         nickname: 'SNIPER_PRO',
+        qualityUserSelected: true,
       });
 
       const reloaded = loadUserSettings();
@@ -47,6 +50,7 @@ describe('4-Page Cyberpunk Menu Stage 3D & SettingsStore', () => {
       expect(reloaded.floorReflections).toBe(false);
       expect(reloaded.invertY).toBe(true);
       expect(reloaded.nickname).toBe('SNIPER_PRO');
+      expect(reloaded.qualityUserSelected).toBe(true);
 
       const reset = resetUserSettings();
       expect(reset.fov).toBe(DEFAULT_USER_SETTINGS.fov);
@@ -60,15 +64,83 @@ describe('4-Page Cyberpunk Menu Stage 3D & SettingsStore', () => {
     }
   });
 
-  it('builds MenuStage3D with all 10 360-degree weapon previews and team soldiers without DOM', () => {
+  it('auto-rescues mobile devices stuck on legacy ultra default and caps mobile DPR to 1.0', () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    const store = new Map<string, string>();
+
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        devicePixelRatio: 3,
+        innerWidth: 390,
+        innerHeight: 844,
+        ontouchstart: null,
+        matchMedia: () => ({ matches: true }),
+      },
+    });
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => { store.set(k, v); },
+        removeItem: (k: string) => { store.delete(k); },
+      },
+    });
+
+    try {
+      // Mobile low quality caps retina DPR 3x down to 1.0x for locked 60 FPS!
+      expect(getTargetPixelRatio(true, 'low')).toBe(1.0);
+      expect(getTargetPixelRatio(true, 'high')).toBe(1.25);
+
+      // Simulate old saved ultra config without explicit user choice.
+      store.set(
+        'brickshot_settings_v2',
+        JSON.stringify({
+          graphicsQuality: 'ultra',
+          bloomEnabled: true,
+          floorReflections: true,
+        }),
+      );
+      const rescued = loadUserSettings();
+      expect(rescued.graphicsQuality).toBe('low');
+      expect(rescued.bloomEnabled).toBe(false);
+      expect(rescued.floorReflections).toBe(false);
+
+      // Explicit user choice is respected.
+      store.set(
+        'brickshot_settings_v2',
+        JSON.stringify({
+          graphicsQuality: 'high',
+          qualityUserSelected: true,
+          bloomEnabled: true,
+          floorReflections: false,
+        }),
+      );
+      const chosen = loadUserSettings();
+      expect(chosen.graphicsQuality).toBe('high');
+      expect(chosen.bloomEnabled).toBe(true);
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prevStorage });
+    }
+  });
+
+  it('lazy-builds Arsenal 3D weapon previews and supports lightweight mobile stage mode', () => {
     const geom = new BrickGeometryFactory();
     const palette = new PlasticPalette();
     const builder = new BrickBuilder(geom, palette);
-    const stage = new MenuStage3D(builder, geom, palette);
+    const stage = new MenuStage3D(builder, geom, palette, true);
     const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.05, 500);
 
-    // Every one of the 10 weapons must have a preview pivot in Arsenal stage.
+    // Only the initial preview weapon is built eagerly at startup (fast mobile init!).
+    expect(stage.root.getObjectByName('arsenal_preview_brick8Rail')).toBeDefined();
+    expect(stage.root.getObjectByName('arsenal_preview_block50Cal')).toBeUndefined();
+
+    // Selecting each weapon lazily constructs its 3D preview model.
+    stage.setPage('arsenal');
     for (const id of ALL_WEAPON_IDS) {
+      stage.setPreviewWeapon(id);
       expect(stage.root.getObjectByName(`arsenal_preview_${id}`)).toBeDefined();
     }
 

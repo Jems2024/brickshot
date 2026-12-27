@@ -4,7 +4,7 @@ import type { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import type { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import type { MenuPageId, TeamId, WeaponId } from '../core/Types.ts';
 import { BlockCharacterMesh } from '../entities/BlockCharacterMesh.ts';
-import { ALL_WEAPON_IDS, WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
+import { WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
 
 const STAGE_Y = 14.0;
 
@@ -37,8 +37,12 @@ const CAMERA_PRESETS: Record<MenuPageId, CameraPreset> = {
   },
 };
 
-function createHoloRingTexture(rCol: number, gCol: number, bCol: number): THREE.DataTexture {
-  const size = 256;
+function createHoloRingTexture(
+  rCol: number,
+  gCol: number,
+  bCol: number,
+  size = 256,
+): THREE.DataTexture {
   const data = new Uint8Array(size * size * 4);
   const c = (size - 1) * 0.5;
 
@@ -103,8 +107,7 @@ function createHoloRingTexture(rCol: number, gCol: number, bCol: number): THREE.
   return tex;
 }
 
-function createHoloStudPadTexture(): THREE.DataTexture {
-  const size = 256;
+function createHoloStudPadTexture(size = 256): THREE.DataTexture {
   const data = new Uint8Array(size * size * 4);
 
   for (let y = 0; y < size; y++) {
@@ -166,8 +169,8 @@ export class MenuStage3D {
   private teamSoldiers: Record<TeamId, BlockCharacterMesh>;
   private redRingMat: THREE.MeshBasicMaterial;
   private blueRingMat: THREE.MeshBasicMaterial;
-  private redRimLight: THREE.PointLight;
-  private blueRimLight: THREE.PointLight;
+  private redRimLight: THREE.PointLight | null = null;
+  private blueRimLight: THREE.PointLight | null = null;
   private lobbyPadMesh: THREE.Mesh;
   private redRingMesh: THREE.Mesh;
   private blueRingMesh: THREE.Mesh;
@@ -202,6 +205,7 @@ export class MenuStage3D {
     brickBuilder: BrickBuilder,
     geomFactory: BrickGeometryFactory,
     palette: PlasticPalette,
+    mobile = false,
   ) {
     this.brickBuilder = brickBuilder;
     this.root.name = 'menu_stage_3d';
@@ -209,32 +213,43 @@ export class MenuStage3D {
 
     // ==================== ELEVATED STUDDED ROOFTOP DECK ====================
     const deckGeom = new THREE.BoxGeometry(16, 0.5, 11);
-    const deckMat = new THREE.MeshPhysicalNodeMaterial({
-      color: 0x1e2430,
-      roughness: 0.24,
-      metalness: 0.36,
-      clearcoat: 0.72,
-      clearcoatRoughness: 0.14,
-      envMapIntensity: 1.45,
-    });
+    const deckMat = mobile
+      ? new THREE.MeshStandardMaterial({
+          color: 0x1e2430,
+          roughness: 0.38,
+          metalness: 0.32,
+        })
+      : new THREE.MeshPhysicalNodeMaterial({
+          color: 0x1e2430,
+          roughness: 0.24,
+          metalness: 0.36,
+          clearcoat: 0.72,
+          clearcoatRoughness: 0.14,
+          envMapIntensity: 1.45,
+        });
     const deck = new THREE.Mesh(deckGeom, deckMat);
     deck.position.set(0, -0.25, -0.5);
-    deck.receiveShadow = true;
+    deck.receiveShadow = !mobile;
     this.root.add(deck);
     this.ownedDisposables.push(deckGeom, deckMat);
 
-    // Real instanced studs across the reflective studio deck
+    // Real instanced studs across the reflective studio deck (lighter grid on mobile)
     const studGeom = geomFactory.getStudGeometry();
-    const studCols = 22;
-    const studRows = 14;
+    const studCols = mobile ? 10 : 22;
+    const studRows = mobile ? 6 : 14;
+    const studStep = mobile ? 1.45 : 0.68;
     const studInst = new THREE.InstancedMesh(studGeom, deckMat, studCols * studRows);
-    studInst.receiveShadow = true;
+    studInst.receiveShadow = !mobile;
     const dummy = new THREE.Object3D();
     let si = 0;
     for (let ix = 0; ix < studCols; ix++) {
       for (let iz = 0; iz < studRows; iz++) {
-        dummy.position.set((ix - (studCols - 1) * 0.5) * 0.68, 0.0, (iz - (studRows - 1) * 0.5) * 0.68 - 0.5);
-        dummy.scale.set(1.5, 0.55, 1.5);
+        dummy.position.set(
+          (ix - (studCols - 1) * 0.5) * studStep,
+          0.0,
+          (iz - (studRows - 1) * 0.5) * studStep - 0.5,
+        );
+        dummy.scale.set(mobile ? 1.65 : 1.5, 0.55, mobile ? 1.65 : 1.5);
         dummy.updateMatrix();
         studInst.setMatrixAt(si++, dummy.matrix);
       }
@@ -263,8 +278,8 @@ export class MenuStage3D {
       const m = new THREE.Mesh(wallGeom, mat);
       m.position.set(x, y + h * 0.5, z);
       m.scale.set(w, h, d);
-      m.castShadow = true;
-      m.receiveShadow = true;
+      m.castShadow = !mobile;
+      m.receiveShadow = !mobile;
       this.root.add(m);
     };
 
@@ -290,9 +305,10 @@ export class MenuStage3D {
     this.root.add(stageCoolFill);
 
     // ==================== HOLOGRAPHIC TEXTURES ====================
-    const cyanRingTex = createHoloRingTexture(0, 232, 255);
-    const redRingTex = createHoloRingTexture(255, 92, 42);
-    const padTex = createHoloStudPadTexture();
+    const texSize = mobile ? 128 : 256;
+    const cyanRingTex = createHoloRingTexture(0, 232, 255, texSize);
+    const redRingTex = createHoloRingTexture(255, 92, 42, texSize);
+    const padTex = createHoloStudPadTexture(texSize);
     this.ownedDisposables.push(cyanRingTex, redRingTex, padTex);
 
     const padGeom = new THREE.PlaneGeometry(1.75, 1.75);
@@ -337,21 +353,20 @@ export class MenuStage3D {
     this.lobbyPadMesh.position.set(0.62, 0.04, 0.0);
     this.lobbyGroup.add(this.lobbyPadMesh);
 
-    const lobbyRed = new BlockCharacterMesh('red', this.primaryWeaponId, brickBuilder, palette);
+    const lobbyRed = new BlockCharacterMesh('red', this.primaryWeaponId, brickBuilder, palette, undefined, false, true);
     lobbyRed.setShowcasePose('lobby');
-    const lobbyBlue = new BlockCharacterMesh('blue', this.primaryWeaponId, brickBuilder, palette);
+    const lobbyBlue = new BlockCharacterMesh('blue', this.primaryWeaponId, brickBuilder, palette, undefined, false, true);
     lobbyBlue.setShowcasePose('lobby');
     this.lobbySoldiers = { red: lobbyRed, blue: lobbyBlue };
     this.lobbyGroup.add(lobbyRed.root, lobbyBlue.root);
     this.root.add(this.lobbyGroup);
 
     // ==================== PAGE 2: TEAM SELECTION (EQUIPO) ====================
-    const plinthGeom = new THREE.CylinderGeometry(0.86, 0.94, 0.1, 32);
-    const plinthMat = new THREE.MeshPhysicalNodeMaterial({
+    const plinthGeom = new THREE.CylinderGeometry(0.86, 0.94, 0.1, mobile ? 18 : 32);
+    const plinthMat = new THREE.MeshStandardMaterial({
       color: 0x1a202c,
-      roughness: 0.25,
-      metalness: 0.65,
-      clearcoat: 0.6,
+      roughness: 0.28,
+      metalness: 0.62,
     });
     this.ownedDisposables.push(plinthGeom, plinthMat);
 
@@ -369,23 +384,25 @@ export class MenuStage3D {
     this.blueRingMesh.position.set(1.26, 0.108, 0.0);
     this.teamGroup.add(this.redRingMesh, this.blueRingMesh);
 
-    const teamRed = new BlockCharacterMesh('red', this.primaryWeaponId, brickBuilder, palette);
+    const teamRed = new BlockCharacterMesh('red', this.primaryWeaponId, brickBuilder, palette, undefined, false, true);
     teamRed.setShowcasePose('team');
-    const teamBlue = new BlockCharacterMesh('blue', this.primaryWeaponId, brickBuilder, palette);
+    const teamBlue = new BlockCharacterMesh('blue', this.primaryWeaponId, brickBuilder, palette, undefined, false, true);
     teamBlue.setShowcasePose('team');
     this.teamSoldiers = { red: teamRed, blue: teamBlue };
     this.teamGroup.add(teamRed.root, teamBlue.root);
 
-    // Rim lights for Red (orange-red) & Blue (electric cyan)
-    this.redRimLight = new THREE.PointLight(0xff6422, 5.5, 6.0);
-    this.redRimLight.position.set(-2.25, 1.85, -1.15);
-    this.blueRimLight = new THREE.PointLight(0x00e5ff, 5.5, 6.0);
-    this.blueRimLight.position.set(2.25, 1.85, -1.15);
-    this.teamGroup.add(this.redRimLight, this.blueRimLight);
+    // Rim lights for Red (orange-red) & Blue (electric cyan) — desktop only to save mobile fragment cost.
+    if (!mobile) {
+      this.redRimLight = new THREE.PointLight(0xff6422, 5.5, 6.0);
+      this.redRimLight.position.set(-2.25, 1.85, -1.15);
+      this.blueRimLight = new THREE.PointLight(0x00e5ff, 5.5, 6.0);
+      this.blueRimLight.position.set(2.25, 1.85, -1.15);
+      this.teamGroup.add(this.redRimLight, this.blueRimLight);
+    }
     this.root.add(this.teamGroup);
 
     // ==================== PAGE 3: ARSENAL 360° WORKBENCH ====================
-    const benchGeom = new THREE.CylinderGeometry(1.1, 1.2, 0.12, 36);
+    const benchGeom = new THREE.CylinderGeometry(1.1, 1.2, 0.12, mobile ? 20 : 36);
     const bench = new THREE.Mesh(benchGeom, plinthMat);
     bench.position.set(0, 0.06, 0);
     this.arsenalGroup.add(bench);
@@ -400,36 +417,41 @@ export class MenuStage3D {
     this.arsenalStagePivot.position.set(0, 0.96, 0);
     this.arsenalGroup.add(this.arsenalStagePivot);
 
-    // Pre-build all 10 modular brick weapons once, centered & normalized for 360° inspection.
-    const bbox = new THREE.Box3();
-    const size = new THREE.Vector3();
-    const center = new THREE.Vector3();
-    for (const id of ALL_WEAPON_IDS) {
-      const bp = WEAPON_BLUEPRINTS[id];
-      const model = brickBuilder.buildModel(bp.specs, bp.scale);
-      model.root.updateMatrixWorld(true);
-      bbox.setFromObject(model.root);
-      bbox.getSize(size);
-      bbox.getCenter(center);
-
-      const maxDim = Math.max(0.1, size.x, size.y, size.z);
-      const normScale = 1.56 / maxDim;
-      const wrapper = new THREE.Group();
-      wrapper.name = `arsenal_preview_${id}`;
-      model.root.scale.multiplyScalar(normScale);
-      model.root.position.set(
-        -center.x * normScale,
-        -center.y * normScale,
-        -center.z * normScale,
-      );
-      wrapper.add(model.root);
-      wrapper.visible = id === this.previewWeaponId;
-      this.weaponPivots.set(id, wrapper);
-      this.arsenalStagePivot.add(wrapper);
-    }
+    // Lazy-build weapon preview models on demand (keeps startup instant on phones!).
+    this.ensureWeaponPreview(this.previewWeaponId);
     this.root.add(this.arsenalGroup);
 
     this.applyVisibility();
+  }
+
+  private ensureWeaponPreview(id: WeaponId): THREE.Group {
+    const existing = this.weaponPivots.get(id);
+    if (existing) return existing;
+
+    const bp = WEAPON_BLUEPRINTS[id];
+    const model = this.brickBuilder.buildModel(bp.specs, bp.scale);
+    model.root.updateMatrixWorld(true);
+    const bbox = new THREE.Box3().setFromObject(model.root);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    bbox.getSize(size);
+    bbox.getCenter(center);
+
+    const maxDim = Math.max(0.1, size.x, size.y, size.z);
+    const normScale = 1.56 / maxDim;
+    const wrapper = new THREE.Group();
+    wrapper.name = `arsenal_preview_${id}`;
+    model.root.scale.multiplyScalar(normScale);
+    model.root.position.set(
+      -center.x * normScale,
+      -center.y * normScale,
+      -center.z * normScale,
+    );
+    wrapper.add(model.root);
+    wrapper.visible = id === this.previewWeaponId;
+    this.weaponPivots.set(id, wrapper);
+    this.arsenalStagePivot.add(wrapper);
+    return wrapper;
   }
 
   private applyVisibility(): void {
@@ -442,9 +464,12 @@ export class MenuStage3D {
 
     this.redRingMat.opacity = this.selectedTeam === 'red' ? 0.98 : 0.45;
     this.blueRingMat.opacity = this.selectedTeam === 'blue' ? 0.98 : 0.45;
-    this.redRimLight.intensity = this.selectedTeam === 'red' ? 7.2 : 4.2;
-    this.blueRimLight.intensity = this.selectedTeam === 'blue' ? 7.2 : 4.2;
+    if (this.redRimLight) this.redRimLight.intensity = this.selectedTeam === 'red' ? 7.2 : 4.2;
+    if (this.blueRimLight) this.blueRimLight.intensity = this.selectedTeam === 'blue' ? 7.2 : 4.2;
 
+    if (this.page === 'arsenal') {
+      this.ensureWeaponPreview(this.previewWeaponId);
+    }
     for (const [id, pivot] of this.weaponPivots.entries()) {
       pivot.visible = id === this.previewWeaponId;
     }

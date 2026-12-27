@@ -19,12 +19,22 @@ export function saveAutoFirePref(enabled: boolean): void {
   }
 }
 
+function safeCapture(el: Element, pointerId: number): void {
+  try {
+    el.setPointerCapture(pointerId);
+  } catch {
+    // Ignore WebView / iOS Safari transient capture rejections.
+  }
+}
+
 /**
  * Zero-churn multi-touch FPS controls for phones & tablets:
  * - Left floating analog thumbstick (auto-sprint when pushed past 80%).
  * - Right open-area drag-to-aim look pad.
  * - Ergonomic right-thumb buttons: Fire (also tracks aim drag while firing!),
  *   ADS toggle, Jump, Crouch/Slide, Reload.
+ * Uses window-level pointermove/up/cancel tracking so thumbs never drop input
+ * when sliding past button/zone borders on mobile WebViews.
  */
 export class MobileControls {
   private root: HTMLElement;
@@ -140,26 +150,8 @@ export class MobileControls {
     this.input.resetTouchState();
   }
 
-  private bindEvents(): void {
-    // --- Floating Virtual Left Thumbstick ---
-    this.joyZone.addEventListener('pointerdown', (e) => {
-      if (this.joyPointerId !== null) return;
-      e.preventDefault();
-      this.onUnlockAudio();
-      this.joyPointerId = e.pointerId;
-      this.joyZone.setPointerCapture(e.pointerId);
-      const rect = this.joyZone.getBoundingClientRect();
-      this.joyOriginX = e.clientX;
-      this.joyOriginY = e.clientY;
-      this.joyBase.style.left = `${e.clientX - rect.left}px`;
-      this.joyBase.style.top = `${e.clientY - rect.top}px`;
-      this.joyBase.classList.add('active');
-      this.joyKnob.style.transform = 'translate3d(0px, 0px, 0)';
-      this.input.setTouchMove(0, 0);
-    });
-
-    this.joyZone.addEventListener('pointermove', (e) => {
-      if (e.pointerId !== this.joyPointerId) return;
+  private onWindowPointerMove = (e: PointerEvent): void => {
+    if (e.pointerId === this.joyPointerId) {
       e.preventDefault();
       let dx = e.clientX - this.joyOriginX;
       let dy = e.clientY - this.joyOriginY;
@@ -171,17 +163,67 @@ export class MobileControls {
       }
       this.joyKnob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
       this.input.setTouchMove(dx / this.joyRadius, dy / this.joyRadius);
-    });
+    } else if (e.pointerId === this.lookPointerId) {
+      e.preventDefault();
+      const dx = e.clientX - this.lookLastX;
+      const dy = e.clientY - this.lookLastY;
+      this.lookLastX = e.clientX;
+      this.lookLastY = e.clientY;
+      this.input.addTouchLookDelta(dx, dy);
+    } else if (e.pointerId === this.firePointerId) {
+      e.preventDefault();
+      const dx = e.clientX - this.fireLastX;
+      const dy = e.clientY - this.fireLastY;
+      this.fireLastX = e.clientX;
+      this.fireLastY = e.clientY;
+      this.input.addTouchLookDelta(dx * 0.85, dy * 0.85);
+    }
+  };
 
-    const releaseJoy = (e: PointerEvent): void => {
-      if (e.pointerId !== this.joyPointerId) return;
+  private onWindowPointerEnd = (e: PointerEvent): void => {
+    if (e.pointerId === this.joyPointerId) {
       this.joyPointerId = null;
       this.joyBase.classList.remove('active');
       this.joyKnob.style.transform = 'translate3d(0px, 0px, 0)';
       this.input.setTouchMove(0, 0);
-    };
-    this.joyZone.addEventListener('pointerup', releaseJoy);
-    this.joyZone.addEventListener('pointercancel', releaseJoy);
+    }
+    if (e.pointerId === this.lookPointerId) {
+      this.lookPointerId = null;
+    }
+    if (e.pointerId === this.firePointerId) {
+      this.firePointerId = null;
+      this.btnFire.classList.remove('active');
+      this.input.setTouchFire(false);
+    }
+    if (e.pointerId === this.jumpPointerId) {
+      this.jumpPointerId = null;
+      this.btnJump.classList.remove('active');
+      this.input.setTouchJumpHeld(false);
+    }
+    if (e.pointerId === this.slidePointerId) {
+      this.slidePointerId = null;
+      this.btnSlide.classList.remove('active');
+      this.input.setTouchCrouch(false);
+    }
+  };
+
+  private bindEvents(): void {
+    // --- Floating Virtual Left Thumbstick ---
+    this.joyZone.addEventListener('pointerdown', (e) => {
+      if (this.joyPointerId !== null) return;
+      e.preventDefault();
+      this.onUnlockAudio();
+      this.joyPointerId = e.pointerId;
+      safeCapture(this.joyZone, e.pointerId);
+      const rect = this.joyZone.getBoundingClientRect();
+      this.joyOriginX = e.clientX;
+      this.joyOriginY = e.clientY;
+      this.joyBase.style.left = `${e.clientX - rect.left}px`;
+      this.joyBase.style.top = `${e.clientY - rect.top}px`;
+      this.joyBase.classList.add('active');
+      this.joyKnob.style.transform = 'translate3d(0px, 0px, 0)';
+      this.input.setTouchMove(0, 0);
+    });
 
     // --- Right Open-Area Look Pad ---
     this.lookZone.addEventListener('pointerdown', (e) => {
@@ -189,27 +231,10 @@ export class MobileControls {
       e.preventDefault();
       this.onUnlockAudio();
       this.lookPointerId = e.pointerId;
-      this.lookZone.setPointerCapture(e.pointerId);
+      safeCapture(this.lookZone, e.pointerId);
       this.lookLastX = e.clientX;
       this.lookLastY = e.clientY;
     });
-
-    this.lookZone.addEventListener('pointermove', (e) => {
-      if (e.pointerId !== this.lookPointerId) return;
-      e.preventDefault();
-      const dx = e.clientX - this.lookLastX;
-      const dy = e.clientY - this.lookLastY;
-      this.lookLastX = e.clientX;
-      this.lookLastY = e.clientY;
-      this.input.addTouchLookDelta(dx, dy);
-    });
-
-    const releaseLook = (e: PointerEvent): void => {
-      if (e.pointerId !== this.lookPointerId) return;
-      this.lookPointerId = null;
-    };
-    this.lookZone.addEventListener('pointerup', releaseLook);
-    this.lookZone.addEventListener('pointercancel', releaseLook);
 
     // --- Fire Button (also allows dragging thumb to track targets while shooting!) ---
     this.btnFire.addEventListener('pointerdown', (e) => {
@@ -218,31 +243,12 @@ export class MobileControls {
       e.stopPropagation();
       this.onUnlockAudio();
       this.firePointerId = e.pointerId;
-      this.btnFire.setPointerCapture(e.pointerId);
+      safeCapture(this.btnFire, e.pointerId);
       this.fireLastX = e.clientX;
       this.fireLastY = e.clientY;
       this.btnFire.classList.add('active');
       this.input.setTouchFire(true);
     });
-
-    this.btnFire.addEventListener('pointermove', (e) => {
-      if (e.pointerId !== this.firePointerId) return;
-      e.preventDefault();
-      const dx = e.clientX - this.fireLastX;
-      const dy = e.clientY - this.fireLastY;
-      this.fireLastX = e.clientX;
-      this.fireLastY = e.clientY;
-      this.input.addTouchLookDelta(dx * 0.85, dy * 0.85);
-    });
-
-    const releaseFire = (e: PointerEvent): void => {
-      if (e.pointerId !== this.firePointerId) return;
-      this.firePointerId = null;
-      this.btnFire.classList.remove('active');
-      this.input.setTouchFire(false);
-    };
-    this.btnFire.addEventListener('pointerup', releaseFire);
-    this.btnFire.addEventListener('pointercancel', releaseFire);
 
     // --- ADS Toggle Button ---
     this.btnAds.addEventListener('pointerdown', (e) => {
@@ -260,18 +266,10 @@ export class MobileControls {
       e.stopPropagation();
       this.onUnlockAudio();
       this.jumpPointerId = e.pointerId;
-      this.btnJump.setPointerCapture(e.pointerId);
+      safeCapture(this.btnJump, e.pointerId);
       this.btnJump.classList.add('active');
       this.input.setTouchJumpHeld(true);
     });
-    const releaseJump = (e: PointerEvent): void => {
-      if (e.pointerId !== this.jumpPointerId) return;
-      this.jumpPointerId = null;
-      this.btnJump.classList.remove('active');
-      this.input.setTouchJumpHeld(false);
-    };
-    this.btnJump.addEventListener('pointerup', releaseJump);
-    this.btnJump.addEventListener('pointercancel', releaseJump);
 
     // --- Crouch / Slide Button ---
     this.btnSlide.addEventListener('pointerdown', (e) => {
@@ -280,18 +278,10 @@ export class MobileControls {
       e.stopPropagation();
       this.onUnlockAudio();
       this.slidePointerId = e.pointerId;
-      this.btnSlide.setPointerCapture(e.pointerId);
+      safeCapture(this.btnSlide, e.pointerId);
       this.btnSlide.classList.add('active');
       this.input.setTouchCrouch(true);
     });
-    const releaseSlide = (e: PointerEvent): void => {
-      if (e.pointerId !== this.slidePointerId) return;
-      this.slidePointerId = null;
-      this.btnSlide.classList.remove('active');
-      this.input.setTouchCrouch(false);
-    };
-    this.btnSlide.addEventListener('pointerup', releaseSlide);
-    this.btnSlide.addEventListener('pointercancel', releaseSlide);
 
     // --- Auto-Fire Toggle ---
     this.btnAuto.addEventListener('pointerdown', (e) => {
@@ -313,9 +303,20 @@ export class MobileControls {
       this.input.setTouchAds(false);
       this.btnAds.classList.remove('active');
     });
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointermove', this.onWindowPointerMove, { passive: false });
+      window.addEventListener('pointerup', this.onWindowPointerEnd);
+      window.addEventListener('pointercancel', this.onWindowPointerEnd);
+    }
   }
 
   dispose(): void {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pointermove', this.onWindowPointerMove);
+      window.removeEventListener('pointerup', this.onWindowPointerEnd);
+      window.removeEventListener('pointercancel', this.onWindowPointerEnd);
+    }
     this.reset();
     this.root.innerHTML = '';
   }
