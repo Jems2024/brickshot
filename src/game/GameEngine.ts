@@ -624,6 +624,7 @@ export class GameEngine {
         const vfxProfile = getWeaponVfxProfile(pkt.weaponId);
         const firstEnd = pkt.ends[0];
         if (firstEnd && !isMe) {
+          this.remotes.triggerShoot(pkt.shooterId);
           const dir = this.tmpDir.set(firstEnd.x, firstEnd.y, firstEnd.z).sub(originVec).normalize();
           this.vfx.flashMuzzle(originVec, col, dir, vfxProfile.flashSize, false);
         }

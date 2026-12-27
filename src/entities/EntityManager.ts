@@ -359,7 +359,12 @@ export class EntityManager {
       );
 
       const speed = Math.hypot(bot.state.vel.x, bot.state.vel.z);
-      bot.mesh.updateVisual(dt, bot.state.pos, bot.state.yaw, speed);
+      bot.mesh.updateVisual(dt, bot.state.pos, bot.state.yaw, speed, {
+        grounded: bot.state.grounded,
+        crouching: bot.state.crouching || bot.state.sliding,
+        sprinting: bot.state.sprinting,
+        velY: bot.state.vel.y,
+      });
 
       if (dec.shouldFire) {
         this.executeBotShot(bot, dec.aimDir, world, debris, vfx);
@@ -599,9 +604,6 @@ export class EntityManager {
       bot.deaths++;
       bot.streak = 0;
       bot.mesh.triggerDeath();
-      if (!this.assets?.getUalCharacter()) {
-        bot.mesh.root.visible = false;
-      }
 
       // Explode into vibrant bouncing toy bricks + drop 3 collectible Evo Cubes!
       debris.spawnBrickBurst(

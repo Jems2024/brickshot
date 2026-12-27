@@ -1,0 +1,283 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three/webgpu';
+import type { AssetLibrary } from '../assets/AssetLibrary.ts';
+import { BrickBuilder } from '../bricks/BrickBuilder.ts';
+import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
+import { PlasticPalette } from '../bricks/PlasticPalette.ts';
+import { EventBus } from '../core/EventBus.ts';
+import { BlockCharacterMesh, raycastCharacter } from '../entities/BlockCharacterMesh.ts';
+import { RemoteCombatants } from '../net/RemoteCombatants.ts';
+import { DebrisPhysics } from '../physics/DebrisPhysics.ts';
+import type { NetCombatantSnapshot } from '../shared/Protocol.ts';
+
+function buildMockUalRig(): { scene: THREE.Group; animations: THREE.AnimationClip[] } {
+  const root = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(0.5, 1.8, 0.3),
+    new THREE.MeshStandardMaterial({
+      color: 0xc8894b,
+      emissive: 0x221105,
+      emissiveIntensity: 0.4,
+    }),
+  );
+  body.position.y = 0.9;
+  const spine = new THREE.Object3D();
+  spine.name = 'DEF-spine.003';
+  spine.position.set(0, 1.25, 0);
+  const head = new THREE.Object3D();
+  head.name = 'DEF-head';
+  head.position.set(0, 0.35, 0);
+  const handR = new THREE.Object3D();
+  handR.name = 'DEF-hand.R';
+  handR.position.set(0.32, 0.05, 0.25);
+  spine.add(head, handR);
+  root.add(body, spine);
+
+  const clipNames = [
+    'Pistol_Idle_Loop',
+    'Walk_Loop',
+    'Jog_Fwd_Loop',
+    'Sprint_Loop',
+    'Crouch_Idle_Loop',
+    'Crouch_Fwd_Loop',
+    'Jump_Start',
+    'Jump_Loop',
+    'Jump_Land',
+    'Pistol_Shoot',
+    'Hit_Head',
+    'Death01',
+  ];
+  const animations = clipNames.map(
+    (name) =>
+      new THREE.AnimationClip(name, 0.5, [
+        new THREE.NumberKeyframeTrack(`${spine.name}.position[y]`, [0, 0.25, 0.5], [1.25, 1.28, 1.25]),
+      ]),
+  );
+
+  return { scene: root, animations };
+}
+
+function makeSnapshot(partial: Partial<NetCombatantSnapshot>): NetCombatantSnapshot {
+  return {
+    id: 'remote_1',
+    name: 'NOVA-7',
+    team: 'blue',
+    isBot: false,
+    alive: true,
+    hp: 100,
+    maxHp: 100,
+    pos: { x: 0, y: 0, z: -5 },
+    vel: { x: 0, y: 0, z: 0 },
+    yaw: 0,
+    pitch: 0,
+    eyeHeight: 1.62,
+    height: 1.82,
+    grounded: true,
+    sliding: false,
+    sprinting: false,
+    weaponId: 'brick8Rail',
+    evolution: 1,
+    cubes: 0,
+    kills: 0,
+    deaths: 0,
+    streak: 0,
+    lastInputSeq: 1,
+    pingMs: 32,
+    hitFlashSeq: 0,
+    respawnTimer: 0,
+    ...partial,
+  };
+}
+
+describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
+  it('builds procedural red & blue troopers cleanly inside desaturated Golden Hour palette', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+
+    for (const team of ['red', 'blue'] as const) {
+      const trooper = new BlockCharacterMesh(team, 'snap9', builder, palette);
+      expect(trooper.isUsingSkeletalRig()).toBe(false);
+      expect(trooper.root.children.length).toBeGreaterThan(10);
+
+      let emissiveArmorCount = 0;
+      const walkArmor = (obj: THREE.Object3D): void => {
+        if (obj.name === 'trooper_weapon_mount') return;
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) {
+          const mat = mesh.material as THREE.MeshStandardMaterial;
+          if (mat.emissive && mat.emissive.getHex() !== 0 && mat.emissiveIntensity > 0.01) {
+            emissiveArmorCount++;
+            expect(mat.emissiveIntensity).toBeLessThanOrEqual(0.9);
+            expect(mat.emissive.r > 0.85 && mat.emissive.b > 0.55 && mat.emissive.g < 0.45).toBe(false);
+          }
+        }
+        for (const child of obj.children) walkArmor(child);
+      };
+      walkArmor(trooper.root);
+      expect(emissiveArmorCount).toBeGreaterThanOrEqual(1);
+
+      trooper.dispose();
+    }
+
+    palette.dispose();
+    geom.dispose();
+  });
+
+  it('drives all procedural locomotion, crouch, jump, shoot, hit-flash, death, and respawn states', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+    const trooper = new BlockCharacterMesh('red', 'brick8Rail', builder, palette);
+    const pos = { x: 1, y: 0, z: -2 };
+
+    trooper.updateVisual(0.016, pos, 0, 0, { grounded: true, crouching: false, sprinting: false, velY: 0 });
+    expect(trooper.getAnimState()).toBe('idle');
+
+    trooper.updateVisual(0.016, pos, 0, 2.0, { grounded: true });
+    expect(trooper.getAnimState()).toBe('walk');
+
+    trooper.updateVisual(0.016, pos, 0, 5.0, { grounded: true });
+    expect(trooper.getAnimState()).toBe('jog');
+
+    trooper.updateVisual(0.016, pos, 0, 8.2, { grounded: true, sprinting: true });
+    expect(trooper.getAnimState()).toBe('sprint');
+
+    trooper.updateVisual(0.016, pos, 0, 0, { grounded: true, crouching: true });
+    expect(trooper.getAnimState()).toBe('crouch_idle');
+
+    trooper.updateVisual(0.016, pos, 0, 2.8, { grounded: true, crouching: true });
+    expect(trooper.getAnimState()).toBe('crouch_move');
+
+    trooper.updateVisual(0.016, pos, 0, 4.0, { grounded: false, velY: 5.0 });
+    expect(trooper.getAnimState()).toBe('jump');
+
+    trooper.triggerShoot();
+    expect(trooper.getShootKick()).toBe(1.0);
+    for (let i = 0; i < 40; i++) {
+      trooper.updateVisual(0.016, pos, 0, 0, { grounded: true });
+    }
+    expect(trooper.getShootKick()).toBe(0);
+
+    trooper.triggerDeath();
+    expect(trooper.getAnimState()).toBe('dead');
+    for (let i = 0; i < 40; i++) {
+      trooper.updateVisual(0.02, pos, 0, 0);
+    }
+    expect(trooper.getDeathProgress()).toBeCloseTo(1.0, 2);
+
+    trooper.resetAlive();
+    expect(trooper.getAnimState()).toBe('idle');
+    expect(trooper.getDeathProgress()).toBe(0);
+
+    trooper.dispose();
+    palette.dispose();
+    geom.dispose();
+  });
+
+  it('attaches blocky armor & colored brick weapon to skeletal rig and restores emissive after hit flash', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+    const mockAssets = {
+      cloneAnimatedCharacter: () => buildMockUalRig(),
+    } as unknown as AssetLibrary;
+
+    const trooper = new BlockCharacterMesh('blue', 'ak47', builder, palette, mockAssets);
+    expect(trooper.isUsingSkeletalRig()).toBe(true);
+
+    const head = trooper.root.getObjectByName('DEF-head');
+    const spine = trooper.root.getObjectByName('DEF-spine.003');
+    expect(head?.children.length).toBeGreaterThan(0);
+    expect(spine?.children.length).toBeGreaterThan(0);
+
+    const pos = { x: 0, y: 0, z: 0 };
+    const bodyMesh = trooper.root.children[0].children[0] as THREE.Mesh;
+    const bodyMat = bodyMesh.material as THREE.MeshStandardMaterial;
+    const origHex = bodyMat.emissive.getHex();
+    const origIntensity = bodyMat.emissiveIntensity;
+
+    // Hit-flash regression test (Bug #4): must restore original emissive, not wipe to 0.
+    trooper.triggerHitFlash(true);
+    expect(bodyMat.emissive.getHex()).toBe(0xffffff);
+    for (let i = 0; i < 12; i++) {
+      trooper.updateVisual(0.02, pos, 0, 0, { grounded: true });
+    }
+    expect(bodyMat.emissive.getHex()).toBe(origHex);
+    expect(bodyMat.emissiveIntensity).toBeCloseTo(origIntensity, 3);
+
+    // Cycle skeletal states including shoot, jump, crouch, weapon swap, and death.
+    trooper.setWeapon('block50Cal', builder);
+    trooper.triggerShoot();
+    expect(trooper.getShootKick()).toBe(1.0);
+    trooper.updateVisual(0.03, pos, 0, 8.0, { grounded: true, sprinting: true });
+    trooper.updateVisual(0.03, pos, 0, 3.0, { grounded: false, velY: 4.5 });
+    trooper.updateVisual(0.03, pos, 0, 1.5, { grounded: true, crouching: true });
+    trooper.triggerDeath();
+    for (let i = 0; i < 15; i++) {
+      trooper.updateVisual(0.03, pos, 0, 0);
+    }
+    expect(trooper.getAnimState()).toBe('dead');
+    expect(trooper.getDeathProgress()).toBeGreaterThan(0.5);
+
+    trooper.root.traverse((obj) => {
+      expect(Number.isFinite(obj.position.x)).toBe(true);
+      expect(Number.isFinite(obj.position.y)).toBe(true);
+      expect(Number.isFinite(obj.position.z)).toBe(true);
+    });
+
+    trooper.dispose();
+    palette.dispose();
+    geom.dispose();
+  });
+
+  it('keeps advancing dead remote player animation and triggers remote shoot recoil', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+    const bus = new EventBus();
+    const debris = new DebrisPhysics(geom, palette, bus);
+    const remotes = new RemoteCombatants(builder, palette);
+
+    remotes.pushSnapshot([makeSnapshot({ alive: true })], 'local', debris, 1000);
+    remotes.triggerShoot('remote_1');
+    expect(remotes.getAll()[0].mesh.getShootKick()).toBe(1.0);
+
+    remotes.pushSnapshot([makeSnapshot({ alive: false })], 'local', debris, 1100);
+    expect(remotes.getAll()[0].mesh.root.visible).toBe(true);
+
+    // Dead remote animation regression test (Bug #1).
+    for (let i = 0; i < 10; i++) {
+      remotes.update(0.03, 1200 + i * 30);
+    }
+    expect(remotes.getAll()[0].mesh.getAnimState()).toBe('dead');
+    expect(remotes.getAll()[0].mesh.getDeathProgress()).toBeGreaterThan(0.5);
+
+    remotes.clear();
+    debris.clear();
+    palette.dispose();
+    geom.dispose();
+  });
+
+  it('detects headshot and torso hits cleanly via raycastCharacter', () => {
+    const headHit = raycastCharacter(
+      new THREE.Vector3(0, 1.58, 4),
+      new THREE.Vector3(0, 0, -1),
+      20,
+      { x: 0, y: 0, z: 0 },
+      1.82,
+    );
+    expect(headHit.hit).toBe(true);
+    expect(headHit.headshot).toBe(true);
+
+    const bodyHit = raycastCharacter(
+      new THREE.Vector3(0, 1.0, 4),
+      new THREE.Vector3(0, 0, -1),
+      20,
+      { x: 0, y: 0, z: 0 },
+      1.82,
+    );
+    expect(bodyHit.hit).toBe(true);
+    expect(bodyHit.headshot).toBe(false);
+  });
+});

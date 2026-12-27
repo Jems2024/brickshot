@@ -93,7 +93,8 @@ export class RemoteCombatants {
       }
       entry.wasAlive = p.alive;
       entry.latest = p;
-      entry.mesh.root.visible = p.alive || Boolean(this.assets?.getUalCharacter());
+      entry.mesh.root.visible = true;
+      entry.mesh.setWeapon(p.weaponId, this.brickBuilder);
       entry.mesh.setEvolutionVisual(p.evolution);
 
       const last = entry.buffer[entry.buffer.length - 1];
@@ -118,7 +119,12 @@ export class RemoteCombatants {
     for (const entry of this.entries.values()) {
       entry.recentlyHitTimer = Math.max(0, entry.recentlyHitTimer - dt);
       const buf = entry.buffer;
-      if (!entry.latest.alive || buf.length === 0) continue;
+      if (!entry.latest.alive || buf.length === 0) {
+        if (!entry.latest.alive) {
+          entry.mesh.updateVisual(dt, entry.latest.pos, entry.latest.yaw, 0);
+        }
+        continue;
+      }
 
       const last = buf[buf.length - 1];
       if (renderTime >= last.time) {
@@ -128,7 +134,12 @@ export class RemoteCombatants {
         this.scratchPos.y = last.state.pos.y + last.state.vel.y * extSec;
         this.scratchPos.z = last.state.pos.z + last.state.vel.z * extSec;
         const speed = Math.hypot(last.state.vel.x, last.state.vel.z);
-        entry.mesh.updateVisual(dt, this.scratchPos, last.state.yaw, speed);
+        entry.mesh.updateVisual(dt, this.scratchPos, last.state.yaw, speed, {
+          grounded: last.state.grounded,
+          crouching: last.state.sliding || last.state.height < 1.5,
+          sprinting: last.state.sprinting,
+          velY: last.state.vel.y,
+        });
         continue;
       }
 
@@ -149,8 +160,17 @@ export class RemoteCombatants {
       this.scratchPos.z = older.state.pos.z + (newer.state.pos.z - older.state.pos.z) * t;
       const yaw = lerpAngle(older.state.yaw, newer.state.yaw, t);
       const speed = Math.hypot(newer.state.vel.x, newer.state.vel.z);
-      entry.mesh.updateVisual(dt, this.scratchPos, yaw, speed);
+      entry.mesh.updateVisual(dt, this.scratchPos, yaw, speed, {
+        grounded: newer.state.grounded,
+        crouching: newer.state.sliding || newer.state.height < 1.5,
+        sprinting: newer.state.sprinting,
+        velY: newer.state.vel.y,
+      });
     }
+  }
+
+  triggerShoot(id: string): void {
+    this.entries.get(id)?.mesh.triggerShoot();
   }
 
   getMuzzleWorldPos(id: string): THREE.Vector3 | null {
