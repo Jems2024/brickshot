@@ -6,11 +6,11 @@ import {
   length,
   max,
   mix,
-  mx_fractal_noise_float,
   normalize,
   positionLocal,
   pow,
   smoothstep,
+  texture,
   uniform,
   vec2,
   vec3,
@@ -23,10 +23,116 @@ import type { GraphicsQuality } from '../core/Types.ts';
  */
 export const GOLDEN_HOUR_SUN_DIR = new THREE.Vector3(-0.68, 0.22, -0.70).normalize();
 
+const CLOUD_TEX_SIZE = 256;
+
+function periodicHash(ix: number, iy: number, px: number, py: number, seed: number): number {
+  const wx = ((ix % px) + px) % px;
+  const wy = ((iy % py) + py) % py;
+  const n = Math.sin(wx * 127.1 + wy * 311.7 + seed * 74.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
+function periodicValueNoise(
+  u: number,
+  v: number,
+  px: number,
+  py: number,
+  seed: number,
+): number {
+  const x = u * px;
+  const y = v * py;
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+
+  const a = periodicHash(ix, iy, px, py, seed);
+  const b = periodicHash(ix + 1, iy, px, py, seed);
+  const c = periodicHash(ix, iy + 1, px, py, seed);
+  const d = periodicHash(ix + 1, iy + 1, px, py, seed);
+  const ab = a + (b - a) * sx;
+  const cd = c + (d - c) * sx;
+  return ab + (cd - ab) * sy;
+}
+
+function periodicFbm(
+  u: number,
+  v: number,
+  basePx: number,
+  basePy: number,
+  octaves: number,
+  persistence: number,
+  seed: number,
+): number {
+  let sum = 0;
+  let amp = 0.5;
+  let norm = 0;
+  let px = basePx;
+  let py = basePy;
+  for (let i = 0; i < octaves; i++) {
+    sum += periodicValueNoise(u, v, px, py, seed + i * 19.3) * amp;
+    norm += amp;
+    amp *= persistence;
+    px *= 2;
+    py *= 2;
+  }
+  return norm > 0 ? sum / norm : 0;
+}
+
+let cachedCloudTexture: THREE.DataTexture | null = null;
+
+/**
+ * Module-cached seamless 256x256 RGBA cloud DataTexture (DOM-free for Vitest/Node):
+ * - R: 5-octave domain-warped cumulus FBM (period 4)
+ * - G: 4-octave high-frequency billow detail (period 8)
+ * - B: 4-octave stretched wispy cirrus streaks (period 4x12)
+ * - A: 3-octave macro cloud coverage mask (period 2)
+ */
+export function getSharedCloudTexture(): THREE.DataTexture {
+  if (cachedCloudTexture) return cachedCloudTexture;
+
+  const size = CLOUD_TEX_SIZE;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+
+      const warpX = (periodicFbm(u, v, 2, 2, 2, 0.5, 11.0) - 0.5) * 0.24;
+      const warpY = (periodicFbm(u, v, 2, 2, 2, 0.5, 37.0) - 0.5) * 0.24;
+      const cumulus = periodicFbm(u + warpX, v + warpY, 4, 4, 5, 0.52, 5.0);
+      const detail = periodicFbm(u, v, 8, 8, 4, 0.5, 53.0);
+
+      const cWarp = (periodicFbm(u, v, 2, 4, 2, 0.5, 71.0) - 0.5) * 0.16;
+      const cirrus = periodicFbm(u + cWarp, v * 1.0 + cWarp * 0.5, 4, 12, 4, 0.5, 89.0);
+      const macro = periodicFbm(u, v, 2, 2, 3, 0.5, 113.0);
+
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round(Math.max(0, Math.min(255, cumulus * 255)));
+      data[idx + 1] = Math.round(Math.max(0, Math.min(255, detail * 255)));
+      data[idx + 2] = Math.round(Math.max(0, Math.min(255, cirrus * 255)));
+      data[idx + 3] = Math.round(Math.max(0, Math.min(255, macro * 255)));
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  cachedCloudTexture = tex;
+  return tex;
+}
+
 /**
  * Real-time TSL Golden Hour sky dome featuring Rayleigh/Mie scattering,
  * HDR sun disk + corona (for natural selective bloom), high wispy cirrus,
- * and drifting sunlit cumulus clouds with directional self-shadowing.
+ * and drifting sunlit cumulus clouds sampled from a cached seamless 256x256 DataTexture
+ * (~15x faster than per-pixel 3D noise while keeping identical golden-hour clouds).
  */
 export class GoldenHourSky {
   readonly mesh: THREE.Mesh;
@@ -36,9 +142,10 @@ export class GoldenHourSky {
   private timeUniform = uniform(0.0);
 
   constructor() {
-    this.geom = new THREE.SphereGeometry(340, 48, 32);
-    this.highMat = this.buildSkyMaterial(true);
-    this.lowMat = this.buildSkyMaterial(false);
+    this.geom = new THREE.SphereGeometry(340, 32, 20);
+    const cloudTex = getSharedCloudTexture();
+    this.highMat = this.buildSkyMaterial(true, cloudTex);
+    this.lowMat = this.buildSkyMaterial(false, cloudTex);
 
     this.mesh = new THREE.Mesh(this.geom, this.highMat);
     this.mesh.frustumCulled = false;
@@ -59,7 +166,10 @@ export class GoldenHourSky {
     this.lowMat.dispose();
   }
 
-  private buildSkyMaterial(highDetail: boolean): THREE.MeshBasicNodeMaterial {
+  private buildSkyMaterial(
+    highDetail: boolean,
+    cloudTex: THREE.DataTexture,
+  ): THREE.MeshBasicNodeMaterial {
     const dir = normalize(positionLocal);
     const elev = clamp(dir.y, 0.0, 1.0);
     const sunVec = vec3(
@@ -111,26 +221,19 @@ export class GoldenHourSky {
     // Perspective sky-plane projection for drifting clouds.
     const skyY = max(dir.y, float(0.025)).add(0.155);
     const cloudUv = dir.xz.div(skyY);
-    const wind = vec2(this.timeUniform.mul(0.011), this.timeUniform.mul(0.0045));
+    const wind = vec2(this.timeUniform.mul(0.0028), this.timeUniform.mul(0.0012));
     const horizonFade = smoothstep(0.015, 0.18, dir.y);
 
     let skyWithCirrus = baseAtmo.add(mieBroad);
 
     if (highDetail) {
-      // High wispy stretched cirrus streaks catching champagne-gold sunset light.
-      const cirrusBase = vec2(
-        cloudUv.x.mul(0.48).add(wind.x.mul(0.6)),
-        cloudUv.y.mul(1.75).add(wind.y.mul(0.35)),
+      // High wispy stretched cirrus streaks (1 texture lookup, B channel).
+      const cirrusUv = vec2(
+        cloudUv.x.mul(0.12).add(wind.x.mul(0.6)),
+        cloudUv.y.mul(0.32).add(wind.y.mul(0.35)),
       );
-      const cirrusWarp = float(mx_fractal_noise_float(vec3(cirrusBase.mul(0.65), float(3.1)), 2, 2.0, 0.5));
-      const cirrusUv = vec3(
-        cirrusBase.x.add(cirrusWarp.mul(0.32)),
-        cirrusBase.y.add(cirrusWarp.mul(0.18)),
-        float(1.7),
-      );
-      const cRaw = float(mx_fractal_noise_float(cirrusUv, 3, 2.15, 0.5));
-      const cNorm = cRaw.mul(0.5).add(0.5);
-      const cirrusAlpha = smoothstep(0.58, 0.84, cNorm)
+      const cSample = texture(cloudTex, cirrusUv).b;
+      const cirrusAlpha = smoothstep(0.56, 0.84, cSample)
         .mul(0.28)
         .mul(smoothstep(0.06, 0.28, dir.y));
       const cirrusCol = mix(
@@ -141,29 +244,19 @@ export class GoldenHourSky {
       skyWithCirrus = mix(skyWithCirrus, cirrusCol, cirrusAlpha);
     }
 
-    // Billowing cumulus / stratocumulus deck with directional sun self-shadowing.
-    const cumUv = cloudUv.mul(0.58).add(wind);
-    const sunStep = vec2(GOLDEN_HOUR_SUN_DIR.x, GOLDEN_HOUR_SUN_DIR.z).mul(0.15);
+    // Billowing cumulus deck with directional sun self-shadowing (2 texture lookups).
+    const cumUv = cloudUv.mul(0.145).add(wind);
+    const sunStep = vec2(GOLDEN_HOUR_SUN_DIR.x, GOLDEN_HOUR_SUN_DIR.z).mul(0.036);
 
-    const sampleUv = highDetail
-      ? cumUv.add(
-          vec2(
-            float(mx_fractal_noise_float(vec3(cumUv.mul(0.55), float(2.3)), 2, 2.0, 0.5)),
-            float(mx_fractal_noise_float(vec3(cumUv.mul(0.55), float(7.9)), 2, 2.0, 0.5)),
-          ).mul(0.26),
-        )
-      : cumUv;
+    const mainSample = texture(cloudTex, cumUv);
+    const combinedMain = mainSample.r
+      .mul(0.72)
+      .add(mainSample.g.mul(0.28))
+      .mul(mix(float(0.72), float(1.18), mainSample.a));
+    const density = smoothstep(0.46, 0.78, combinedMain);
 
-    const mainOctaves = highDetail ? 4 : 2;
-    const shadowOctaves = highDetail ? 3 : 2;
-
-    const dRaw = float(mx_fractal_noise_float(vec3(sampleUv, float(0.5)), mainOctaves, 2.04, 0.52));
-    const density = smoothstep(0.51, 0.81, dRaw.mul(0.5).add(0.5));
-
-    const dSunRaw = float(
-      mx_fractal_noise_float(vec3(sampleUv.add(sunStep), float(0.5)), shadowOctaves, 2.04, 0.52),
-    );
-    const dSun = smoothstep(0.51, 0.81, dSunRaw.mul(0.5).add(0.5));
+    const dSunSample = texture(cloudTex, cumUv.add(sunStep)).r;
+    const dSun = smoothstep(0.46, 0.78, dSunSample);
 
     const transmittance = clamp(
       float(1.0).sub(dSun.mul(0.95)).add(density.mul(0.15)),

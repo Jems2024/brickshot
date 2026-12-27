@@ -1996,7 +1996,8 @@ body,
 
 
 /* ==================== 4-PAGE CYBERPUNK GLASSMORPHIC MENU ==================== */
-.cm-shell {
+.cm-shell,
+.cm-modal-scrim {
   --cm-cyan: #00f0ff;
   --cm-cyan-soft: rgba(0, 240, 255, 0.22);
   --cm-cyan-glow: rgba(0, 240, 255, 0.45);
@@ -2006,6 +2007,9 @@ body,
   --cm-glass: rgba(14, 21, 31, 0.66);
   --cm-glass-deep: rgba(10, 15, 23, 0.78);
   --cm-line: rgba(200, 224, 242, 0.16);
+}
+
+.cm-shell {
 
   position: fixed;
   inset: 0;
@@ -2194,16 +2198,16 @@ body,
 }
 
 .cm-corners::before {
-  top: -1px;
-  left: -1px;
+  top: 0;
+  left: 0;
   border-right: none;
   border-bottom: none;
   border-top-left-radius: 10px;
 }
 
 .cm-corners::after {
-  bottom: -1px;
-  right: -1px;
+  bottom: 0;
+  right: 0;
   border-left: none;
   border-top: none;
   border-bottom-right-radius: 10px;
@@ -2233,6 +2237,9 @@ body,
   max-height: 100%;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 240, 255, 0.35) transparent;
 }
 
 .cm-mode-tabs {
@@ -2850,6 +2857,9 @@ body,
   max-height: 100%;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 240, 255, 0.35) transparent;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
 }
@@ -2966,6 +2976,9 @@ body,
   flex-direction: column;
   gap: 10px;
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 240, 255, 0.35) transparent;
 }
 
 .cm-set-title {
@@ -3114,6 +3127,9 @@ body,
   padding: 20px;
   background: rgba(6, 10, 17, 0.68);
   backdrop-filter: blur(12px);
+  color: #edf4fa;
+  font-family: var(--font);
+  pointer-events: auto;
   z-index: 50;
 }
 
@@ -3121,6 +3137,9 @@ body,
   width: min(460px, 100%);
   max-height: calc(100dvh - 24px);
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 240, 255, 0.35) transparent;
   touch-action: pan-y;
   padding: 22px;
   display: flex;
@@ -3132,6 +3151,9 @@ body,
   width: min(560px, 100%);
   max-height: calc(100dvh - 24px);
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 240, 255, 0.35) transparent;
   touch-action: pan-y;
   padding: 24px;
   display: flex;

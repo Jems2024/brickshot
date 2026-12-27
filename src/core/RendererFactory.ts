@@ -16,12 +16,12 @@ export function getTargetPixelRatio(mobile: boolean, quality?: GraphicsQuality):
     return Math.min(dpr, 1.0);
   }
   if (quality === 'low') {
-    return dpr >= 2.75 ? 1.25 : Math.min(dpr, 1.5);
+    return Math.min(dpr, 1.0);
   }
   if (quality === 'high') {
-    return Math.min(dpr, 1.65);
+    return Math.min(dpr, 1.25);
   }
-  return Math.min(dpr, 2.0);
+  return Math.min(dpr, 1.5);
 }
 
 export function resolveDefaultQuality(

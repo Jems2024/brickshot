@@ -9,8 +9,8 @@ import {
   normalView,
   positionViewDirection,
   pow,
-  reflector,
   smoothstep,
+  vec3,
 } from 'three/tsl';
 import type { AssetLibrary } from '../assets/AssetLibrary.ts';
 import type { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
@@ -36,7 +36,7 @@ interface PatrolDrone {
   bobAmp: number;
 }
 
-const MOTE_COUNT = 160;
+const MOTE_COUNT = 96;
 
 export class ArenaBuilder {
   readonly root = new THREE.Group();
@@ -279,7 +279,7 @@ export class ArenaBuilder {
       const cast = quality !== 'low';
       this.sunLight.castShadow = cast;
       if (cast) {
-        const targetSize = quality === 'ultra' ? 2048 : 1536;
+        const targetSize = quality === 'ultra' ? 1536 : 1024;
         if (this.sunLight.shadow.mapSize.width !== targetSize) {
           this.sunLight.shadow.mapSize.set(targetSize, targetSize);
           this.sunLight.shadow.map?.dispose();
@@ -424,7 +424,7 @@ export class ArenaBuilder {
       }
     }
 
-    if (this.moteMesh && this.moteMesh.visible) {
+    if (this.moteMesh && this.moteMesh.visible && (!focusPos || focusPos.y < 10.5)) {
       const fx = focusPos?.x ?? 0;
       const fz = focusPos?.z ?? 0;
       const halfSpan = 17;
@@ -609,7 +609,6 @@ export class ArenaBuilder {
     const size = halfSize * 2 + 2;
     let stdMat: THREE.MeshPhysicalNodeMaterial;
     let ultraMat: THREE.MeshPhysicalNodeMaterial;
-    let floorReflectorTarget: THREE.Object3D | null = null;
 
     if (typeof document !== 'undefined') {
       const res = 1024;
@@ -741,30 +740,29 @@ export class ArenaBuilder {
         envMapIntensity: 1.15,
       });
 
-      // Ultra floor blends real-time planar reflections strictly inside smooth wet puddles
-      // via `colorNode` (NOT `emissiveNode`!) so MRT selective bloom stays clean.
+      // Ultra floor uses zero-extra-pass TSL HDRI Fresnel wet-puddle shading
+      // via `colorNode` (NOT `emissiveNode`!) so MRT selective bloom stays clean
+      // and we avoid a full-scene planar reflector double-render every frame.
       ultraMat = new THREE.MeshPhysicalNodeMaterial({
         map: colorTex,
         roughnessMap: roughTex,
         normalMap: normalTex ?? undefined,
         normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: 0.94,
-        metalness: 0.12,
-        clearcoat: 0.38,
-        clearcoatRoughness: 0.24,
-        envMapIntensity: 1.15,
+        roughness: 0.92,
+        metalness: 0.14,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.06,
+        envMapIntensity: 1.65,
       });
-      const groundReflector = reflector({ resolutionScale: 0.45, bounces: false });
-      floorReflectorTarget = groundReflector.target;
       const puddleMask = smoothstep(float(0.52), float(0.12), materialRoughness);
       const fresnel = clamp(
-        pow(float(1.0).sub(abs(dot(normalView, positionViewDirection))), 2.4),
-        0.22,
+        pow(float(1.0).sub(abs(dot(normalView, positionViewDirection))), 2.6),
+        0.18,
         0.92,
       );
       ultraMat.colorNode = materialColor
-        .mul(float(1.0).sub(puddleMask.mul(0.32)))
-        .add(groundReflector.rgb.mul(puddleMask).mul(fresnel).mul(0.76));
+        .mul(float(1.0).sub(puddleMask.mul(0.28)))
+        .add(vec3(0.52, 0.34, 0.22).mul(puddleMask).mul(fresnel).mul(0.28));
     } else {
       stdMat = new THREE.MeshPhysicalNodeMaterial({
         color: 0x242f3e,
@@ -783,9 +781,6 @@ export class ArenaBuilder {
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), stdMat);
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
-    if (floorReflectorTarget) {
-      floor.add(floorReflectorTarget);
-    }
     this.floorMesh = floor;
     this.root.add(floor);
 
@@ -844,14 +839,14 @@ export class ArenaBuilder {
     const sun = new THREE.DirectionalLight(0xffb56b, 3.7);
     sun.position.copy(GOLDEN_HOUR_SUN_DIR).multiplyScalar(58);
     sun.castShadow = true;
-    sun.shadow.mapSize.width = 2048;
-    sun.shadow.mapSize.height = 2048;
+    sun.shadow.mapSize.width = 1536;
+    sun.shadow.mapSize.height = 1536;
     sun.shadow.camera.near = 8;
     sun.shadow.camera.far = 130;
-    sun.shadow.camera.left = -30;
-    sun.shadow.camera.right = 30;
-    sun.shadow.camera.top = 30;
-    sun.shadow.camera.bottom = -30;
+    sun.shadow.camera.left = -26;
+    sun.shadow.camera.right = 26;
+    sun.shadow.camera.top = 26;
+    sun.shadow.camera.bottom = -26;
     sun.shadow.radius = 2.6;
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.032;

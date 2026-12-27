@@ -479,7 +479,7 @@ export class GameEngine {
       this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     }
     if (this.vmKeyLight) {
-      this.vmKeyLight.castShadow = quality === 'ultra';
+      this.vmKeyLight.castShadow = false;
     }
     this.arenaBuilder.setQuality(quality);
     this.postFx?.setQuality(quality);

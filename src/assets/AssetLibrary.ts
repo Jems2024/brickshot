@@ -118,12 +118,15 @@ export function adaptModelToArtDirection(
   brushedMetalTex?: PbrTextureBundle | null,
   team?: TeamId,
   concreteTex?: PbrTextureBundle | null,
+  sharedMatCache?: Map<string, THREE.MeshStandardMaterial>,
 ): THREE.Material[] {
   const created: THREE.Material[] = [];
-  const matCache = new Map<string, THREE.MeshStandardMaterial>();
+  const matCache = sharedMatCache ?? new Map<string, THREE.MeshStandardMaterial>();
+  const keyPrefix = sharedMatCache ? `${role}:${team ?? ''}:` : '';
 
   const makeSlotMat = (slotKey: string): THREE.MeshStandardMaterial => {
-    const existing = matCache.get(slotKey);
+    const cacheKey = `${keyPrefix}${slotKey}`;
+    const existing = matCache.get(cacheKey);
     if (existing) return existing;
 
     let mat: THREE.MeshStandardMaterial;
@@ -182,7 +185,7 @@ export function adaptModelToArtDirection(
         metalness: 0.18,
       });
     }
-    matCache.set(slotKey, mat);
+    matCache.set(cacheKey, mat);
     created.push(mat);
     return mat;
   };
@@ -308,6 +311,7 @@ export class AssetLibrary {
   private weapons = new Map<WeaponId, THREE.Object3D>();
   private attachments = new Map<AttachmentKey, THREE.Object3D>();
   private props = new Map<PropKey, THREE.Object3D>();
+  private sharedPropMats = new Map<string, THREE.MeshStandardMaterial>();
   private ualCharacter: LoadedCharacterAsset | null = null;
   private kenneyCharacters = new Map<TeamId, LoadedCharacterAsset>();
   private ownedResources: { dispose: () => void }[] = [];
@@ -387,6 +391,7 @@ export class AssetLibrary {
       this.getPbrTexture('brushedMetal'),
       undefined,
       this.getPbrTexture('concreteWall'),
+      this.sharedPropMats,
     );
     return group;
   }
@@ -495,6 +500,8 @@ export class AssetLibrary {
   dispose(): void {
     for (const r of this.ownedResources) r.dispose();
     this.ownedResources.length = 0;
+    for (const m of this.sharedPropMats.values()) m.dispose();
+    this.sharedPropMats.clear();
     this.textures.clear();
     this.weapons.clear();
     this.attachments.clear();

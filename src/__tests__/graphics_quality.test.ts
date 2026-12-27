@@ -3,14 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { createBrickboxArena } from '../arena/ArenaBlueprint.ts';
 import { ArenaBuilder } from '../arena/ArenaBuilder.ts';
 import { CitySkylineBuilder } from '../arena/CitySkylineBuilder.ts';
-import { GOLDEN_HOUR_SUN_DIR, GoldenHourSky } from '../arena/GoldenHourSky.ts';
+import {
+  getSharedCloudTexture,
+  GOLDEN_HOUR_SUN_DIR,
+  GoldenHourSky,
+} from '../arena/GoldenHourSky.ts';
 import { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import {
   BrickGeometryFactory,
   createRoundedBoxGeometry,
 } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
-import { resolveDefaultQuality } from '../core/RendererFactory.ts';
+import { getTargetPixelRatio, resolveDefaultQuality } from '../core/RendererFactory.ts';
 import { BlockCharacterMesh } from '../entities/BlockCharacterMesh.ts';
 import {
   createCharacterState,
@@ -308,5 +312,68 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
       if (westClimber.pos.z >= -2.65 && westClimber.pos.y >= 3.25) break;
     }
     expect(westClimber.pos.y).toBeGreaterThanOrEqual(3.25);
+  });
+
+  it('optimizes PC DPR caps, seamless cached cloud texture, and disables microscopic stud shadow casting', () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { devicePixelRatio: 2 },
+    });
+    try {
+      expect(getTargetPixelRatio(false, 'low')).toBe(1.0);
+      expect(getTargetPixelRatio(false, 'high')).toBe(1.25);
+      expect(getTargetPixelRatio(false, 'ultra')).toBe(1.5);
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: prevWindow,
+      });
+    }
+
+    // Seamless cached 256x256 RGBA cloud texture with RepeatWrapping and finite byte values.
+    const cloudTex = getSharedCloudTexture();
+    expect(getSharedCloudTexture()).toBe(cloudTex);
+    expect(cloudTex.image.width).toBe(256);
+    expect(cloudTex.image.height).toBe(256);
+    expect(cloudTex.wrapS).toBe(THREE.RepeatWrapping);
+    expect(cloudTex.wrapT).toBe(THREE.RepeatWrapping);
+    const pixels = cloudTex.image.data as Uint8Array;
+    expect(pixels.length).toBe(256 * 256 * 4);
+    for (let i = 0; i < pixels.length; i += 257) {
+      expect(Number.isFinite(pixels[i])).toBe(true);
+    }
+
+    // Trooper studs & weapon instanced studs do not cast shadows while still receiving shadows.
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+
+    const wModel = builder.buildModel(WEAPON_BLUEPRINTS.brick8Rail.specs, WEAPON_BLUEPRINTS.brick8Rail.scale);
+    let weaponStudMeshes = 0;
+    wModel.root.traverse((obj) => {
+      const inst = obj as THREE.InstancedMesh;
+      if (inst.isInstancedMesh) {
+        weaponStudMeshes++;
+        expect(inst.castShadow).toBe(false);
+        expect(inst.receiveShadow).toBe(true);
+      }
+    });
+    expect(weaponStudMeshes).toBeGreaterThan(0);
+
+    const trooper = new BlockCharacterMesh('blue', 'snap9', builder, palette);
+    let trooperStudMeshes = 0;
+    trooper.root.traverse((obj) => {
+      if (obj.name === 'trooper_studs') {
+        trooperStudMeshes++;
+        expect(obj.castShadow).toBe(false);
+        expect(obj.receiveShadow).toBe(true);
+      }
+    });
+    expect(trooperStudMeshes).toBeGreaterThan(0);
+
+    trooper.dispose();
+    palette.dispose();
+    geom.dispose();
   });
 });

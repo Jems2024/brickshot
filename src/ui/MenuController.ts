@@ -1199,10 +1199,12 @@ export class MenuController {
       </div>
     `;
 
-    this.root.querySelector('#btn-rematch')?.addEventListener('click', () =>
-      this.cbs.onStart({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair }),
-    );
+    this.root.querySelector('#btn-rematch')?.addEventListener('click', () => {
+      this.cbs.onUiClick?.(true);
+      this.cbs.onStart({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair });
+    });
     this.root.querySelector('#btn-home')?.addEventListener('click', () => {
+      this.cbs.onUiClick?.();
       this.cbs.onLeaveToMenu();
       this.page = 'play';
       this.cbs.onPageChange?.('play');

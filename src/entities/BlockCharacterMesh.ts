@@ -165,7 +165,7 @@ class StudCollector {
     let count = 0;
     for (const [mat, mats] of this.entries.entries()) {
       const inst = new THREE.InstancedMesh(geom, mat, mats.length);
-      inst.castShadow = true;
+      inst.castShadow = false;
       inst.receiveShadow = true;
       inst.name = 'trooper_studs';
       for (let i = 0; i < mats.length; i++) {

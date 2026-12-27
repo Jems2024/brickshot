@@ -57,6 +57,8 @@ export class HudController {
   private lastFeedKey = '';
   private lastSlotsKey = '';
   private lastBoardKey = '';
+  private lastRadarDrawMs = 0;
+  private radarFovGrad: CanvasGradient | null = null;
   private lastHitmarkerTimer = 0;
   private hitmarkerPeakDuration = 0.17;
   private showFps = true;
@@ -515,7 +517,11 @@ export class HudController {
         .join('');
     }
 
-    this.drawRadar(s);
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastRadarDrawMs >= 50) {
+      this.lastRadarDrawMs = nowMs;
+      this.drawRadar(s);
+    }
   }
 
   private drawRadar(s: HudState): void {
@@ -541,10 +547,13 @@ export class HudController {
     ctx.arc(cx, cy, size * 0.44, 0, Math.PI * 2);
     ctx.stroke();
 
-    const fovGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, size * 0.44);
-    fovGrad.addColorStop(0, 'rgba(92, 162, 180, 0.18)');
-    fovGrad.addColorStop(1, 'rgba(92, 162, 180, 0.01)');
-    ctx.fillStyle = fovGrad;
+    if (!this.radarFovGrad) {
+      const fovGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, size * 0.44);
+      fovGrad.addColorStop(0, 'rgba(92, 162, 180, 0.18)');
+      fovGrad.addColorStop(1, 'rgba(92, 162, 180, 0.01)');
+      this.radarFovGrad = fovGrad;
+    }
+    ctx.fillStyle = this.radarFovGrad;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.arc(cx, cy, size * 0.44, -Math.PI / 2 - 0.56, -Math.PI / 2 + 0.56);

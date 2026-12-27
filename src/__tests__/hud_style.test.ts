@@ -54,4 +54,10 @@ describe('Paso 3.6 Minimalist Golden Hour HUD & Mobile Layout Integrity', () => 
       expect(hudTs, `HudController.ts must preserve #${id}`).toContain(id);
     }
   });
+
+  it('keeps pause and match-summary modals clickable with pointer-events: auto', () => {
+    const scrimMatch = css.match(/\/\* Pause & Summary Modals \*\/[\s\S]*?\.cm-modal-scrim\s*\{([^}]*)\}/);
+    expect(scrimMatch, 'styles.css must define .cm-modal-scrim').not.toBeNull();
+    expect(scrimMatch![1]).toContain('pointer-events: auto');
+  });
 });

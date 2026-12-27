@@ -106,9 +106,10 @@ export class PostFXPipeline {
           pipeline.outputNode = vec4(combinedRgb.mul(vig), 1.0);
         }
       } else {
-        // Ultra: dual-pass GTAO with bilateral edge-preserving blur + selective emissive bloom.
+        // Ultra: half-res 8-sample world GTAO with bilateral edge-preserving blur + selective emissive bloom.
+        // Viewmodel skips GTAO/normal MRT since PlasticPalette already applies per-material TSL cavity AO.
         worldPass.setMRT(mrt({ output, normal: normalView, emissive }));
-        vmPass.setMRT(mrt({ output, normal: normalView, emissive }));
+        vmPass.setMRT(mrt({ output, emissive }));
 
         const wc = worldPass.getTextureNode('output');
         const we = worldPass.getTextureNode('emissive');
@@ -120,33 +121,19 @@ export class PostFXPipeline {
           worldPass.getTextureNode('normal'),
           this.camera,
         );
-        worldAo.resolutionScale = 0.65;
+        worldAo.resolutionScale = 0.5;
         worldAo.radius.value = 0.45;
         worldAo.thickness.value = 0.85;
         worldAo.scale.value = 1.25;
-        worldAo.samples.value = 16;
-        const worldAoBlur = bilateralBlur(worldAo.getTextureNode(), undefined, 3, 0.12);
-        const worldAoFac = clamp(worldAoBlur.r, 0.26, 1.0);
-
-        const vmAo = ao(
-          vmPass.getTextureNode('depth'),
-          vmPass.getTextureNode('normal'),
-          this.vmCamera,
-        );
-        vmAo.resolutionScale = 0.65;
-        vmAo.radius.value = 0.048;
-        vmAo.thickness.value = 0.08;
-        vmAo.scale.value = 1.38;
-        vmAo.samples.value = 16;
-        const vmAoBlur = bilateralBlur(vmAo.getTextureNode(), undefined, 3, 0.12);
-        const vmAoFac = clamp(vmAoBlur.r, 0.3, 1.0);
+        worldAo.samples.value = 8;
+        const worldAoBlur = bilateralBlur(worldAo.getTextureNode(), undefined, 2, 0.14);
+        const worldAoFac = clamp(worldAoBlur.r, 0.28, 1.0);
 
         // Preserve self-illuminated emissive regions from AO darkening.
         const worldShaded = wc.rgb.sub(we.rgb).mul(worldAoFac).add(we.rgb);
-        const vmShaded = vc.rgb.sub(ve.rgb).mul(vmAoFac).add(ve.rgb);
 
         const invA = float(1.0).sub(clamp(vc.a, 0.0, 1.0));
-        const combinedRgb = worldShaded.mul(invA).add(vmShaded);
+        const combinedRgb = worldShaded.mul(invA).add(vc.rgb);
         const combinedEmissive = we.rgb.mul(invA).add(ve.rgb);
         const vig = mix(
           float(0.89),

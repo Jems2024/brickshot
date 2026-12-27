@@ -264,7 +264,7 @@ export class BrickBuilder {
     for (const bucket of studBuckets.values()) {
       const mat = this.palette.get(bucket.color);
       const inst = new THREE.InstancedMesh(studGeom, mat, bucket.mats.length);
-      inst.castShadow = true;
+      inst.castShadow = false;
       inst.receiveShadow = true;
       for (let i = 0; i < bucket.mats.length; i++) {
         inst.setMatrixAt(i, bucket.mats[i]);
