@@ -102,6 +102,7 @@ export class ArenaBuilder {
     const beveledGeom = this.geomFactory.getBeveledArenaBoxGeometry();
     const flatBoxGeom = new THREE.BoxGeometry(1, 1, 1);
     const studGeom = this.geomFactory.getStudGeometry();
+    this.ownedResources.push(flatBoxGeom);
 
     for (const [colorName, blocks] of buckets.entries()) {
       const mat = this.palette.get(colorName);
@@ -153,11 +154,11 @@ export class ArenaBuilder {
       }
     }
 
-    // Gunmetal tactical louver/vent panels on cover blocks.
+    // Brushed-graphite tactical louver/vent panels on cover blocks.
     if (blueprint.ventPanels.length > 0) {
       const ventMesh = new THREE.InstancedMesh(
         flatBoxGeom,
-        this.palette.get('gunmetal'),
+        this.palette.get('adGraphite'),
         blueprint.ventPanels.length,
       );
       ventMesh.castShadow = false;
@@ -207,11 +208,12 @@ export class ArenaBuilder {
     this.addDrones();
     this.addDustMotes();
 
-    // Destructible composite-brick cover barricades.
+    // Destructible composite-brick cover barricades (satin-matte architectural blend).
     const dBlocks = blueprint.destructibleBlocks;
     if (dBlocks.length > 0) {
       const unitGeom = this.geomFactory.getUnitBrickWithStudGeometry();
-      const dMat = this.palette.createInstancedBase(0.28, 0.72);
+      const dMat = this.palette.createInstancedBase(0.62, 0.14);
+      this.ownedResources.push(dMat);
       const dMesh = new THREE.InstancedMesh(unitGeom, dMat, dBlocks.length);
       dMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       dMesh.castShadow = true;
@@ -308,8 +310,8 @@ export class ArenaBuilder {
         mat.map = floorTex.map;
         mat.roughnessMap = floorTex.roughnessMap;
         mat.normalMap = floorTex.normalMap;
-        mat.normalScale.set(0.42, 0.42);
-        mat.color.setHex(0x88847c);
+        mat.normalScale.set(0.45, 0.45);
+        mat.color.setHex(0x9c958b);
         mat.needsUpdate = true;
       }
     }
@@ -332,24 +334,25 @@ export class ArenaBuilder {
       this.propRoot.add(prop);
     };
 
-    // Kenney Blaster Kit tactical crates (curated & clean, NW corner showcases art direction).
+    // Kenney Blaster Kit tactical crates (curated, grounded & symmetrical lanes).
     place('crateWide', 1.45, -8.8, 0, 14.2, 0.25);
     place('crateSmall', 0.92, -8.5, 0.42, 14.1, -0.18);
     place('crateMedium', 1.15, 8.8, 0, -14.2, Math.PI - 0.2);
     place('crateSmall', 0.9, 8.6, 0.4, -14.1, 0.45);
     place('crateMedium', 1.15, -2.9, 2.75, 1.8, 0.12);
     place('crateSmall', 0.85, 2.8, 2.75, -1.8, -0.35);
-    place('crateWide', 1.4, 15.6, 0, 8.6, Math.PI * 0.5);
+    place('crateWide', 1.4, 14.6, 0, 9.8, Math.PI * 0.5);
     place('crateMedium', 1.18, -14.6, 0, -9.8, 0.14);
     place('crateSmall', 0.78, -14.55, 0.34, -9.85, -0.26);
 
-    // Quaternius Cyberpunk tactical props (AC units, field terminal, antennas).
+    // Quaternius Cyberpunk tactical props (grounded AC units, corner terminals, antennas).
     place('ac', 1.05, -5.5, 0.85, 11.4, Math.PI);
     place('ac', 1.05, 5.5, 0.85, -11.4, 0);
-    place('acStacked', 1.35, 11.0, 0, 7.2, -Math.PI * 0.5);
-    place('acStacked', 1.22, -10.94, 0.72, -7.8, Math.PI * 0.5);
+    place('acStacked', 1.35, 10.85, 0, 7.8, -Math.PI * 0.5);
+    place('acStacked', 1.22, -10.85, 0, -7.8, Math.PI * 0.5);
     place('computer', 1.12, -6.2, 0, -13.1, Math.PI * 0.25);
-    place('computer', 1.15, 0, 2.75, 0, 0);
+    place('computer', 1.12, 6.2, 0, 13.1, -Math.PI * 0.75);
+    place('computer', 1.15, -3.3, 2.75, -1.75, Math.PI * 0.25);
     place('antenna', 3.8, -18.2, 5.95, -16.8, 0.4);
     place('antenna', 3.4, 18.8, 5.95, 16.5, -0.4);
 
@@ -721,10 +724,10 @@ export class ArenaBuilder {
         normalMap: normalTex ?? undefined,
         normalScale: new THREE.Vector2(0.55, 0.55),
         roughness: 0.94,
-        metalness: 0.28,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.05,
-        envMapIntensity: 1.9,
+        metalness: 0.12,
+        clearcoat: 0.38,
+        clearcoatRoughness: 0.24,
+        envMapIntensity: 1.15,
       });
 
       // Ultra floor blends real-time planar reflections strictly inside smooth wet puddles
@@ -735,10 +738,10 @@ export class ArenaBuilder {
         normalMap: normalTex ?? undefined,
         normalScale: new THREE.Vector2(0.55, 0.55),
         roughness: 0.94,
-        metalness: 0.28,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.05,
-        envMapIntensity: 1.9,
+        metalness: 0.12,
+        clearcoat: 0.38,
+        clearcoatRoughness: 0.24,
+        envMapIntensity: 1.15,
       });
       const groundReflector = reflector({ resolutionScale: 0.45, bounces: false });
       floorReflectorTarget = groundReflector.target;
@@ -815,6 +818,7 @@ export class ArenaBuilder {
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
     const mat = new THREE.LineBasicMaterial({ color: 0x151b26, transparent: true, opacity: 0.85 });
+    this.ownedResources.push(geom, mat);
     this.root.add(new THREE.LineSegments(geom, mat));
   }
 

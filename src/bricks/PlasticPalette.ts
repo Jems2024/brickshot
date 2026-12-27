@@ -419,7 +419,7 @@ export class PlasticPalette {
       mat = new THREE.MeshPhysicalNodeMaterial({
         color: hex,
         emissive: hex,
-        emissiveIntensity: 0.92,
+        emissiveIntensity: 0.78,
         roughness: 0.26,
         metalness: 0.22,
         clearcoat: 0.45,
@@ -429,12 +429,13 @@ export class PlasticPalette {
       mat = new THREE.MeshPhysicalNodeMaterial({
         color: hex,
         transparent: true,
-        opacity: 0.74,
-        roughness: 0.09,
-        metalness: 0.22,
+        opacity: 0.56,
+        roughness: 0.08,
+        metalness: 0.28,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.04,
-        envMapIntensity: 1.65,
+        clearcoatRoughness: 0.03,
+        depthWrite: false,
+        envMapIntensity: 1.85,
       });
     } else if (name === 'neonCyan' || name === 'neonOrange' || name === 'neonMagenta') {
       mat = new THREE.MeshPhysicalNodeMaterial({
@@ -609,14 +610,29 @@ export class PlasticPalette {
     concreteWall?: PbrTextureBundle | null;
     brushedMetal?: PbrTextureBundle | null;
   }): void {
+    const configureRepeat = (bundle: PbrTextureBundle | null | undefined, repeat: number): void => {
+      if (!bundle) return;
+      for (const tex of [bundle.map, bundle.roughnessMap, bundle.normalMap]) {
+        tex.repeat.set(repeat, repeat);
+      }
+    };
+    configureRepeat(pbr.concreteWall, 2);
+    configureRepeat(pbr.brushedMetal, 2);
+
     const applySet = (
       names: PlasticColorName[],
       bundle: PbrTextureBundle | null | undefined,
       normalStrength: number,
+      albedoTints?: Partial<Record<PlasticColorName, number>>,
     ): void => {
       if (!bundle) return;
       for (const name of names) {
         const mat = this.get(name);
+        const tint = albedoTints?.[name];
+        if (tint !== undefined) {
+          mat.map = bundle.map;
+          mat.color.setHex(tint);
+        }
         mat.roughnessMap = bundle.roughnessMap;
         mat.normalMap = bundle.normalMap;
         mat.normalScale.set(normalStrength, normalStrength);
@@ -624,9 +640,15 @@ export class PlasticPalette {
       }
     };
     applySet(['slate', 'sand'], pbr.concreteWall, 0.42);
-    applySet(['adConcrete', 'adConcreteDark', 'adSand'], pbr.concreteWall, 0.48);
+    applySet(['adConcrete', 'adConcreteDark', 'adSand'], pbr.concreteWall, 0.48, {
+      adConcrete: 0xc8c2b8,
+      adConcreteDark: 0x7a7b77,
+      adSand: 0xdcccb2,
+    });
     applySet(['gunmetal', 'darkGray', 'silver'], pbr.brushedMetal, 0.36);
-    applySet(['adGraphite'], pbr.brushedMetal, 0.34);
+    applySet(['adGraphite'], pbr.brushedMetal, 0.34, {
+      adGraphite: 0x5a6270,
+    });
   }
 
   dispose(): void {

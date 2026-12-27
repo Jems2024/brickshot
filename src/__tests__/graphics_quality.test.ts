@@ -151,13 +151,13 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
     geom.dispose();
   });
 
-  it('enforces Paso 3.0 Golden Hour 10-15 deg sun and NW corner desaturated art-direction palette', () => {
+  it('enforces Paso 3.4 full-arena desaturated art-direction palette with zero magenta/neon strips', () => {
     const sunElevDeg = (Math.asin(GOLDEN_HOUR_SUN_DIR.y) * 180) / Math.PI;
     expect(sunElevDeg).toBeGreaterThanOrEqual(10);
     expect(sunElevDeg).toBeLessThanOrEqual(15);
 
     const palette = new PlasticPalette();
-    const adNames = [
+    const adNames = new Set([
       'adGraphite',
       'adConcrete',
       'adConcreteDark',
@@ -165,22 +165,33 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
       'adAmber',
       'adCyanMuted',
       'adGlass',
-    ] as const;
+    ] as const);
     for (const name of adNames) {
       const m = palette.get(name);
       expect(m.isMeshPhysicalNodeMaterial).toBe(true);
     }
-    expect(palette.get('adCyanMuted').emissiveIntensity).toBeLessThanOrEqual(1.2);
+    expect(palette.get('adCyanMuted').emissiveIntensity).toBeLessThanOrEqual(0.9);
+    expect(palette.get('adGlass').depthWrite).toBe(false);
     palette.dispose();
 
     const bp = createBrickboxArena();
-    const nwMagenta = bp.neonStrips.filter(
-      (s) => s.x < -2 && s.z < -2 && s.color === 'neonMagenta',
+    const bannedStrips = bp.neonStrips.filter(
+      (s) => s.color === 'neonMagenta' || s.color === 'neonCyan' || s.color === 'neonOrange',
     );
-    expect(nwMagenta.length).toBe(0);
-    const nwArtStrips = bp.neonStrips.filter(
-      (s) => s.x < -2 && s.z < -2 && (s.color === 'adCyanMuted' || s.color === 'adAmber'),
-    );
-    expect(nwArtStrips.length).toBeGreaterThanOrEqual(3);
+    expect(bannedStrips.length).toBe(0);
+
+    const cyanStrips = bp.neonStrips.filter((s) => s.color === 'adCyanMuted');
+    const amberStrips = bp.neonStrips.filter((s) => s.color === 'adAmber');
+    expect(amberStrips.length).toBeGreaterThanOrEqual(12);
+    expect(cyanStrips.length).toBeLessThanOrEqual(Math.floor(bp.neonStrips.length * 0.5));
+
+    for (const b of bp.staticBlocks) {
+      expect(adNames.has(b.color as never), `staticBlock color ${b.color}`).toBe(true);
+    }
+    for (const d of bp.destructibleBlocks) {
+      expect(adNames.has(d.color as never), `destructibleBlock color ${d.color}`).toBe(true);
+    }
+    expect(bp.destructibleBlocks.length).toBeGreaterThanOrEqual(70);
+    expect(bp.staticBlocks.filter((b) => !b.decorOnly).length).toBeGreaterThanOrEqual(30);
   });
 });

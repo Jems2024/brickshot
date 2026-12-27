@@ -142,108 +142,116 @@ export function createBrickboxArena(): ArenaBlueprint {
     }
   };
 
-  // --- Giant tactical perimeter walls (Red South +Z, Blue North -Z) ---
+  // --- Giant tactical perimeter walls (exact colliders preserved for multiplayer parity) ---
   const wallH = 5.4;
-  add(0, 0, half + 0.8, half * 2 + 3.2, wallH, 1.6, 'slate', true);
-  add(0, 0, -half - 0.8, half * 2 + 3.2, wallH, 1.6, 'slate', true);
-  add(half + 0.8, 0, 0, 1.6, wallH, half * 2 + 1.6, 'gunmetal', true);
-  add(-half - 0.8, 0, 0, 1.6, wallH, half * 2 + 1.6, 'gunmetal', true);
+  add(0, 0, half + 0.8, half * 2 + 3.2, wallH, 1.6, 'adConcreteDark', true);
+  add(0, 0, -half - 0.8, half * 2 + 3.2, wallH, 1.6, 'adConcreteDark', true);
+  add(half + 0.8, 0, 0, 1.6, wallH, half * 2 + 1.6, 'adConcreteDark', true);
+  add(-half - 0.8, 0, 0, 1.6, wallH, half * 2 + 1.6, 'adConcreteDark', true);
 
-  // Colored structural parapet caps & glowing neon horizon bands.
-  add(0, wallH, half + 0.8, half * 2 + 3.2, 0.55, 1.8, 'red');
-  add(0, wallH, -half - 0.8, half * 2 + 3.2, 0.55, 1.8, 'darkBlue');
-  add(half + 0.8, wallH, 0, 1.8, 0.55, half * 2 + 1.6, 'darkGreen');
-  add(-half - 0.8, wallH, 0, 1.8, 0.55, half * 2 + 1.6, 'orange');
+  // Unified architectural sandstone parapet caps framing the skyline.
+  add(0, wallH, half + 0.8, half * 2 + 3.2, 0.55, 1.8, 'adSand');
+  add(0, wallH, -half - 0.8, half * 2 + 3.2, 0.55, 1.8, 'adSand');
+  add(half + 0.8, wallH, 0, 1.8, 0.55, half * 2 + 1.6, 'adSand');
+  add(-half - 0.8, wallH, 0, 1.8, 0.55, half * 2 + 1.6, 'adSand');
 
-  addNeon(0, wallH - 0.15, half - 0.02, half * 2 - 2, 0.12, 0.1, 'neonOrange');
-  addNeon(0, wallH - 0.15, -half + 0.02, half * 2 - 2, 0.12, 0.1, 'neonCyan');
-  addNeon(half - 0.02, wallH - 0.15, 0, 0.1, 0.12, half * 2 - 2, 'neonCyan');
-  addNeon(-half + 0.02, wallH - 0.15, 0, 0.1, 0.12, half * 2 - 2, 'neonOrange');
+  // Brushed-graphite architectural pilasters along all 4 perimeter walls (decorOnly).
+  const pilasterCoords = [-15.6, -9.8, -4.2, 4.2, 9.8, 15.6];
+  for (const p of pilasterCoords) {
+    add(p, 0, -18.78, 0.72, 5.45, 0.36, 'adGraphite', false, true);
+    add(p, 0, 18.78, 0.72, 5.45, 0.36, 'adGraphite', false, true);
+    add(-18.78, 0, p, 0.36, 5.45, 0.72, 'adGraphite', false, true);
+    add(18.78, 0, p, 0.36, 5.45, 0.72, 'adGraphite', false, true);
+  }
 
-  addNeon(0, 0.2, half - 0.02, half * 2 - 4, 0.09, 0.1, 'neonOrange');
-  addNeon(0, 0.2, -half + 0.02, half * 2 - 4, 0.09, 0.1, 'neonCyan');
-  addNeon(half - 0.02, 0.2, 0, 0.1, 0.09, half * 2 - 4, 'neonMagenta');
-  addNeon(-half + 0.02, 0.2, 0, 0.1, 0.09, half * 2 - 4, 'neonMagenta');
+  // Smoked architectural glass parapet panels along all 4 corners (decorOnly).
+  const glassOffset = 18.9;
+  for (const sx of [-1, 1]) {
+    add(sx * 12.7, 5.96, -glassOffset, 5.2, 0.82, 0.14, 'adGlass', false, true);
+    add(sx * 7.0, 5.96, -glassOffset, 5.0, 0.82, 0.14, 'adGlass', false, true);
+    add(sx * 12.7, 5.96, glassOffset, 5.2, 0.82, 0.14, 'adGlass', false, true);
+    add(sx * 7.0, 5.96, glassOffset, 5.0, 0.82, 0.14, 'adGlass', false, true);
+  }
+  for (const sz of [-1, 1]) {
+    add(-glassOffset, 5.96, sz * 12.7, 0.14, 0.82, 5.2, 'adGlass', false, true);
+    add(-glassOffset, 5.96, sz * 7.0, 0.14, 0.82, 5.0, 'adGlass', false, true);
+    add(glassOffset, 5.96, sz * 12.7, 0.14, 0.82, 5.2, 'adGlass', false, true);
+    add(glassOffset, 5.96, sz * 7.0, 0.14, 0.82, 5.0, 'adGlass', false, true);
+  }
 
-  // --- Baseplate spawn zone subtle team trim pads (decorOnly) ---
-  add(0, -0.02, 13.5, 22, 0.06, 9.5, 'slate', false, true);
-  add(0, -0.02, -13.5, 22, 0.06, 9.5, 'slate', false, true);
-  add(0, -0.01, 0, 10, 0.06, 10, 'gunmetal', false, true);
-  addNeon(0, 0.03, 8.7, 22, 0.04, 0.14, 'neonOrange');
-  addNeon(0, 0.03, -8.7, 22, 0.04, 0.14, 'neonCyan');
-  addNeon(5.0, 0.03, 0, 0.14, 0.04, 10, 'neonCyan');
-  addNeon(-5.0, 0.03, 0, 0.14, 0.04, 10, 'neonOrange');
+  // Restrained upper rim accent inlays (zero magenta / zero floor baseboard neon).
+  addNeon(0, wallH - 0.04, half - 0.02, 16, 0.06, 0.06, 'adAmber');
+  addNeon(-half + 0.02, wallH - 0.04, 0, 0.06, 0.06, 16, 'adAmber');
+  addNeon(0, wallH - 0.04, -half + 0.02, 16, 0.06, 0.06, 'adCyanMuted');
+  addNeon(half - 0.02, wallH - 0.04, 0, 0.06, 0.06, 16, 'adAmber');
 
-  // --- Central 2-Story Cyber Fort ("The Stack") ---
-  add(-3.6, 0, -2.6, 1.6, 2.2, 1.6, 'orange');
-  add(3.6, 0, -2.6, 1.6, 2.2, 1.6, 'orange');
-  add(-3.6, 0, 2.6, 1.6, 2.2, 1.6, 'yellow');
-  add(3.6, 0, 2.6, 1.6, 2.2, 1.6, 'yellow');
+  // --- Full-arena architectural floor zoning slabs & sandstone curbs (decorOnly) ---
+  add(0, -0.015, 13.8, 26, 0.05, 8.8, 'adConcreteDark', false, true);
+  add(0, -0.015, -13.8, 26, 0.05, 8.8, 'adConcreteDark', false, true);
+  add(0, -0.01, 0, 11.4, 0.05, 10.6, 'adConcreteDark', false, true);
+  add(0, 0.018, 9.4, 26.2, 0.045, 0.22, 'adSand', false, true);
+  add(0, 0.018, -9.4, 26.2, 0.045, 0.22, 'adSand', false, true);
+  add(0, 0.018, 5.3, 11.6, 0.045, 0.22, 'adSand', false, true);
+  add(0, 0.018, -5.3, 11.6, 0.045, 0.22, 'adSand', false, true);
+  add(5.7, 0.018, 0, 0.22, 0.045, 10.6, 'adSand', false, true);
+  add(-5.7, 0.018, 0, 0.22, 0.045, 10.6, 'adSand', false, true);
+  addNeon(0, 0.042, 9.25, 22, 0.025, 0.07, 'adAmber');
+  addNeon(0, 0.042, -9.25, 22, 0.025, 0.07, 'adCyanMuted');
 
-  // Glowing pillar strips.
-  addNeon(-3.6, 1.1, -1.78, 0.12, 1.6, 0.08, 'neonOrange');
-  addNeon(3.6, 1.1, -1.78, 0.12, 1.6, 0.08, 'neonOrange');
-  addNeon(-3.6, 1.1, 1.78, 0.12, 1.6, 0.08, 'neonCyan');
-  addNeon(3.6, 1.1, 1.78, 0.12, 1.6, 0.08, 'neonCyan');
+  // --- Central 2-Story Architectural Fort ("The Stack") ---
+  const stackCols: [number, number][] = [
+    [-3.6, -2.6],
+    [3.6, -2.6],
+    [-3.6, 2.6],
+    [3.6, 2.6],
+  ];
+  for (const [cx, cz] of stackCols) {
+    add(cx, 0, cz, 1.6, 2.2, 1.6, 'adGraphite');
+    add(cx, 0, cz, 1.76, 0.32, 1.76, 'adConcrete', false, true);
+    add(cx, 2.04, cz, 1.74, 0.16, 1.74, 'adSand', false, true);
+  }
 
-  // Upper deck slab (y = 2.2..2.75).
-  add(0, 2.2, 0, 9.0, 0.55, 7.0, 'slate', true);
-  addNeon(0, 2.48, 3.52, 8.8, 0.1, 0.09, 'neonOrange');
-  addNeon(0, 2.48, -3.52, 8.8, 0.1, 0.09, 'neonCyan');
-  addNeon(4.52, 2.48, 0, 0.09, 0.1, 6.8, 'neonCyan');
-  addNeon(-4.52, 2.48, 0, 0.09, 0.1, 6.8, 'neonOrange');
+  // Thin vertical column accent lines (warm amber South, muted cyan North).
+  addNeon(-3.6, 0.65, -1.78, 0.06, 1.3, 0.05, 'adCyanMuted');
+  addNeon(3.6, 0.65, -1.78, 0.06, 1.3, 0.05, 'adCyanMuted');
+  addNeon(-3.6, 0.65, 1.78, 0.06, 1.3, 0.05, 'adAmber');
+  addNeon(3.6, 0.65, 1.78, 0.06, 1.3, 0.05, 'adAmber');
 
-  // Stepped composite ramps on East (+X) and West (-X).
+  // Upper deck slab (exact collider y = 2.2..2.75) + graphite fascia frame (decorOnly).
+  add(0, 2.2, 0, 9.0, 0.55, 7.0, 'adConcrete', true);
+  add(0, 2.2, 3.5, 9.14, 0.18, 0.14, 'adGraphite', false, true);
+  add(0, 2.2, -3.5, 9.14, 0.18, 0.14, 'adGraphite', false, true);
+  add(4.5, 2.2, 0, 0.14, 0.18, 7.14, 'adGraphite', false, true);
+  add(-4.5, 2.2, 0, 0.14, 0.18, 7.14, 'adGraphite', false, true);
+  addNeon(0, 2.48, 3.54, 8.6, 0.05, 0.06, 'adAmber');
+  addNeon(0, 2.48, -3.54, 8.6, 0.05, 0.06, 'adCyanMuted');
+
+  // Stepped composite ramps on East (+X) and West (-X) with sandstone stair nosings.
   const stepCount = 5;
   for (let i = 0; i < stepCount; i++) {
     const stepH = 0.55 * (i + 1);
     const sx = 4.5 + (stepCount - i) * 1.1;
-    add(sx, 0, 0, 1.15, stepH, 3.2, i % 2 === 0 ? 'gunmetal' : 'cyan', false);
-    add(-sx, 0, 0, 1.15, stepH, 3.2, i % 2 === 0 ? 'gunmetal' : 'orange', false);
+    const stepColor: PlasticColorName = i % 2 === 0 ? 'adConcreteDark' : 'adConcrete';
+    add(sx, 0, 0, 1.15, stepH, 3.2, stepColor, false);
+    add(sx + 0.51, stepH - 0.045, 0, 0.14, 0.05, 3.22, 'adSand', false, true);
+    add(-sx, 0, 0, 1.15, stepH, 3.2, stepColor, false);
+    add(-sx - 0.51, stepH - 0.045, 0, 0.14, 0.05, 3.22, 'adSand', false, true);
   }
 
-  // Destructible brick parapet walls on the central fort deck.
-  addWallOfBricks(-2.5, 2.75, 3.0, 6, 2, 'x', ['yellow', 'orange'], 1.0, 55);
-  addWallOfBricks(-2.5, 2.75, -3.0, 6, 2, 'x', ['cyan', 'lime'], 1.0, 55);
+  // Destructible parapet walls on the central fort deck.
+  addWallOfBricks(-2.5, 2.75, 3.0, 6, 2, 'x', ['adSand', 'adConcrete', 'adAmber'], 1.0, 55);
+  addWallOfBricks(-2.5, 2.75, -3.0, 6, 2, 'x', ['adConcreteDark', 'adConcrete', 'adSand'], 1.0, 55);
 
-  // --- Red (South, +Z) & Blue (North, -Z) Spawn Protective L-Walls ---
-  // NOTE: NW L-Wall (-5.5, -12.2) upgraded to Paso 3.0 Art-Direction vertical slice.
-  add(-5.5, 0, 12.2, 6.2, 2.5, 1.2, 'red');
-  add(5.5, 0, 12.2, 6.2, 2.5, 1.2, 'red');
-  add(-5.5, 0, -12.2, 6.2, 2.5, 1.2, 'adConcrete');
-  add(-5.5, 0, -12.2, 6.32, 0.42, 1.32, 'adGraphite', false, true);
-  add(-5.5, 2.48, -12.2, 6.36, 0.16, 1.36, 'adSand', false, true);
-  add(5.5, 0, -12.2, 6.2, 2.5, 1.2, 'darkBlue');
-
-  addNeon(-5.5, 2.15, 11.56, 5.4, 0.1, 0.08, 'neonOrange');
-  addNeon(5.5, 2.15, 11.56, 5.4, 0.1, 0.08, 'neonOrange');
-  addNeon(-5.5, 2.18, -11.56, 4.8, 0.06, 0.06, 'adAmber');
-  addNeon(5.5, 2.15, -11.56, 5.4, 0.1, 0.08, 'neonCyan');
-
-  // --- Paso 3.0 Art-Direction Vertical Slice: NW Corner (x in [-19..-3], z in [-19..-3]) ---
-  // Desaturated architectural floor slab, concrete curbs, pilasters & smoked glass parapet.
-  add(-11.2, -0.015, -11.2, 15.4, 0.05, 15.4, 'adConcreteDark', false, true);
-  add(-11.2, 0.02, -3.55, 15.4, 0.06, 0.22, 'adSand', false, true);
-  add(-3.55, 0.02, -11.2, 0.22, 0.06, 15.4, 'adSand', false, true);
-  addNeon(-11.2, 0.055, -3.72, 14.8, 0.025, 0.08, 'adAmber');
-  // NW inner wall cladding & graphite pilasters framing the backlit Golden Hour skyline.
-  add(-11.2, 0, -18.92, 15.6, 5.4, 0.24, 'adConcreteDark', false, true);
-  add(-18.92, 0, -11.2, 0.24, 5.4, 15.6, 'adConcreteDark', false, true);
-  add(-11.2, 5.4, -18.92, 15.8, 0.56, 0.58, 'adSand', false, true);
-  add(-18.92, 5.4, -11.2, 0.58, 0.56, 15.8, 'adSand', false, true);
-  add(-15.6, 0, -18.78, 0.72, 5.45, 0.36, 'adGraphite', false, true);
-  add(-9.8, 0, -18.78, 0.72, 5.45, 0.36, 'adGraphite', false, true);
-  add(-4.2, 0, -18.78, 0.72, 5.45, 0.36, 'adGraphite', false, true);
-  add(-18.78, 0, -15.6, 0.36, 5.45, 0.72, 'adGraphite', false, true);
-  add(-18.78, 0, -9.8, 0.36, 5.45, 0.72, 'adGraphite', false, true);
-  add(-18.78, 0, -4.2, 0.36, 5.45, 0.72, 'adGraphite', false, true);
-  // Smoked architectural glass parapet panels along NW corner rim.
-  add(-12.7, 5.96, -18.9, 5.2, 0.85, 0.14, 'adGlass', false, true);
-  add(-7.0, 5.96, -18.9, 5.0, 0.85, 0.14, 'adGlass', false, true);
-  add(-18.9, 5.96, -12.7, 0.14, 0.85, 5.2, 'adGlass', false, true);
-  add(-18.9, 5.96, -7.0, 0.14, 0.85, 5.0, 'adGlass', false, true);
-  // Single muted cyan perimeter rim accent strictly inside NW corner.
-  addNeon(-12.7, 5.38, -18.74, 5.2, 0.06, 0.06, 'adCyanMuted');
+  // --- All 4 Spawn Protective L-Walls (unified approved NW architectural design) ---
+  for (const sx of [-5.5, 5.5]) {
+    for (const sz of [12.2, -12.2]) {
+      add(sx, 0, sz, 6.2, 2.5, 1.2, 'adConcrete');
+      add(sx, 0, sz, 6.32, 0.42, 1.32, 'adGraphite', false, true);
+      add(sx, 2.48, sz, 6.36, 0.16, 1.36, 'adSand', false, true);
+    }
+    addNeon(sx, 2.18, 11.56, 4.8, 0.055, 0.06, 'adAmber');
+    addNeon(sx, 2.18, -11.56, 4.8, 0.055, 0.06, 'adCyanMuted');
+  }
 
   addVent(-5.5, 0.8, 11.58, 1.6, 0.7, 0.08);
   addVent(5.5, 0.8, 11.58, 1.6, 0.7, 0.08);
@@ -251,54 +259,60 @@ export function createBrickboxArena(): ArenaBlueprint {
   addVent(5.5, 0.8, -11.58, 1.6, 0.7, 0.08);
 
   // Low front head-glitch cover blocks between spawn walls.
-  add(0, 0, 10.6, 3.6, 1.15, 1.0, 'orange');
-  add(0, 0, -10.6, 3.6, 1.15, 1.0, 'cyan');
-  addNeon(0, 0.96, 10.08, 3.1, 0.09, 0.08, 'neonOrange');
-  addNeon(0, 0.96, -10.08, 3.1, 0.09, 0.08, 'neonCyan');
+  add(0, 0, 10.6, 3.6, 1.15, 1.0, 'adGraphite');
+  add(0, 1.06, 10.6, 3.72, 0.14, 1.12, 'adSand', false, true);
+  add(0, 0, -10.6, 3.6, 1.15, 1.0, 'adGraphite');
+  add(0, 1.06, -10.6, 3.72, 0.14, 1.12, 'adSand', false, true);
+  addNeon(0, 0.92, 10.08, 3.0, 0.05, 0.06, 'adAmber');
+  addNeon(0, 0.92, -10.08, 3.0, 0.05, 0.06, 'adCyanMuted');
 
-  // --- East & West Flank Container Stacks (matching Panels 01 & 03) ---
+  // --- East & West Flank Monolith Stacks (unified Art-Direction quadrant contrast) ---
   // East lane (+X)
-  add(12.2, 0, 7.2, 2.4, 3.0, 5.2, 'darkGreen');
-  add(12.2, 0, -7.2, 2.4, 3.0, 5.2, 'purple');
-  add(15.8, 0, 0, 2.2, 1.15, 4.4, 'orange');
-  add(13.8, 0, 3.8, 1.4, 0.55, 1.4, 'lime');
-  add(13.8, 0, -3.8, 1.4, 0.55, 1.4, 'yellow');
+  add(12.2, 0, 7.2, 2.4, 3.0, 5.2, 'adGraphite');
+  add(12.2, 2.74, 7.2, 2.54, 0.34, 5.34, 'adSand', false, true);
+  add(10.97, 1.4, 7.8, 0.08, 1.1, 2.0, 'adGlass', false, true);
+  add(12.2, 0, -7.2, 2.4, 3.0, 5.2, 'adConcreteDark');
+  add(12.2, 2.74, -7.2, 2.54, 0.34, 5.34, 'adSand', false, true);
+  add(10.97, 1.4, -7.8, 0.08, 1.1, 2.0, 'adGlass', false, true);
+  add(15.8, 0, 0, 2.2, 1.15, 4.4, 'adConcrete');
+  add(15.8, 1.06, 0, 2.32, 0.14, 4.52, 'adSand', false, true);
+  add(13.8, 0, 3.8, 1.4, 0.55, 1.4, 'adSand');
+  add(13.8, 0, -3.8, 1.4, 0.55, 1.4, 'adSand');
 
-  addNeon(10.98, 2.55, 7.2, 0.08, 0.1, 4.4, 'neonCyan');
-  addNeon(10.98, 0.35, 7.2, 0.08, 0.09, 4.4, 'neonCyan');
-  addNeon(10.98, 2.55, -7.2, 0.08, 0.1, 4.4, 'neonMagenta');
-  addNeon(10.98, 0.35, -7.2, 0.08, 0.09, 4.4, 'neonMagenta');
-  addNeon(14.68, 0.92, 0, 0.08, 0.09, 3.8, 'neonOrange');
+  addNeon(10.96, 2.55, 7.2, 0.06, 0.055, 4.2, 'adAmber');
+  addNeon(10.96, 2.55, -7.2, 0.06, 0.055, 4.2, 'adCyanMuted');
+  addNeon(14.66, 0.92, 0, 0.06, 0.05, 3.6, 'adAmber');
   addVent(10.98, 1.35, 5.6, 0.08, 0.9, 1.1);
   addVent(10.98, 1.35, -5.6, 0.08, 0.9, 1.1);
 
-  // West lane (-X) — NW monolith & step upgraded to Paso 3.0 Art-Direction palette
-  add(-12.2, 0, 7.2, 2.4, 3.0, 5.2, 'darkBlue');
+  // West lane (-X)
+  add(-12.2, 0, 7.2, 2.4, 3.0, 5.2, 'adConcreteDark');
+  add(-12.2, 2.74, 7.2, 2.54, 0.34, 5.34, 'adSand', false, true);
+  add(-10.97, 1.4, 7.8, 0.08, 1.1, 2.0, 'adGlass', false, true);
   add(-12.2, 0, -7.2, 2.4, 3.0, 5.2, 'adGraphite');
   add(-12.2, 2.74, -7.2, 2.54, 0.34, 5.34, 'adSand', false, true);
-  add(-10.97, 1.4, -5.8, 0.08, 1.1, 2.0, 'adGlass', false, true);
-  add(-15.8, 0, 0, 2.2, 1.15, 4.4, 'darkGreen');
-  add(-13.8, 0, 3.8, 1.4, 0.55, 1.4, 'yellow');
+  add(-10.97, 1.4, -7.8, 0.08, 1.1, 2.0, 'adGlass', false, true);
+  add(-15.8, 0, 0, 2.2, 1.15, 4.4, 'adConcrete');
+  add(-15.8, 1.06, 0, 2.32, 0.14, 4.52, 'adSand', false, true);
+  add(-13.8, 0, 3.8, 1.4, 0.55, 1.4, 'adSand');
   add(-13.8, 0, -3.8, 1.4, 0.55, 1.4, 'adSand');
 
-  addNeon(-10.98, 2.55, 7.2, 0.08, 0.1, 4.4, 'neonCyan');
-  addNeon(-10.98, 0.35, 7.2, 0.08, 0.09, 4.4, 'neonCyan');
+  addNeon(-10.96, 2.55, 7.2, 0.06, 0.055, 4.2, 'adAmber');
   addNeon(-10.96, 2.55, -7.2, 0.06, 0.055, 4.2, 'adCyanMuted');
-  addNeon(-14.68, 0.92, 0, 0.08, 0.09, 3.8, 'neonCyan');
+  addNeon(-14.66, 0.92, 0, 0.06, 0.05, 3.6, 'adAmber');
   addVent(-10.98, 1.35, 5.6, 0.08, 0.9, 1.1);
   addVent(-10.98, 1.35, -5.6, 0.08, 0.9, 1.1);
 
-  // Mid diagonal corner blocks for close peek battles (NW upgraded to Art Direction).
-  add(7.4, 0, 7.4, 2.2, 2.0, 2.2, 'red');
-  add(-7.4, 0, 7.4, 2.2, 2.0, 2.2, 'darkGreen');
-  add(7.4, 0, -7.4, 2.2, 2.0, 2.2, 'orange');
-  add(-7.4, 0, -7.4, 2.2, 2.0, 2.2, 'adConcreteDark');
-  add(-7.4, 1.92, -7.4, 2.34, 0.16, 2.34, 'adSand', false, true);
-
-  addNeon(7.4, 1.72, 6.28, 1.9, 0.09, 0.08, 'neonOrange');
-  addNeon(-7.4, 1.72, 6.28, 1.9, 0.09, 0.08, 'neonCyan');
-  addNeon(7.4, 1.72, -6.28, 1.9, 0.09, 0.08, 'neonOrange');
-  addNeon(-7.4, 1.72, -6.28, 1.4, 0.055, 0.06, 'adAmber');
+  // All 4 mid diagonal corner peek blocks (unified Art-Direction concrete/graphite/sand).
+  for (const sx of [7.4, -7.4]) {
+    for (const sz of [7.4, -7.4]) {
+      add(sx, 0, sz, 2.2, 2.0, 2.2, 'adConcreteDark');
+      add(sx, 0, sz, 2.32, 0.28, 2.32, 'adGraphite', false, true);
+      add(sx, 1.92, sz, 2.34, 0.16, 2.34, 'adSand', false, true);
+    }
+    addNeon(sx, 1.72, 6.28, 1.4, 0.055, 0.06, 'adAmber');
+    addNeon(sx, 1.72, -6.28, 1.4, 0.055, 0.06, 'adCyanMuted');
+  }
 
   addVent(6.28, 0.72, 7.4, 0.08, 0.65, 0.85);
   addVent(-6.28, 0.72, 7.4, 0.08, 0.65, 0.85);
@@ -315,16 +329,16 @@ export function createBrickboxArena(): ArenaBlueprint {
   addVent(-half + 0.02, 2.0, -10, 0.08, 1.2, 2.4);
   addVent(-half + 0.02, 2.0, 10, 0.08, 1.2, 2.4);
 
-  // --- Destructible Cover Barricades (~76 bricks total!) ---
-  addWallOfBricks(-1.0, 0, 5.2, 3, 2, 'x', ['red', 'orange', 'yellow'], 1.0, 60);
-  addWallOfBricks(-1.0, 0, -5.2, 3, 2, 'x', ['cyan', 'darkBlue', 'lime'], 1.0, 60);
+  // --- Destructible Cover Barricades (exact 76 bricks, desaturated architectural palette) ---
+  addWallOfBricks(-1.0, 0, 5.2, 3, 2, 'x', ['adSand', 'adConcrete', 'adAmber'], 1.0, 60);
+  addWallOfBricks(-1.0, 0, -5.2, 3, 2, 'x', ['adConcreteDark', 'adConcrete', 'adSand'], 1.0, 60);
 
-  addWallOfBricks(12.2, 0, -1.5, 4, 2, 'z', ['purple', 'cyan'], 1.0, 55);
+  addWallOfBricks(12.2, 0, -1.5, 4, 2, 'z', ['adConcrete', 'adGraphite', 'adSand'], 1.0, 55);
   addWallOfBricks(-12.2, 0, -1.5, 4, 2, 'z', ['adConcreteDark', 'adSand', 'adAmber'], 1.0, 55);
 
-  addWallOfBricks(8.5, 0, 12.2, 3, 2, 'x', ['orange', 'red'], 1.0, 50);
-  addWallOfBricks(-10.5, 0, 12.2, 3, 2, 'x', ['yellow', 'orange'], 1.0, 50);
-  addWallOfBricks(8.5, 0, -12.2, 3, 2, 'x', ['cyan', 'darkBlue'], 1.0, 50);
+  addWallOfBricks(8.5, 0, 12.2, 3, 2, 'x', ['adSand', 'adAmber', 'adConcrete'], 1.0, 50);
+  addWallOfBricks(-10.5, 0, 12.2, 3, 2, 'x', ['adConcrete', 'adSand', 'adAmber'], 1.0, 50);
+  addWallOfBricks(8.5, 0, -12.2, 3, 2, 'x', ['adConcreteDark', 'adSand', 'adGraphite'], 1.0, 50);
   addWallOfBricks(-10.5, 0, -12.2, 3, 2, 'x', ['adConcrete', 'adSand', 'adGraphite'], 1.0, 50);
 
   // --- Realistic 3-Layer Golden Hour Metropolitan Skyline (52 multi-tier buildings) ---

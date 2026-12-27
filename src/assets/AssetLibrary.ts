@@ -117,6 +117,7 @@ export function adaptModelToArtDirection(
   role: 'weapon' | 'character' | 'prop' | 'building',
   brushedMetalTex?: PbrTextureBundle | null,
   team?: TeamId,
+  concreteTex?: PbrTextureBundle | null,
 ): THREE.Material[] {
   const created: THREE.Material[] = [];
   const matCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -147,12 +148,18 @@ export function adaptModelToArtDirection(
         color: ART_DIR_COLORS.concrete,
         roughness: 0.80,
         metalness: 0.10,
+        roughnessMap: concreteTex?.roughnessMap ?? null,
+        normalMap: concreteTex?.normalMap ?? null,
+        normalScale: new THREE.Vector2(0.32, 0.32),
       });
     } else if (slotKey === 'sand') {
       mat = new THREE.MeshStandardMaterial({
         color: ART_DIR_COLORS.sand,
         roughness: 0.76,
         metalness: 0.08,
+        roughnessMap: concreteTex?.roughnessMap ?? null,
+        normalMap: concreteTex?.normalMap ?? null,
+        normalScale: new THREE.Vector2(0.32, 0.32),
       });
     } else if (slotKey === 'amber') {
       mat = new THREE.MeshStandardMaterial({
@@ -374,7 +381,13 @@ export class AssetLibrary {
       -center.z * scale,
     );
     group.add(clone);
-    adaptModelToArtDirection(group, role, this.getPbrTexture('brushedMetal'));
+    adaptModelToArtDirection(
+      group,
+      role,
+      this.getPbrTexture('brushedMetal'),
+      undefined,
+      this.getPbrTexture('concreteWall'),
+    );
     return group;
   }
 

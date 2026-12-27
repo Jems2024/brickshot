@@ -955,13 +955,13 @@ export class GameEngine {
       this.hud.update(this.buildHudState());
     } else if (this.phase === 'menu' || this.phase === 'ended') {
       this.menuOrbitAngle += rawDt * 0.16;
-      // Showcase camera gently sweeping across the Paso 3.0 NW Art-Direction Corner in golden backlight.
+      // Showcase camera sweeping across the full upgraded arena toward the Golden Hour skyline.
       this.camera.position.set(
-        -2.5 + Math.cos(this.menuOrbitAngle) * 4.2,
-        5.2 + Math.sin(this.menuOrbitAngle * 1.1) * 0.45,
-        -1.8 + Math.sin(this.menuOrbitAngle) * 4.2,
+        6.8 + Math.cos(this.menuOrbitAngle) * 5.2,
+        5.6 + Math.sin(this.menuOrbitAngle * 1.1) * 0.45,
+        7.2 + Math.sin(this.menuOrbitAngle) * 4.8,
       );
-      this.camera.lookAt(-10.5, 1.9, -10.5);
+      this.camera.lookAt(-5.5, 2.1, -5.5);
       this.vfx.update(rawDt, this.camera.position);
     }
 
