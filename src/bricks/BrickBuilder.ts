@@ -68,6 +68,7 @@ export class BrickBuilder {
       'pump',
       'evo2',
       'evo3',
+      'evo4',
     ];
     const parts = {} as Record<BrickPartGroup, THREE.Group>;
     for (const p of partNames) {
@@ -274,6 +275,7 @@ export class BrickBuilder {
 
     parts.evo2.visible = false;
     parts.evo3.visible = false;
+    parts.evo4.visible = false;
 
     return { root, parts, reticleMaterials, brickCount, studCount };
   }

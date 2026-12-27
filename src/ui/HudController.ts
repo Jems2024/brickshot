@@ -450,17 +450,18 @@ export class HudController {
 
     // Evolution
     this.els.evoLevel.textContent =
-      s.evolution === 3
-        ? 'PACK-A-BRICK NV. 3'
-        : s.evolution === 2
-          ? 'OVERCLOCK NV. 2'
-          : 'EVO NV. 1';
+      s.evolution === 4
+        ? 'OMEGA-BRICK NV. 4'
+        : s.evolution === 3
+          ? 'PACK-A-BRICK NV. 3'
+          : s.evolution === 2
+            ? 'OVERCLOCK NV. 2'
+            : 'EVO NV. 1';
     if (s.nextEvoCubes === null) {
-      this.els.evoCubes.textContent = `${s.cubes} CUBOS · MÁX`;
+      this.els.evoCubes.textContent = `${s.cubes} CUBOS · MÍTICO`;
       this.els.evoBar.style.width = '100%';
     } else {
-      const prevFloor =
-        s.evolution === 1 ? EVO_THRESHOLDS[0].cubes : EVO_THRESHOLDS[1].cubes;
+      const prevFloor = EVO_THRESHOLDS[Math.max(0, s.evolution - 1)].cubes;
       const pct = Math.max(0, Math.min(100, ((s.cubes - prevFloor) / (s.nextEvoCubes - prevFloor)) * 100));
       this.els.evoCubes.textContent = `${s.cubes} / ${s.nextEvoCubes} CUBOS`;
       this.els.evoBar.style.width = `${pct}%`;

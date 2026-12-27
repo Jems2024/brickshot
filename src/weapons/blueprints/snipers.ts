@@ -65,6 +65,14 @@ export const BOLT_AWP_BLUEPRINT: WeaponBlueprint = {
     { gx: -1.22, y: 1.18, gz: -1.0, sx: 0.3, sz: 3.4, height: 0.42, color: 'energyCyan', studs: true, studDirection: 'left', studCountZ: 3, partGroup: 'evo3' },
     { gx: 1.22, y: 1.18, gz: -1.0, sx: 0.3, sz: 3.4, height: 0.42, color: 'energyCyan', studs: true, studDirection: 'right', studCountZ: 3, partGroup: 'evo3' },
     { gx: 0, y: -0.58, gz: -14.25, sx: 1.72, sz: 1.05, height: 1.54, color: 'energyCyan', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
+
+    // --- EVO LV 4 (OMEGA-BRICK: flared voidpiercer railgun wings + rear crown + muzzle shroud) ---
+    { gx: -1.72, y: 0.36, gz: -5.85, sx: 0.48, sz: 7.0, height: 0.68, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 7, partGroup: 'evo4' },
+    { gx: 1.72, y: 0.36, gz: -5.85, sx: 0.48, sz: 7.0, height: 0.68, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 7, partGroup: 'evo4' },
+    { gx: -1.62, y: 1.38, gz: -0.85, sx: 0.42, sz: 3.8, height: 0.54, color: 'energyGold', studs: true, studDirection: 'left', studCountZ: 4, partGroup: 'evo4' },
+    { gx: 1.62, y: 1.38, gz: -0.85, sx: 0.42, sz: 3.8, height: 0.54, color: 'energyGold', studs: true, studDirection: 'right', studCountZ: 4, partGroup: 'evo4' },
+    { gx: -1.24, y: -0.52, gz: -15.2, sx: 0.5, sz: 1.55, height: 1.72, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
+    { gx: 1.24, y: -0.52, gz: -15.2, sx: 0.5, sz: 1.55, height: 1.72, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 2.24, z: 2.8 },
   hipPos: { x: 0.175, y: -0.155, z: -0.245 },
@@ -155,6 +163,14 @@ export const BLOCK_50CAL_BLUEPRINT: WeaponBlueprint = {
     { gx: -1.3, y: 1.24, gz: -0.8, sx: 0.32, sz: 3.8, height: 0.46, color: 'energyGold', studs: true, studDirection: 'left', studCountZ: 4, partGroup: 'evo3' },
     { gx: 1.3, y: 1.24, gz: -0.8, sx: 0.32, sz: 3.8, height: 0.46, color: 'energyGold', studs: true, studDirection: 'right', studCountZ: 4, partGroup: 'evo3' },
     { gx: 0, y: -0.96, gz: -17.55, sx: 2.68, sz: 1.05, height: 2.08, color: 'energyGold', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
+
+    // --- EVO LV 4 (OMEGA-BRICK: flared oblivion railgun wings + rear crown + muzzle shroud) ---
+    { gx: -1.82, y: 0.54, gz: -6.4, sx: 0.5, sz: 7.8, height: 0.72, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 7, partGroup: 'evo4' },
+    { gx: 1.82, y: 0.54, gz: -6.4, sx: 0.5, sz: 7.8, height: 0.72, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 7, partGroup: 'evo4' },
+    { gx: -1.7, y: 1.46, gz: -0.7, sx: 0.44, sz: 4.2, height: 0.58, color: 'energyCyan', studs: true, studDirection: 'left', studCountZ: 4, partGroup: 'evo4' },
+    { gx: 1.7, y: 1.46, gz: -0.7, sx: 0.44, sz: 4.2, height: 0.58, color: 'energyCyan', studs: true, studDirection: 'right', studCountZ: 4, partGroup: 'evo4' },
+    { gx: -1.62, y: -0.88, gz: -18.5, sx: 0.56, sz: 1.65, height: 2.24, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
+    { gx: 1.62, y: -0.88, gz: -18.5, sx: 0.56, sz: 1.65, height: 2.24, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 2.35, z: 3.0 },
   hipPos: { x: 0.185, y: -0.155, z: -0.25 },

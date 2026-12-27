@@ -8,6 +8,8 @@ import { FirstPersonHands } from '../weapons/FirstPersonHands.ts';
 import { ALL_WEAPON_IDS, WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
 import { WeaponSystem } from '../weapons/WeaponSystem.ts';
 import {
+  computeEvolutionAfterDeath,
+  EVO_DEATH_RETENTION_MIN_KILLS,
   EVO_THRESHOLDS,
   getEffectiveStats,
   getEvolutionLevel,
@@ -53,6 +55,7 @@ describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
       expect(model.studCount).toBeGreaterThanOrEqual(4);
       expect(model.parts.evo2.children.length).toBeGreaterThanOrEqual(2);
       expect(model.parts.evo3.children.length).toBeGreaterThanOrEqual(2);
+      expect(model.parts.evo4.children.length).toBeGreaterThanOrEqual(2);
       expect(Number.isFinite(bp.adsSightLocal.y)).toBe(true);
     }
 
@@ -114,21 +117,25 @@ describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
     expect(sys.getActiveId()).toBe('snap9');
   });
 
-  it('evolves weapons Pack-a-Brick style (Lv1 -> Lv2 -> Lv3 at 12 and 28 cubes) with dramatic transformations', () => {
+  it('evolves weapons Pack-a-Brick style (Lv1 -> Lv2 -> Lv3 -> mythic Lv4 at 12, 28, 65 cubes)', () => {
     const sys = makeSystem();
     expect(sys.getEvolutionLevel()).toBe(1);
-    expect(EVO_THRESHOLDS.map((t) => t.cubes)).toEqual([0, 12, 28]);
+    expect(EVO_THRESHOLDS.map((t) => t.cubes)).toEqual([0, 12, 28, 65]);
     expect(getEvolutionLevel(11)).toBe(1);
     expect(getEvolutionLevel(12)).toBe(2);
     expect(getEvolutionLevel(27)).toBe(2);
     expect(getEvolutionLevel(28)).toBe(3);
+    expect(getEvolutionLevel(64)).toBe(3);
+    expect(getEvolutionLevel(65)).toBe(4);
     expect(getNextEvoCubes(0)).toBe(12);
     expect(getNextEvoCubes(12)).toBe(28);
-    expect(getNextEvoCubes(28)).toBeNull();
+    expect(getNextEvoCubes(28)).toBe(65);
+    expect(getNextEvoCubes(65)).toBeNull();
 
     const base = getEffectiveStats('brick8Rail', 1);
     const lv2 = getEffectiveStats('brick8Rail', 2);
     const lv3 = getEffectiveStats('brick8Rail', 3);
+    const lv4 = getEffectiveStats('brick8Rail', 4);
 
     expect(lv2.damage).toBeGreaterThan(base.damage);
     expect(lv2.magSize).toBeGreaterThan(base.magSize);
@@ -141,27 +148,42 @@ describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
     expect(lv3.reloadSec).toBeLessThan(lv2.reloadSec);
     expect(lv3.adsTimeSec).toBeLessThan(lv2.adsTimeSec);
     expect(lv3.spreadMult).toBeLessThan(lv2.spreadMult);
+    expect(lv4.damage).toBeGreaterThan(lv3.damage);
+    expect(lv4.rpm).toBeGreaterThan(lv3.rpm);
+    expect(lv4.magSize).toBeGreaterThan(lv3.magSize);
+    expect(lv4.reloadSec).toBeLessThan(lv3.reloadSec);
+    expect(lv4.spreadMult).toBeLessThan(lv3.spreadMult);
+    expect(lv4.tierLabel).toBe('OMEGA-BRICK');
 
-    // Signature Pack-a-Brick renames across tiers.
+    // Signature Pack-a-Brick & OMEGA-BRICK renames across tiers.
     expect(getUpgradedWeaponName('snap9', 1)).toBe('SNAP-9');
     expect(getUpgradedWeaponName('snap9', 2)).toBe('SNAP-9 MK.II');
     expect(getUpgradedWeaponName('snap9', 3)).toBe('VORTEX-9');
+    expect(getUpgradedWeaponName('snap9', 4)).toBe('OMEGA VORTEX-9000');
     expect(getUpgradedWeaponName('brick8Rail', 3)).toBe('RAIL-BREAKER VIII');
+    expect(getUpgradedWeaponName('block50Cal', 4)).toBe('OBLIVION-50 Ω');
 
-    // Shotgun extra pellets & faster cycle speed.
+    // Shotgun extra pellets & faster cycle speed (8 -> 9 -> 12 -> 16).
     expect(getEffectiveStats('brickPump12', 1).pellets).toBe(8);
     expect(getEffectiveStats('brickPump12', 2).pellets).toBe(9);
     expect(getEffectiveStats('brickPump12', 3).pellets).toBe(12);
+    expect(getEffectiveStats('brickPump12', 4).pellets).toBe(16);
     expect(getEffectiveStats('auto12', 3).pellets).toBe(12);
+    expect(getEffectiveStats('auto12', 4).pellets).toBe(16);
     expect(getEffectiveStats('brickPump12', 3).cycleSec).toBeLessThan(
       getEffectiveStats('brickPump12', 1).cycleSec,
     );
+    expect(getEffectiveStats('brickPump12', 4).cycleSec).toBeLessThan(
+      getEffectiveStats('brickPump12', 3).cycleSec,
+    );
 
-    // Functional mutation: Block Eagle .50 becomes full-auto Solar Eagle .50 at Lv.3.
+    // Functional mutations: Eagle .50 auto at Lv.3+, Block-50 Cal auto at Lv.4.
     expect(getEffectiveStats('eagle50', 1).auto).toBe(false);
     expect(getEffectiveStats('eagle50', 2).auto).toBe(false);
     expect(getEffectiveStats('eagle50', 3).auto).toBe(true);
     expect(getEffectiveStats('eagle50', 3).upgradedName).toBe('SOLAR EAGLE .50');
+    expect(getEffectiveStats('block50Cal', 3).auto).toBe(false);
+    expect(getEffectiveStats('block50Cal', 4).auto).toBe(true);
 
     // Live WeaponSystem evolution updates names, slots and expanded mag capacity.
     sys.resetForNewMatch(['snap9', 'eagle50']);
@@ -176,6 +198,55 @@ describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
     expect(sys.getActiveDisplayName()).toBe('VORTEX-9');
     expect(sys.getSlotsHud().map((s) => s.label)).toEqual(['VORTEX-9', 'SOLAR EAGLE .50']);
     expect(sys.getActiveState().ammo).toBe(getEffectiveStats('snap9', 3).magSize);
+
+    sys.addCubes(37);
+    expect(sys.getEvolutionLevel()).toBe(4);
+    expect(sys.getActiveDisplayName()).toBe('OMEGA VORTEX-9000');
+    expect(sys.getSlotsHud().map((s) => s.label)).toEqual(['OMEGA VORTEX-9000', 'SUPERNOVA .50']);
+    expect(sys.getActiveState().ammo).toBe(getEffectiveStats('snap9', 4).magSize);
+  });
+
+  it('resets weapon evolution to Lv.1 on death, or drops 1 tier when totalKills >= 8', () => {
+    expect(EVO_DEATH_RETENTION_MIN_KILLS).toBe(8);
+    expect(computeEvolutionAfterDeath(1, 20)).toEqual({ level: 1, cubes: 0, keptTier: false });
+    expect(computeEvolutionAfterDeath(3, 4)).toEqual({ level: 1, cubes: 0, keptTier: false });
+    expect(computeEvolutionAfterDeath(3, 8)).toEqual({ level: 2, cubes: 12, keptTier: true });
+    expect(computeEvolutionAfterDeath(4, 12)).toEqual({ level: 3, cubes: 28, keptTier: true });
+    expect(computeEvolutionAfterDeath(4, 5)).toEqual({ level: 1, cubes: 0, keptTier: false });
+    expect(computeEvolutionAfterDeath(2, 10)).toEqual({ level: 1, cubes: 0, keptTier: false });
+
+    const bus = new EventBus();
+    const downgrades: { prevLevel: number; level: number; keptTier: boolean }[] = [];
+    bus.on('weaponDowngrade', (ev) => downgrades.push(ev));
+
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+    const sys = new WeaponSystem(builder, bus, palette);
+
+    sys.resetForNewMatch(['snap9', 'brick8Rail']);
+    sys.addCubes(65);
+    expect(sys.getEvolutionLevel()).toBe(4);
+
+    // Dying with 12 kills (>= 8) keeps 1 tier below (Lv.3 / 28 cubes).
+    const res1 = sys.applyDeathReset(12);
+    expect(res1).toEqual({ prevLevel: 4, level: 3, cubes: 28, keptTier: true });
+    expect(sys.getEvolutionLevel()).toBe(3);
+    expect(sys.getCubes()).toBe(28);
+    expect(sys.getActiveDisplayName()).toBe('VORTEX-9');
+    expect(sys.getActiveState().ammo).toBe(getEffectiveStats('snap9', 3).magSize);
+
+    // Dying with 4 kills (< 8) resets fully to Lv.1 / 0 cubes.
+    const res2 = sys.applyDeathReset(4);
+    expect(res2).toEqual({ prevLevel: 3, level: 1, cubes: 0, keptTier: false });
+    expect(sys.getEvolutionLevel()).toBe(1);
+    expect(sys.getCubes()).toBe(0);
+    expect(sys.getActiveDisplayName()).toBe('SNAP-9');
+    expect(sys.getActiveState().ammo).toBe(getEffectiveStats('snap9', 1).magSize);
+
+    expect(downgrades).toHaveLength(2);
+    palette.dispose();
+    geom.dispose();
   });
 
   it('executes classic magazine reload on SNAP-9 and topMag amber reload on BRICK-P90', () => {

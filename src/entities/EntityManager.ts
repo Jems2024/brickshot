@@ -22,7 +22,12 @@ import type { DebrisPhysics } from '../physics/DebrisPhysics.ts';
 import type { WorldCollider } from '../physics/WorldCollider.ts';
 import { selectBestSpawn } from '../shared/SpawnSystem.ts';
 import type { CombatVFX } from '../vfx/CombatVFX.ts';
-import { getEvolutionLevel, getWeaponVfxProfile, WEAPON_STATS } from '../weapons/WeaponStats.ts';
+import {
+  computeEvolutionAfterDeath,
+  getEvolutionLevel,
+  getWeaponVfxProfile,
+  WEAPON_STATS,
+} from '../weapons/WeaponStats.ts';
 import { BlockCharacterMesh, raycastCharacter } from './BlockCharacterMesh.ts';
 import { BotAI, type BotTargetCandidate } from './BotAI.ts';
 
@@ -604,6 +609,9 @@ export class EntityManager {
       bot.respawnTimer = 2.4;
       bot.deaths++;
       bot.streak = 0;
+      const postDeath = computeEvolutionAfterDeath(getEvolutionLevel(bot.cubes), bot.kills);
+      bot.cubes = postDeath.cubes;
+      bot.mesh.setEvolutionVisual(postDeath.level);
       bot.mesh.triggerDeath();
 
       // Explode into vibrant bouncing toy bricks + drop 3 collectible Evo Cubes!

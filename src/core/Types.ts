@@ -18,7 +18,7 @@ export type WeaponId =
 
 export type LoadoutPair = [WeaponId, WeaponId];
 
-export type WeaponEvolutionLevel = 1 | 2 | 3;
+export type WeaponEvolutionLevel = 1 | 2 | 3 | 4;
 
 export type PlasticColorName =
   | 'orange'
@@ -64,7 +64,8 @@ export type BrickPartGroup =
   | 'bolt'
   | 'pump'
   | 'evo2'
-  | 'evo3';
+  | 'evo3'
+  | 'evo4';
 
 export interface Vec3 {
   x: number;

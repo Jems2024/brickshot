@@ -55,6 +55,7 @@ import {
 import { loadAutoFirePref, MobileControls } from '../ui/MobileControls.ts';
 import { CombatVFX } from '../vfx/CombatVFX.ts';
 import {
+  EVO_DEATH_RETENTION_MIN_KILLS,
   getNextEvoCubes,
   getUpgradedWeaponName,
   getWeaponVfxProfile,
@@ -442,7 +443,7 @@ export class GameEngine {
       }
     });
 
-    this.bus.on('kill', ({ killerId, victimName, headshot }) => {
+    this.bus.on('kill', ({ killerId, victimId, victimName, headshot }) => {
       if (killerId === this.entities.player.id || (this.isOnline && killerId === this.localNetId)) {
         this.killBannerTimer = 1.1;
         this.killBannerText = headshot
@@ -453,17 +454,31 @@ export class GameEngine {
           this.entities.player.cubesCollected++;
         }
       }
+      if (!this.isOnline && victimId === this.entities.player.id) {
+        this.weapons.applyDeathReset(this.entities.player.kills);
+      }
     });
 
     this.bus.on('weaponEvolve', ({ weaponId, level, isPlayer }) => {
       if (isPlayer) {
-        this.shake.addTrauma(0.22);
-        this.evoBannerTimer = 2.6;
+        this.shake.addTrauma(level === 4 ? 0.32 : 0.22);
+        this.evoBannerTimer = level === 4 ? 3.2 : 2.6;
         const upgraded = getUpgradedWeaponName(weaponId, level);
         this.evoBannerText =
-          level === 3
-            ? `¡PACK-A-BRICK NV. 3! → ${upgraded}`
-            : `¡OVERCLOCK NV. 2! → ${upgraded}`;
+          level === 4
+            ? `¡OMEGA-BRICK NV. 4 MÍTICO! → ${upgraded}`
+            : level === 3
+              ? `¡PACK-A-BRICK NV. 3! → ${upgraded}`
+              : `¡OVERCLOCK NV. 2! → ${upgraded}`;
+      }
+    });
+
+    this.bus.on('weaponDowngrade', ({ level, keptTier, isPlayer }) => {
+      if (isPlayer) {
+        this.evoBannerTimer = 2.4;
+        this.evoBannerText = keptTier
+          ? `ELIMINADO · CONSERVAS NV. ${level} (${EVO_DEATH_RETENTION_MIN_KILLS}+ BAJAS)`
+          : 'ELIMINADO · ARMA REINICIADA A NV. 1';
       }
     });
 
@@ -624,6 +639,18 @@ export class GameEngine {
           this.entities.player.cubesCollected = me.cubes;
           if (me.cubes > this.weapons.getCubes()) {
             this.weapons.addCubes(me.cubes - this.weapons.getCubes());
+          } else if (me.cubes < this.weapons.getCubes()) {
+            const prevLv = this.weapons.getEvolutionLevel();
+            const nextLv = this.weapons.setCubes(me.cubes, true);
+            if (nextLv < prevLv) {
+              this.bus.emit('weaponDowngrade', {
+                weaponId: this.weapons.getActiveId(),
+                prevLevel: prevLv,
+                level: nextLv,
+                keptTier: nextLv > 1,
+                isPlayer: true,
+              });
+            }
           }
           this.prediction.reconcile(
             this.entities.player.state,
@@ -1263,11 +1290,13 @@ export class GameEngine {
       const fireSeq = this.nextFireSeq++;
       const vfxProfile = getWeaponVfxProfile(fireRes.weaponId);
       const flashSize =
-        fireRes.evolution === 3 && vfxProfile.flashSize === 'compact'
-          ? 'standard'
-          : fireRes.evolution === 3
-            ? 'heavy'
-            : vfxProfile.flashSize;
+        fireRes.evolution === 4
+          ? 'heavy'
+          : fireRes.evolution === 3 && vfxProfile.flashSize === 'compact'
+            ? 'standard'
+            : fireRes.evolution === 3
+              ? 'heavy'
+              : vfxProfile.flashSize;
       const fireTrauma =
         flashSize === 'heavy' ? 0.36 : flashSize === 'standard' ? 0.2 : 0.13;
       this.shake.addTrauma(fireTrauma);

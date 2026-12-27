@@ -35,7 +35,12 @@ import {
   generatePelletDirections,
 } from '../src/shared/RecoilPattern.ts';
 import { selectBestSpawn } from '../src/shared/SpawnSystem.ts';
-import { getEffectiveStats, getEvolutionLevel, WEAPON_STATS } from '../src/weapons/WeaponStats.ts';
+import {
+  computeEvolutionAfterDeath,
+  getEffectiveStats,
+  getEvolutionLevel,
+  WEAPON_STATS,
+} from '../src/weapons/WeaponStats.ts';
 import { LagCompensator, serverRaycastCombatant } from './LagCompensator.ts';
 
 interface QueuedInput {
@@ -614,6 +619,10 @@ export class MultiplayerRoom {
       victim.respawnTimer = 2.2;
       victim.deaths++;
       victim.streak = 0;
+      const postDeath = computeEvolutionAfterDeath(victim.evolution, victim.kills);
+      victim.cubes = postDeath.cubes;
+      victim.evolution = postDeath.level;
+      victim.ammo = createFullAmmo(postDeath.level);
       attacker.kills++;
       attacker.streak++;
 

@@ -64,6 +64,14 @@ export const SNAP9_BLUEPRINT: WeaponBlueprint = {
     { gx: -1.46, y: -0.22, gz: -1.4, sx: 0.28, sz: 1.9, height: 0.44, color: 'energyGold', studs: true, studDirection: 'left', studCountZ: 2, partGroup: 'evo3' },
     { gx: 1.46, y: -0.22, gz: -1.4, sx: 0.28, sz: 1.9, height: 0.44, color: 'energyGold', studs: true, studDirection: 'right', studCountZ: 2, partGroup: 'evo3' },
     { gx: 0, y: -0.68, gz: -7.65, sx: 2.1, sz: 0.9, height: 1.18, color: 'energyGold', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
+
+    // --- EVO LV 4 (OMEGA-BRICK: flared gilded plasma wing pods + rear crown + extended shroud) ---
+    { gx: -1.68, y: 0.52, gz: -3.55, sx: 0.44, sz: 4.2, height: 0.62, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 4, partGroup: 'evo4' },
+    { gx: 1.68, y: 0.52, gz: -3.55, sx: 0.44, sz: 4.2, height: 0.62, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 4, partGroup: 'evo4' },
+    { gx: -1.78, y: -0.05, gz: -0.95, sx: 0.38, sz: 2.1, height: 0.54, color: 'energyCyan', studs: true, studDirection: 'left', studCountZ: 2, partGroup: 'evo4' },
+    { gx: 1.78, y: -0.05, gz: -0.95, sx: 0.38, sz: 2.1, height: 0.54, color: 'energyCyan', studs: true, studDirection: 'right', studCountZ: 2, partGroup: 'evo4' },
+    { gx: -1.32, y: -0.58, gz: -8.35, sx: 0.46, sz: 1.15, height: 1.38, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
+    { gx: 1.32, y: -0.58, gz: -8.35, sx: 0.46, sz: 1.15, height: 1.38, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 1.72, z: 2.2 },
   hipPos: { x: 0.145, y: -0.115, z: -0.255 },
@@ -141,6 +149,14 @@ export const EAGLE50_BLUEPRINT: WeaponBlueprint = {
     { gx: -1.42, y: 0.08, gz: -1.65, sx: 0.3, sz: 2.1, height: 0.44, color: 'energyCyan', studs: true, studDirection: 'left', studCountZ: 2, partGroup: 'evo3' },
     { gx: 1.42, y: 0.08, gz: -1.65, sx: 0.3, sz: 2.1, height: 0.44, color: 'energyCyan', studs: true, studDirection: 'right', studCountZ: 2, partGroup: 'evo3' },
     { gx: 0, y: -0.68, gz: -9.58, sx: 2.24, sz: 1.05, height: 1.56, color: 'energyGold', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
+
+    // --- EVO LV 4 (OMEGA-BRICK: flared solar plasma wing pods + rear crown + muzzle fins) ---
+    { gx: -1.72, y: 0.96, gz: -4.45, sx: 0.46, sz: 5.0, height: 0.6, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 5, partGroup: 'evo4' },
+    { gx: 1.72, y: 0.96, gz: -4.45, sx: 0.46, sz: 5.0, height: 0.6, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 5, partGroup: 'evo4' },
+    { gx: -1.76, y: 0.24, gz: -1.25, sx: 0.4, sz: 2.3, height: 0.56, color: 'energyGold', studs: true, studDirection: 'left', studCountZ: 2, partGroup: 'evo4' },
+    { gx: 1.76, y: 0.24, gz: -1.25, sx: 0.4, sz: 2.3, height: 0.56, color: 'energyGold', studs: true, studDirection: 'right', studCountZ: 2, partGroup: 'evo4' },
+    { gx: -1.42, y: -0.64, gz: -10.35, sx: 0.48, sz: 1.28, height: 1.68, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
+    { gx: 1.42, y: -0.64, gz: -10.35, sx: 0.48, sz: 1.28, height: 1.68, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 1.96, z: 2.4 },
   hipPos: { x: 0.155, y: -0.115, z: -0.275 },

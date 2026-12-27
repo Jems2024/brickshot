@@ -71,7 +71,7 @@ export class BlockCharacterMesh {
   private team: TeamId;
   private weaponId: WeaponId;
   private currentEvoLevel: WeaponEvolutionLevel = 1;
-  private currentEvoParts: { evo2: THREE.Group; evo3: THREE.Group } | null = null;
+  private currentEvoParts: { evo2: THREE.Group; evo3: THREE.Group; evo4: THREE.Group } | null = null;
   private glbMuzzleAnchor: THREE.Object3D | null = null;
   private muzzleScratch = new THREE.Vector3();
 
@@ -426,7 +426,8 @@ export class BlockCharacterMesh {
     const model = brickBuilder.buildModel(bp.specs, bp.worldScale);
     model.parts.evo2.visible = this.currentEvoLevel >= 2;
     model.parts.evo3.visible = this.currentEvoLevel >= 3;
-    this.currentEvoParts = { evo2: model.parts.evo2, evo3: model.parts.evo3 };
+    model.parts.evo4.visible = this.currentEvoLevel >= 4;
+    this.currentEvoParts = { evo2: model.parts.evo2, evo3: model.parts.evo3, evo4: model.parts.evo4 };
 
     const tip = new THREE.Object3D();
     tip.position.set(bp.muzzleLocal.x, bp.muzzleLocal.y, bp.muzzleLocal.z);
@@ -575,6 +576,7 @@ export class BlockCharacterMesh {
     if (!this.currentEvoParts) return;
     this.currentEvoParts.evo2.visible = level >= 2;
     this.currentEvoParts.evo3.visible = level >= 3;
+    this.currentEvoParts.evo4.visible = level >= 4;
   }
 
   getAnimState(): CharacterAnimState {

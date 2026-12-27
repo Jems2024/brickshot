@@ -19,6 +19,13 @@ export interface GameEvents {
   weaponCycle: { weaponId: WeaponId; kind: 'pump' | 'bolt' };
   cubePickup: { entityId: string; totalCubes: number; isPlayer: boolean };
   weaponEvolve: { weaponId: WeaponId; level: WeaponEvolutionLevel; isPlayer: boolean };
+  weaponDowngrade: {
+    weaponId: WeaponId;
+    prevLevel: WeaponEvolutionLevel;
+    level: WeaponEvolutionLevel;
+    keptTier: boolean;
+    isPlayer: boolean;
+  };
   brickBreak: { brickId: number; position: Vec3; color: PlasticColorName };
   brickBounce: { intensity: number };
   playerDamage: { amount: number; fromPos: Vec3 };

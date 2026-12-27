@@ -68,6 +68,14 @@ export const BRICK8_RAIL_BLUEPRINT: WeaponBlueprint = {
     { gx: -1.48, y: -0.04, gz: -1.0, sx: 0.32, sz: 2.3, height: 0.48, color: 'energyGold', studs: true, studDirection: 'left', studCountZ: 2, partGroup: 'evo3' },
     { gx: 1.48, y: -0.04, gz: -1.0, sx: 0.32, sz: 2.3, height: 0.48, color: 'energyGold', studs: true, studDirection: 'right', studCountZ: 2, partGroup: 'evo3' },
     { gx: 0, y: -0.92, gz: -10.4, sx: 1.82, sz: 0.96, height: 1.28, color: 'energyGold', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
+
+    // --- EVO LV 4 (OMEGA-BRICK: flared god-breaker wing pods + rear crown + muzzle shroud fins) ---
+    { gx: -1.78, y: 0.8, gz: -4.35, sx: 0.48, sz: 5.5, height: 0.68, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 5, partGroup: 'evo4' },
+    { gx: 1.78, y: 0.8, gz: -4.35, sx: 0.48, sz: 5.5, height: 0.68, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 5, partGroup: 'evo4' },
+    { gx: -1.82, y: 0.16, gz: -0.7, sx: 0.42, sz: 2.6, height: 0.58, color: 'energyCyan', studs: true, studDirection: 'left', studCountZ: 3, partGroup: 'evo4' },
+    { gx: 1.82, y: 0.16, gz: -0.7, sx: 0.42, sz: 2.6, height: 0.58, color: 'energyCyan', studs: true, studDirection: 'right', studCountZ: 3, partGroup: 'evo4' },
+    { gx: -1.28, y: -0.82, gz: -11.2, sx: 0.5, sz: 1.35, height: 1.56, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
+    { gx: 1.28, y: -0.82, gz: -11.2, sx: 0.5, sz: 1.35, height: 1.56, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 2.42, z: 2.6 },
   hipPos: { x: 0.165, y: -0.14, z: -0.25 },
@@ -139,6 +147,14 @@ export const AK47_BLUEPRINT: WeaponBlueprint = {
     { gx: -1.44, y: -0.05, gz: -0.85, sx: 0.32, sz: 2.3, height: 0.46, color: 'energyCyan', studs: true, studDirection: 'left', studCountZ: 2, partGroup: 'evo3' },
     { gx: 1.44, y: -0.05, gz: -0.85, sx: 0.32, sz: 2.3, height: 0.46, color: 'energyCyan', studs: true, studDirection: 'right', studCountZ: 2, partGroup: 'evo3' },
     { gx: 0, y: -0.62, gz: -11.35, sx: 1.56, sz: 1.05, height: 1.15, color: 'energyCyan', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
+
+    // --- EVO LV 4 (OMEGA-BRICK: flared imperial wing coils + rear crown + golden muzzle fins) ---
+    { gx: -1.78, y: 0.78, gz: -4.1, sx: 0.48, sz: 5.2, height: 0.64, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 5, partGroup: 'evo4' },
+    { gx: 1.78, y: 0.78, gz: -4.1, sx: 0.48, sz: 5.2, height: 0.64, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 5, partGroup: 'evo4' },
+    { gx: -1.8, y: 0.14, gz: -0.6, sx: 0.42, sz: 2.6, height: 0.58, color: 'energyGold', studs: true, studDirection: 'left', studCountZ: 3, partGroup: 'evo4' },
+    { gx: 1.8, y: 0.14, gz: -0.6, sx: 0.42, sz: 2.6, height: 0.58, color: 'energyGold', studs: true, studDirection: 'right', studCountZ: 3, partGroup: 'evo4' },
+    { gx: -1.2, y: -0.58, gz: -12.15, sx: 0.5, sz: 1.4, height: 1.48, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
+    { gx: 1.2, y: -0.58, gz: -12.15, sx: 0.5, sz: 1.4, height: 1.48, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 2.26, z: 2.6 },
   hipPos: { x: 0.165, y: -0.145, z: -0.255 },

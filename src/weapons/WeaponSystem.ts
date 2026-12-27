@@ -17,6 +17,7 @@ import { FirstPersonHands } from './FirstPersonHands.ts';
 import { SpringAnimator } from './SpringAnimator.ts';
 import { ALL_WEAPON_IDS, WEAPON_BLUEPRINTS, type WeaponBlueprint } from './WeaponBlueprints.ts';
 import {
+  computeEvolutionAfterDeath,
   getEffectiveStats,
   getEvolutionLevel,
   getUpgradedWeaponName,
@@ -243,6 +244,7 @@ export class WeaponSystem {
       model.root.visible = false;
       model.parts.evo2.visible = false;
       model.parts.evo3.visible = false;
+      model.parts.evo4.visible = false;
       const eff = getEffectiveStats(id, 1);
       this.states.set(id, { id, ammo: eff.magSize });
     }
@@ -300,6 +302,7 @@ export class WeaponSystem {
         const model = this.models.get(id)!;
         model.parts.evo2.visible = next >= 2;
         model.parts.evo3.visible = next >= 3;
+        model.parts.evo4.visible = next >= 4;
         const st = this.states.get(id)!;
         const eff = getEffectiveStats(id, next);
         st.ammo = eff.magSize;
@@ -312,6 +315,45 @@ export class WeaponSystem {
       });
     }
     return this.evolution;
+  }
+
+  /** Sets cube count directly (used on death resets and online snapshot reconciliation). */
+  setCubes(totalCubes: number, refillAmmo = true): WeaponEvolutionLevel {
+    this.cubes = Math.max(0, totalCubes);
+    const next = getEvolutionLevel(this.cubes);
+    this.evolution = next;
+    for (const id of ALL_WEAPON_IDS) {
+      const model = this.models.get(id)!;
+      model.parts.evo2.visible = next >= 2;
+      model.parts.evo3.visible = next >= 3;
+      model.parts.evo4.visible = next >= 4;
+      const st = this.states.get(id)!;
+      const eff = getEffectiveStats(id, next);
+      st.ammo = refillAmmo ? eff.magSize : Math.min(st.ammo, eff.magSize);
+    }
+    return this.evolution;
+  }
+
+  /** Resets weapon evolution on death (normally Lv.1, or drops 1 tier if totalKills >= 8). */
+  applyDeathReset(totalKills: number): {
+    prevLevel: WeaponEvolutionLevel;
+    level: WeaponEvolutionLevel;
+    cubes: number;
+    keptTier: boolean;
+  } {
+    const prevLevel = this.evolution;
+    const res = computeEvolutionAfterDeath(prevLevel, totalKills);
+    this.setCubes(res.cubes, true);
+    if (res.level < prevLevel) {
+      this.bus.emit('weaponDowngrade', {
+        weaponId: this.activeId,
+        prevLevel,
+        level: res.level,
+        keptTier: res.keptTier,
+        isPlayer: true,
+      });
+    }
+    return { prevLevel, ...res };
   }
 
   addLandingDip(speed: number): void {

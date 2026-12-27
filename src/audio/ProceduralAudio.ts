@@ -59,6 +59,9 @@ export class ProceduralAudio {
     bus.on('weaponEvolve', ({ level, isPlayer }) => {
       if (isPlayer) this.playEvolutionFanfare(level);
     });
+    bus.on('weaponDowngrade', ({ level, isPlayer }) => {
+      if (isPlayer) this.playEvolutionReset(level);
+    });
     bus.on('brickBreak', () => this.playPlasticClack(0.65, 520));
     bus.on('brickBounce', ({ intensity }) => {
       const now = performance.now();
@@ -255,6 +258,53 @@ export class ProceduralAudio {
       det.connect(dg).connect(this.masterGain);
       det.start(t);
       det.stop(t + 0.14);
+    } else if (evolution === 4) {
+      // Mythic OMEGA-BRICK Tier IV Wonder-Weapon report (seismic sub + dual plasma sweeps + ring).
+      const sub = this.ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(155, t);
+      sub.frequency.exponentialRampToValueAtTime(28, t + 0.22);
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime(0.28 * volScale, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.23);
+      sub.connect(sg).connect(this.masterGain);
+      sub.start(t);
+      sub.stop(t + 0.24);
+
+      const pew1 = this.ctx.createOscillator();
+      pew1.type = 'sine';
+      pew1.frequency.setValueAtTime(2150, t);
+      pew1.frequency.exponentialRampToValueAtTime(380, t + 0.16);
+      const pg1 = this.ctx.createGain();
+      pg1.gain.setValueAtTime(0.18 * volScale, t);
+      pg1.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
+      pew1.connect(pg1).connect(this.masterGain);
+      pew1.start(t);
+      pew1.stop(t + 0.18);
+
+      const pew2 = this.ctx.createOscillator();
+      pew2.type = 'sawtooth';
+      pew2.frequency.setValueAtTime(1420, t);
+      pew2.frequency.exponentialRampToValueAtTime(240, t + 0.15);
+      const pf = this.ctx.createBiquadFilter();
+      pf.type = 'lowpass';
+      pf.frequency.value = 2600;
+      const pg2 = this.ctx.createGain();
+      pg2.gain.setValueAtTime(0.14 * volScale, t);
+      pg2.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      pew2.connect(pf).connect(pg2).connect(this.masterGain);
+      pew2.start(t);
+      pew2.stop(t + 0.17);
+
+      const ring = this.ctx.createOscillator();
+      ring.type = 'triangle';
+      ring.frequency.setValueAtTime(2637, t + 0.015);
+      const rg = this.ctx.createGain();
+      rg.gain.setValueAtTime(0.08 * volScale, t + 0.015);
+      rg.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      ring.connect(rg).connect(this.masterGain);
+      ring.start(t + 0.015);
+      ring.stop(t + 0.19);
     }
   }
 
@@ -450,24 +500,50 @@ export class ProceduralAudio {
     // Crisp mechanical brick-snap assembly clacks before the power-up chime.
     this.playPlasticClackAt(0.45, 760, 0);
     this.playPlasticClackAt(0.55, 1140, 0.07);
+    if (level === 4) {
+      this.playPlasticClackAt(0.68, 1480, 0.13);
+    }
 
-    const t = this.ctx.currentTime + 0.11;
+    const t = this.ctx.currentTime + (level === 4 ? 0.16 : 0.11);
     const chord =
-      level === 3
-        ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
-        : [440, 554.37, 659.25];
+      level === 4
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98, 2093.0]
+        : level === 3
+          ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+          : [440, 554.37, 659.25];
     chord.forEach((f, i) => {
       const osc = this.ctx!.createOscillator();
-      osc.type = level === 3 && i >= 3 ? 'sine' : 'triangle';
-      osc.frequency.setValueAtTime(f, t + i * 0.065);
+      osc.type = level >= 3 && i >= 3 ? 'sine' : 'triangle';
+      const step = level === 4 ? 0.055 : 0.065;
+      osc.frequency.setValueAtTime(f, t + i * step);
       const g = this.ctx!.createGain();
-      const dur = level === 3 ? 0.42 : 0.34;
-      g.gain.setValueAtTime(level === 3 ? 0.24 : 0.2, t + i * 0.065);
-      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.065 + dur);
+      const dur = level === 4 ? 0.56 : level === 3 ? 0.42 : 0.34;
+      g.gain.setValueAtTime(level === 4 ? 0.25 : level === 3 ? 0.24 : 0.2, t + i * step);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * step + dur);
       osc.connect(g).connect(this.masterGain!);
-      osc.start(t + i * 0.065);
-      osc.stop(t + i * 0.065 + dur + 0.03);
+      osc.start(t + i * step);
+      osc.stop(t + i * step + dur + 0.04);
     });
+  }
+
+  private playEvolutionReset(keptLevel: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = keptLevel > 1 ? 'triangle' : 'sawtooth';
+    osc.frequency.setValueAtTime(keptLevel > 1 ? 420 : 380, t);
+    osc.frequency.exponentialRampToValueAtTime(keptLevel > 1 ? 185 : 120, t + 0.34);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = keptLevel > 1 ? 1400 : 900;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(keptLevel > 1 ? 0.16 : 0.2, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+    osc.connect(filter).connect(g).connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.4);
   }
 
   private playSlideWhoosh(): void {
