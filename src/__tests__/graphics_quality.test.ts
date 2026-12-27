@@ -12,6 +12,12 @@ import {
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import { resolveDefaultQuality } from '../core/RendererFactory.ts';
 import { BlockCharacterMesh } from '../entities/BlockCharacterMesh.ts';
+import {
+  createCharacterState,
+  PLAYER_HEIGHT_STAND,
+  PLAYER_RADIUS,
+  stepCharacterPhysics,
+} from '../physics/CharacterPhysics.ts';
 import { WorldCollider } from '../physics/WorldCollider.ts';
 import { FirstPersonHands } from '../weapons/FirstPersonHands.ts';
 import { ALL_WEAPON_IDS, WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
@@ -156,7 +162,7 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
     geom.dispose();
   });
 
-  it('enforces Paso 3.4 full-arena desaturated art-direction palette with zero magenta/neon strips', () => {
+  it('uses a vibrant multi-color toy-brick arena palette with restrained accents and zero magenta', () => {
     const sunElevDeg = (Math.asin(GOLDEN_HOUR_SUN_DIR.y) * 180) / Math.PI;
     expect(sunElevDeg).toBeGreaterThanOrEqual(10);
     expect(sunElevDeg).toBeLessThanOrEqual(15);
@@ -190,13 +196,117 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
     expect(amberStrips.length).toBeGreaterThanOrEqual(12);
     expect(cyanStrips.length).toBeLessThanOrEqual(Math.floor(bp.neonStrips.length * 0.5));
 
+    const vibrantColors = new Set([
+      'red',
+      'orange',
+      'yellow',
+      'lime',
+      'darkGreen',
+      'cyan',
+      'royalBlue',
+      'purple',
+    ]);
+    const usedVibrant = new Set<string>();
     for (const b of bp.staticBlocks) {
-      expect(adNames.has(b.color as never), `staticBlock color ${b.color}`).toBe(true);
+      expect(b.color).not.toBe('neonMagenta');
+      if (vibrantColors.has(b.color)) usedVibrant.add(b.color);
     }
     for (const d of bp.destructibleBlocks) {
-      expect(adNames.has(d.color as never), `destructibleBlock color ${d.color}`).toBe(true);
+      expect(d.color).not.toBe('neonMagenta');
+      if (vibrantColors.has(d.color)) usedVibrant.add(d.color);
     }
+    expect(usedVibrant.size).toBeGreaterThanOrEqual(6);
     expect(bp.destructibleBlocks.length).toBeGreaterThanOrEqual(70);
     expect(bp.staticBlocks.filter((b) => !b.decorOnly).length).toBeGreaterThanOrEqual(30);
+  });
+
+  it('guarantees clear spawns, waypoints, underpass headroom, non-overlapping destructibles, and walkable side ramps', () => {
+    const bp = createBrickboxArena();
+    const world = new WorldCollider();
+    const solidBoxes = bp.staticBlocks
+      .filter((b) => !b.decorOnly)
+      .map((b) => ({
+        minX: b.x - b.w * 0.5,
+        minY: b.y,
+        minZ: b.z - b.d * 0.5,
+        maxX: b.x + b.w * 0.5,
+        maxY: b.y + b.h,
+        maxZ: b.z + b.d * 0.5,
+      }));
+    for (const box of solidBoxes) world.addStaticBox(box);
+    bp.destructibleBlocks.forEach((d, idx) => {
+      const h = d.size * 0.5;
+      world.addDestructibleBrick(
+        idx,
+        { minX: d.x - h, minY: d.y, minZ: d.z - h, maxX: d.x + h, maxY: d.y + d.size, maxZ: d.z + h },
+        d.hp,
+        d.color,
+      );
+    });
+
+    const overlapsBox = (
+      ax0: number, ay0: number, az0: number, ax1: number, ay1: number, az1: number,
+      b: { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number },
+    ) => ax0 < b.maxX && ax1 > b.minX && ay0 < b.maxY && ay1 > b.minY && az0 < b.maxZ && az1 > b.minZ;
+
+    // Spawns and waypoints strictly inside bounds and clear of every solid/destructible collider.
+    const allPoints = [...bp.spawns.red, ...bp.spawns.blue, ...bp.ffaSpawns, ...bp.waypoints];
+    for (const pt of allPoints) {
+      expect(Math.abs(pt.x)).toBeLessThanOrEqual(bp.halfSize - 1);
+      expect(Math.abs(pt.z)).toBeLessThanOrEqual(bp.halfSize - 1);
+      const hit = world.intersects(
+        pt.x - PLAYER_RADIUS,
+        pt.y,
+        pt.z - PLAYER_RADIUS,
+        pt.x + PLAYER_RADIUS,
+        pt.y + PLAYER_HEIGHT_STAND,
+        pt.z + PLAYER_RADIUS,
+      );
+      expect(hit, `point (${pt.x}, ${pt.y}, ${pt.z}) collided`).toBe(false);
+    }
+
+    // No destructible brick overlaps any solid static block.
+    for (const d of bp.destructibleBlocks) {
+      const h = d.size * 0.5 - 0.001;
+      for (const box of solidBoxes) {
+        expect(
+          overlapsBox(d.x - h, d.y + 0.001, d.z - h, d.x + h, d.y + d.size - 0.001, d.z + h, box),
+          `destructible (${d.x},${d.y},${d.z}) overlaps static box`,
+        ).toBe(false);
+      }
+    }
+
+    // Central underpass headroom >= 2.6m and clear N-S / E-W ground passage.
+    const upHit = world.raycast({ x: 0, y: 0.2, z: 0 }, { x: 0, y: 1, z: 0 }, 5);
+    expect(upHit).not.toBeNull();
+    expect(upHit!.point.y).toBeGreaterThanOrEqual(2.6);
+    expect(world.raycast({ x: 0, y: 1.0, z: 0 }, { x: 1, y: 0, z: 0 }, 10)).toBeNull();
+    expect(world.raycast({ x: 0, y: 1.0, z: 0 }, { x: -1, y: 0, z: 0 }, 10)).toBeNull();
+
+    // East ramp walks cleanly from ground up onto the central deck (yaw=0 faces -Z).
+    const eastClimber = createCharacterState({ x: 6.3, y: 0, z: 9.8 }, 0);
+    for (let i = 0; i < 120; i++) {
+      stepCharacterPhysics(
+        eastClimber,
+        { forward: 1, right: 0, jump: false, sprint: true, crouch: false, moveSpeedMult: 1, adsHeld: false },
+        world,
+        1 / 60,
+      );
+      if (eastClimber.pos.z <= 2.65 && eastClimber.pos.y >= 3.25) break;
+    }
+    expect(eastClimber.pos.y).toBeGreaterThanOrEqual(3.25);
+
+    // West ramp walks cleanly from ground up onto the central deck (yaw=Math.PI faces +Z).
+    const westClimber = createCharacterState({ x: -6.3, y: 0, z: -9.8 }, Math.PI);
+    for (let i = 0; i < 120; i++) {
+      stepCharacterPhysics(
+        westClimber,
+        { forward: 1, right: 0, jump: false, sprint: true, crouch: false, moveSpeedMult: 1, adsHeld: false },
+        world,
+        1 / 60,
+      );
+      if (westClimber.pos.z >= -2.65 && westClimber.pos.y >= 3.25) break;
+    }
+    expect(westClimber.pos.y).toBeGreaterThanOrEqual(3.25);
   });
 });

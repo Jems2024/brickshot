@@ -210,11 +210,11 @@ export class ArenaBuilder {
     this.addDrones();
     this.addDustMotes();
 
-    // Destructible composite-brick cover barricades (satin-matte architectural blend).
+    // Destructible toy-brick cover barricades (molded plastic gloss matching static bricks).
     const dBlocks = blueprint.destructibleBlocks;
     if (dBlocks.length > 0) {
       const unitGeom = this.geomFactory.getUnitBrickWithStudGeometry();
-      const dMat = this.palette.createInstancedBase(0.62, 0.14);
+      const dMat = this.palette.createInstancedBase(0.32, 0.65);
       this.ownedResources.push(dMat);
       const dMesh = new THREE.InstancedMesh(unitGeom, dMat, dBlocks.length);
       dMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -345,41 +345,41 @@ export class ArenaBuilder {
       this.propRoot.add(prop);
     };
 
-    // Kenney Blaster Kit tactical crates (curated, grounded & symmetrical lanes).
-    place('crateWide', 1.45, -8.8, 0, 14.2, 0.25);
-    place('crateSmall', 0.92, -8.5, 0.42, 14.1, -0.18);
-    place('crateMedium', 1.15, 8.8, 0, -14.2, Math.PI - 0.2);
-    place('crateSmall', 0.9, 8.6, 0.4, -14.1, 0.45);
-    place('crateMedium', 1.15, -2.9, 2.75, 1.8, 0.12);
-    place('crateSmall', 0.85, 2.8, 2.75, -1.8, -0.35);
-    place('crateWide', 1.4, 14.6, 0, 9.8, Math.PI * 0.5);
-    place('crateMedium', 1.18, -14.6, 0, -9.8, 0.14);
-    place('crateSmall', 0.78, -14.55, 0.34, -9.85, -0.26);
+    // Kenney Blaster Kit tactical crates (tucked cleanly against walls/bunkers/deck for half = 22).
+    place('crateWide', 1.45, -8.8, 0, 16.6, 0.25);
+    place('crateSmall', 0.92, -8.5, 0.42, 16.5, -0.18);
+    place('crateMedium', 1.15, 8.8, 0, -16.6, Math.PI - 0.2);
+    place('crateSmall', 0.9, 8.6, 0.4, -16.5, 0.45);
+    place('crateMedium', 1.15, -3.2, 3.35, 2.0, 0.12);
+    place('crateSmall', 0.85, 3.2, 3.35, -2.0, -0.35);
+    place('crateWide', 1.4, 14.6, 0, 11.25, Math.PI * 0.5);
+    place('crateMedium', 1.18, -14.6, 0, -11.25, 0.14);
+    place('crateSmall', 0.78, -14.55, 0.34, -11.3, -0.26);
 
-    // Quaternius Cyberpunk tactical props (grounded AC units, corner terminals, antennas).
-    place('ac', 1.05, -5.5, 0.85, 11.4, Math.PI);
-    place('ac', 1.05, 5.5, 0.85, -11.4, 0);
-    place('acStacked', 1.35, 10.85, 0, 7.8, -Math.PI * 0.5);
-    place('acStacked', 1.22, -10.85, 0, -7.8, Math.PI * 0.5);
-    place('computer', 1.12, -6.2, 0, -13.1, Math.PI * 0.25);
-    place('computer', 1.12, 6.2, 0, 13.1, -Math.PI * 0.75);
-    place('computer', 1.15, -3.3, 2.75, -1.75, Math.PI * 0.25);
-    place('antenna', 3.8, -18.2, 5.95, -16.8, 0.4);
-    place('antenna', 3.4, 18.8, 5.95, 16.5, -0.4);
+    // Quaternius Cyberpunk tactical props (flush on spawn walls, bunkers & deck).
+    place('ac', 1.05, -7.8, 0.85, 14.55, Math.PI);
+    place('ac', 1.05, 7.8, 0.85, -14.55, 0);
+    place('acStacked', 1.35, 13.15, 0, 8.4, -Math.PI * 0.5);
+    place('acStacked', 1.22, -13.15, 0, -8.4, Math.PI * 0.5);
+    place('computer', 1.12, -5.4, 0, -16.4, Math.PI * 0.25);
+    place('computer', 1.12, 5.4, 0, 16.4, -Math.PI * 0.75);
+    place('computer', 1.15, -3.4, 3.35, -1.9, Math.PI * 0.25);
+    place('antenna', 3.8, -22.4, 5.95, -19.0, 0.4);
+    place('antenna', 3.4, 22.4, 5.95, 19.0, -0.4);
 
     // Kenney City Kit Industrial rooftop tanks & chimneys on perimeter parapets.
-    place('detailTank', 2.3, -13.5, 5.95, -19.2, 0);
-    place('detailTank', 2.4, 12.5, 5.95, 19.8, Math.PI);
-    place('chimneyMedium', 4.6, 19.8, 5.95, -10.0, 0);
-    place('chimneyMedium', 4.6, -19.8, 5.95, 10.0, Math.PI);
+    place('detailTank', 2.3, -15.0, 5.95, -22.6, 0);
+    place('detailTank', 2.4, 15.0, 5.95, 22.6, Math.PI);
+    place('chimneyMedium', 4.6, 22.8, 5.95, -11.0, 0);
+    place('chimneyMedium', 4.6, -22.8, 5.95, 11.0, Math.PI);
 
     // Mid-ground Kenney Industrial buildings framing the arena perimeter cleanly (keeping NW sun open).
-    place('indBuildingA', 18.0, 28.5, -0.18, -14.0, -Math.PI * 0.5, 'building');
-    place('indBuildingD', 16.0, -29.0, -0.18, 13.5, Math.PI * 0.5, 'building');
-    place('indBuildingH', 15.0, 14.0, -0.18, -28.0, 0, 'building');
-    place('indBuildingD', 16.0, -14.5, -0.18, 28.5, Math.PI, 'building');
-    place('indBuildingA', 18.0, 28.0, -0.18, 18.0, -Math.PI * 0.5, 'building');
-    place('indBuildingH', 14.5, 3.0, -0.18, 29.0, Math.PI, 'building');
+    place('indBuildingA', 18.0, 32.5, -0.18, -16.0, -Math.PI * 0.5, 'building');
+    place('indBuildingD', 16.0, -33.0, -0.18, 15.5, Math.PI * 0.5, 'building');
+    place('indBuildingH', 15.0, 16.0, -0.18, -32.0, 0, 'building');
+    place('indBuildingD', 16.0, -16.5, -0.18, 32.5, Math.PI, 'building');
+    place('indBuildingA', 18.0, 32.0, -0.18, 20.0, -Math.PI * 0.5, 'building');
+    place('indBuildingH', 14.5, 3.0, -0.18, 33.0, Math.PI, 'building');
   }
 
   dispose(): void {
