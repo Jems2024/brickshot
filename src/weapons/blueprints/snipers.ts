@@ -54,13 +54,17 @@ export const BOLT_AWP_BLUEPRINT: WeaponBlueprint = {
     // Turret dial
     { gx: 0, y: 2.92, gz: -0.85, sx: 0.92, sz: 0.92, height: 0.56, color: 'darkGray', studs: false, partGroup: 'base' },
 
-    // --- EVO LV 2 & 3 ---
-    { gx: -1.16, y: -0.82, gz: -4.2, sx: 0.36, sz: 3.1, height: 0.44, color: 'darkGray', studs: false, partGroup: 'evo2' },
-    { gx: 1.16, y: -0.82, gz: -4.2, sx: 0.36, sz: 3.1, height: 0.44, color: 'darkGray', studs: false, partGroup: 'evo2' },
+    // --- EVO LV 2 (Overclock MK.II: heavy flanking chassis rails + barrel stabilizer collar) ---
+    { gx: -1.24, y: -0.74, gz: -4.2, sx: 0.48, sz: 4.5, height: 0.72, color: 'silver', studs: true, studDirection: 'left', studCountZ: 5, partGroup: 'evo2' },
+    { gx: 1.24, y: -0.74, gz: -4.2, sx: 0.48, sz: 4.5, height: 0.72, color: 'silver', studs: true, studDirection: 'right', studCountZ: 5, partGroup: 'evo2' },
+    { gx: 0, y: -0.82, gz: -11.4, sx: 1.56, sz: 2.2, height: 0.6, color: 'darkGray', studs: true, studDirection: 'down', studCountX: 1, studCountZ: 2, partGroup: 'evo2' },
 
-    { gx: 0, y: -0.45, gz: -14.1, sx: 1.42, sz: 0.9, height: 1.42, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo3' },
-    { gx: -1.24, y: -0.74, gz: -4.5, sx: 0.24, sz: 2.2, height: 0.24, color: 'energyGold', studs: false, partGroup: 'evo3' },
-    { gx: 1.24, y: -0.74, gz: -4.5, sx: 0.24, sz: 2.2, height: 0.24, color: 'energyGold', studs: false, partGroup: 'evo3' },
+    // --- EVO LV 3 (Pack-a-Brick: twin railgun accelerator fins flanking scope + cyan muzzle core) ---
+    { gx: -1.32, y: 0.12, gz: -5.6, sx: 0.36, sz: 6.2, height: 0.56, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 6, partGroup: 'evo3' },
+    { gx: 1.32, y: 0.12, gz: -5.6, sx: 0.36, sz: 6.2, height: 0.56, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 6, partGroup: 'evo3' },
+    { gx: -1.22, y: 1.18, gz: -1.0, sx: 0.3, sz: 3.4, height: 0.42, color: 'energyCyan', studs: true, studDirection: 'left', studCountZ: 3, partGroup: 'evo3' },
+    { gx: 1.22, y: 1.18, gz: -1.0, sx: 0.3, sz: 3.4, height: 0.42, color: 'energyCyan', studs: true, studDirection: 'right', studCountZ: 3, partGroup: 'evo3' },
+    { gx: 0, y: -0.58, gz: -14.25, sx: 1.72, sz: 1.05, height: 1.54, color: 'energyCyan', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
   ],
   adsSightLocal: { x: 0, y: 2.24, z: 2.8 },
   hipPos: { x: 0.175, y: -0.155, z: -0.245 },
@@ -140,13 +144,17 @@ export const BLOCK_50CAL_BLUEPRINT: WeaponBlueprint = {
     // Scope turret
     { gx: 0, y: 3.1, gz: -0.6, sx: 0.98, sz: 0.98, height: 0.56, color: 'darkGray', studs: false, partGroup: 'base' },
 
-    // --- EVO LV 2 & 3 ---
-    { gx: -1.25, y: -0.55, gz: -5.2, sx: 0.36, sz: 3.4, height: 0.44, color: 'darkRed', studs: false, partGroup: 'evo2' },
-    { gx: 1.25, y: -0.55, gz: -5.2, sx: 0.36, sz: 3.4, height: 0.44, color: 'darkRed', studs: false, partGroup: 'evo2' },
+    // --- EVO LV 2 (Overclock MK.II: heavy darkRed flank rails + barrel stabilizer shroud) ---
+    { gx: -1.34, y: -0.5, gz: -5.0, sx: 0.48, sz: 4.8, height: 0.74, color: 'darkRed', studs: true, studDirection: 'left', studCountZ: 5, partGroup: 'evo2' },
+    { gx: 1.34, y: -0.5, gz: -5.0, sx: 0.48, sz: 4.8, height: 0.74, color: 'darkRed', studs: true, studDirection: 'right', studCountZ: 5, partGroup: 'evo2' },
+    { gx: 0, y: -1.04, gz: -11.4, sx: 1.72, sz: 2.8, height: 0.62, color: 'silver', studs: true, studDirection: 'down', studCountX: 2, studCountZ: 3, partGroup: 'evo2' },
 
-    { gx: 0, y: -0.82, gz: -17.4, sx: 2.42, sz: 0.85, height: 1.92, color: 'energyGold', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
-    { gx: -1.32, y: -0.45, gz: -5.5, sx: 0.24, sz: 2.4, height: 0.26, color: 'energyCyan', studs: false, partGroup: 'evo3' },
-    { gx: 1.32, y: -0.45, gz: -5.5, sx: 0.24, sz: 2.4, height: 0.26, color: 'energyCyan', studs: false, partGroup: 'evo3' },
+    // --- EVO LV 3 (Pack-a-Brick: twin Titan railgun fins + golden muzzle crown) ---
+    { gx: -1.42, y: 0.28, gz: -6.2, sx: 0.38, sz: 7.0, height: 0.56, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 6, partGroup: 'evo3' },
+    { gx: 1.42, y: 0.28, gz: -6.2, sx: 0.38, sz: 7.0, height: 0.56, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 6, partGroup: 'evo3' },
+    { gx: -1.3, y: 1.24, gz: -0.8, sx: 0.32, sz: 3.8, height: 0.46, color: 'energyGold', studs: true, studDirection: 'left', studCountZ: 4, partGroup: 'evo3' },
+    { gx: 1.3, y: 1.24, gz: -0.8, sx: 0.32, sz: 3.8, height: 0.46, color: 'energyGold', studs: true, studDirection: 'right', studCountZ: 4, partGroup: 'evo3' },
+    { gx: 0, y: -0.96, gz: -17.55, sx: 2.68, sz: 1.05, height: 2.08, color: 'energyGold', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
   ],
   adsSightLocal: { x: 0, y: 2.35, z: 3.0 },
   hipPos: { x: 0.185, y: -0.155, z: -0.25 },

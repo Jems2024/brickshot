@@ -56,14 +56,18 @@ export const ARC_BLASTER_BLUEPRINT: WeaponBlueprint = {
     { gx: 0, y: -1.75, gz: 4.5, sx: 1.65, sz: 1.0, height: 1.45, color: 'royalBlue', studs: false, partGroup: 'base' },
     { gx: 0, y: -1.65, gz: 3.6, sx: 1.65, sz: 0.9, height: 1.05, color: 'darkGreen', studs: false, partGroup: 'base' },
 
-    // --- EVO LV 2 & 3 ---
-    { gx: -1.2, y: -0.35, gz: -5.4, sx: 0.36, sz: 2.6, height: 0.48, color: 'yellow', studs: false, partGroup: 'evo2' },
-    { gx: 1.2, y: -0.35, gz: -5.4, sx: 0.36, sz: 2.6, height: 0.48, color: 'yellow', studs: false, partGroup: 'evo2' },
-    { gx: 0, y: -5.85, gz: -3.55, sx: 1.72, sz: 1.46, height: 0.52, color: 'lime', rx: 0.44, studs: false, partGroup: 'evo2' },
+    // --- EVO LV 2 (Overclock MK.II: heavy stabilizer side rails + extended lime mag bumper) ---
+    { gx: -1.28, y: -0.28, gz: -5.0, sx: 0.48, sz: 3.8, height: 0.66, color: 'yellow', studs: true, studDirection: 'left', studCountZ: 4, partGroup: 'evo2' },
+    { gx: 1.28, y: -0.28, gz: -5.0, sx: 0.48, sz: 3.8, height: 0.66, color: 'yellow', studs: true, studDirection: 'right', studCountZ: 4, partGroup: 'evo2' },
+    { gx: 0, y: -6.02, gz: -3.65, sx: 1.88, sz: 1.62, height: 0.72, color: 'lime', rx: 0.44, studs: true, studDirection: 'front', studCountX: 2, studCountZ: 1, partGroup: 'evo2' },
+    { gx: 0, y: -1.15, gz: -7.95, sx: 1.86, sz: 1.35, height: 0.56, color: 'darkGray', studs: false, partGroup: 'evo2' },
 
-    { gx: -1.28, y: -0.25, gz: -5.8, sx: 0.24, sz: 1.8, height: 0.26, color: 'energyCyan', studs: false, partGroup: 'evo3' },
-    { gx: 1.28, y: -0.25, gz: -5.8, sx: 0.24, sz: 1.8, height: 0.26, color: 'energyCyan', studs: false, partGroup: 'evo3' },
-    { gx: 0, y: -0.62, gz: -9.05, sx: 1.5, sz: 0.72, height: 1.06, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo3' },
+    // --- EVO LV 3 (Pack-a-Brick: twin elevated accelerator fins + golden muzzle core) ---
+    { gx: -1.38, y: 0.48, gz: -4.4, sx: 0.36, sz: 4.2, height: 0.54, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 4, partGroup: 'evo3' },
+    { gx: 1.38, y: 0.48, gz: -4.4, sx: 0.36, sz: 4.2, height: 0.54, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 4, partGroup: 'evo3' },
+    { gx: -1.44, y: -0.05, gz: -1.4, sx: 0.32, sz: 2.2, height: 0.46, color: 'energyGold', studs: true, studDirection: 'left', studCountZ: 2, partGroup: 'evo3' },
+    { gx: 1.44, y: -0.05, gz: -1.4, sx: 0.32, sz: 2.2, height: 0.46, color: 'energyGold', studs: true, studDirection: 'right', studCountZ: 2, partGroup: 'evo3' },
+    { gx: 0, y: -0.78, gz: -9.2, sx: 1.82, sz: 0.92, height: 1.24, color: 'energyGold', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
   ],
   adsSightLocal: { x: 0, y: 2.24, z: 2.6 },
   hipPos: { x: 0.16, y: -0.145, z: -0.27 },
@@ -125,13 +129,17 @@ export const BRICK_P90_BLUEPRINT: WeaponBlueprint = {
     // --- SIGNATURE HORIZONTAL TRANSLUCENT AMBER 6x2 TOP MAGAZINE ---
     { gx: 0, y: 0.52, gz: 0.95, sx: 1.88, sz: 5.8, height: H_PLATE * 0.95, color: 'amberTranslucent', studs: true, studCountX: 2, studCountZ: 6, partGroup: 'magazine' },
 
-    // --- EVO LV 2 & 3 ---
-    { gx: -1.24, y: -0.35, gz: -4.2, sx: 0.36, sz: 2.3, height: 0.44, color: 'amberTranslucent', studs: false, partGroup: 'evo2' },
-    { gx: 1.24, y: -0.35, gz: -4.2, sx: 0.36, sz: 2.3, height: 0.44, color: 'amberTranslucent', studs: false, partGroup: 'evo2' },
+    // --- EVO LV 2 (Overclock MK.II: twin amber studded side pods + heavy collar) ---
+    { gx: -1.32, y: -0.32, gz: -3.8, sx: 0.48, sz: 3.6, height: 0.68, color: 'amberTranslucent', studs: true, studDirection: 'left', studCountZ: 4, partGroup: 'evo2' },
+    { gx: 1.32, y: -0.32, gz: -3.8, sx: 0.48, sz: 3.6, height: 0.68, color: 'amberTranslucent', studs: true, studDirection: 'right', studCountZ: 4, partGroup: 'evo2' },
+    { gx: 0, y: -1.02, gz: -6.15, sx: 1.72, sz: 1.4, height: 0.5, color: 'silver', studs: false, partGroup: 'evo2' },
 
-    { gx: 0, y: -0.62, gz: -7.15, sx: 1.35, sz: 0.72, height: 1.25, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo3' },
-    { gx: -1.22, y: -0.28, gz: -4.4, sx: 0.22, sz: 1.6, height: 0.24, color: 'energyCyan', studs: false, partGroup: 'evo3' },
-    { gx: 1.22, y: -0.28, gz: -4.4, sx: 0.22, sz: 1.6, height: 0.24, color: 'energyCyan', studs: false, partGroup: 'evo3' },
+    // --- EVO LV 3 (Pack-a-Brick: twin flanking plasma rails + energy muzzle crown) ---
+    { gx: -1.36, y: 0.68, gz: -0.6, sx: 0.34, sz: 4.8, height: 0.46, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 5, partGroup: 'evo3' },
+    { gx: 1.36, y: 0.68, gz: -0.6, sx: 0.34, sz: 4.8, height: 0.46, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 5, partGroup: 'evo3' },
+    { gx: -1.38, y: 0.12, gz: -4.2, sx: 0.3, sz: 2.8, height: 0.42, color: 'energyCyan', studs: true, studDirection: 'left', studCountZ: 3, partGroup: 'evo3' },
+    { gx: 1.38, y: 0.12, gz: -4.2, sx: 0.3, sz: 2.8, height: 0.42, color: 'energyCyan', studs: true, studDirection: 'right', studCountZ: 3, partGroup: 'evo3' },
+    { gx: 0, y: -0.78, gz: -7.28, sx: 1.72, sz: 0.9, height: 1.32, color: 'energyGold', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
   ],
   adsSightLocal: { x: 0, y: 1.78, z: 2.8 },
   hipPos: { x: 0.165, y: -0.125, z: -0.24 },

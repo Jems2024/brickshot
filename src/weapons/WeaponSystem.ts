@@ -19,6 +19,7 @@ import { ALL_WEAPON_IDS, WEAPON_BLUEPRINTS, type WeaponBlueprint } from './Weapo
 import {
   getEffectiveStats,
   getEvolutionLevel,
+  getUpgradedWeaponName,
   WEAPON_STATS,
 } from './WeaponStats.ts';
 
@@ -51,6 +52,7 @@ export interface ClassicReloadState {
 export interface FireResult {
   fired: boolean;
   weaponId: WeaponId;
+  evolution: WeaponEvolutionLevel;
   damage: number;
   headshotMult: number;
   pellets: number;
@@ -58,6 +60,7 @@ export interface FireResult {
   range: number;
   muzzleLocalVm: THREE.Vector3;
   tracerColor: number;
+  streakLenMult: number;
 }
 
 export interface EjectEvent {
@@ -154,6 +157,10 @@ export class WeaponSystem {
 
   getActiveBlueprint(): WeaponBlueprint {
     return WEAPON_BLUEPRINTS[this.activeId];
+  }
+
+  getActiveDisplayName(): string {
+    return getUpgradedWeaponName(this.activeId, this.evolution);
   }
 
   getActiveState(): WeaponRuntimeState {
@@ -333,7 +340,7 @@ export class WeaponSystem {
     this.reload.phase = 'reloading';
     this.reload.elapsed = 0;
     this.reload.duration =
-      base.reloadMode === 'shellByShell' ? (base.shellReloadSec ?? 0.42) : base.reloadSec;
+      base.reloadMode === 'shellByShell' ? eff.shellReloadSec : eff.reloadSec;
     this.ejectFiredForReload = false;
     this.magInFiredForReload = false;
     this.rackImpulseFiredForReload = false;
@@ -482,7 +489,7 @@ export class WeaponSystem {
       this.lastWantAds = wantAds;
       this.bus.emit('adsChange', { active: wantAds, weaponId: this.activeId });
     }
-    const adsStep = dt / base.adsTimeSec;
+    const adsStep = dt / eff.adsTimeSec;
     this.adsProgress = wantAds
       ? Math.min(1, this.adsProgress + adsStep)
       : Math.max(0, this.adsProgress - adsStep * 1.15);
@@ -496,7 +503,7 @@ export class WeaponSystem {
       this.cycleTimer <= 0 &&
       this.switchDip < 0.35
     ) {
-      const wantFire = (base.auto ? opts.fireHeld : fireJustPressed) || Boolean(opts.autoFireTarget);
+      const wantFire = (eff.auto ? opts.fireHeld : fireJustPressed) || Boolean(opts.autoFireTarget);
       if (wantFire) {
         if (st.ammo > 0) {
           st.ammo--;
@@ -510,8 +517,8 @@ export class WeaponSystem {
           this.animator.triggerShotBlowback();
 
           if (base.cycleAction !== 'none' && st.ammo > 0) {
-            this.cycleTimer = base.cycleSec;
-            this.cycleDuration = base.cycleSec;
+            this.cycleTimer = eff.cycleSec;
+            this.cycleDuration = eff.cycleSec;
             this.cycleShellEjected = false;
             this.bus.emit('weaponCycle', { weaponId: this.activeId, kind: base.cycleAction });
           }
@@ -519,13 +526,17 @@ export class WeaponSystem {
           result = {
             fired: true,
             weaponId: this.activeId,
+            evolution: this.evolution,
             damage: eff.damage,
             headshotMult: base.headshotMult,
-            pellets: base.pellets,
-            spreadDeg: THREE.MathUtils.lerp(base.hipSpreadDeg, base.adsSpreadDeg, this.adsBlend),
+            pellets: eff.pellets,
+            spreadDeg:
+              THREE.MathUtils.lerp(base.hipSpreadDeg, base.adsSpreadDeg, this.adsBlend) *
+              eff.spreadMult,
             range: base.range,
             muzzleLocalVm: this.getMuzzleLocalVmPosition().clone(),
-            tracerColor: this.evolution === 3 ? 0x68b5c8 : base.tracerColor,
+            tracerColor: eff.tracerColor,
+            streakLenMult: eff.streakLenMult,
           };
         } else {
           this.triggerReload();
@@ -613,12 +624,11 @@ export class WeaponSystem {
   /** Returns strictly the 2 equipped loadout weapons for HUD slots 1 & 2. */
   getSlotsHud(): WeaponHudSlot[] {
     return this.loadout.map((id, idx) => {
-      const bp = WEAPON_BLUEPRINTS[id];
       const st = this.states.get(id)!;
       const eff = getEffectiveStats(id, this.evolution);
       return {
         id,
-        label: bp.displayName,
+        label: getUpgradedWeaponName(id, this.evolution),
         slot: idx + 1,
         ammo: st.ammo,
         maxAmmo: eff.magSize,

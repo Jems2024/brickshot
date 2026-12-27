@@ -54,7 +54,12 @@ import {
 } from '../ui/MenuController.ts';
 import { loadAutoFirePref, MobileControls } from '../ui/MobileControls.ts';
 import { CombatVFX } from '../vfx/CombatVFX.ts';
-import { getNextEvoCubes, getWeaponVfxProfile, WEAPON_STATS } from '../weapons/WeaponStats.ts';
+import {
+  getNextEvoCubes,
+  getUpgradedWeaponName,
+  getWeaponVfxProfile,
+  WEAPON_STATS,
+} from '../weapons/WeaponStats.ts';
 import { WeaponSystem } from '../weapons/WeaponSystem.ts';
 
 type GamePhase = 'menu' | 'playing' | 'paused' | 'ended';
@@ -450,10 +455,15 @@ export class GameEngine {
       }
     });
 
-    this.bus.on('weaponEvolve', ({ level, isPlayer }) => {
+    this.bus.on('weaponEvolve', ({ weaponId, level, isPlayer }) => {
       if (isPlayer) {
-        this.evoBannerTimer = 1.9;
-        this.evoBannerText = `¡ARMA EVOLUCIONADA A NV. ${level}!`;
+        this.shake.addTrauma(0.22);
+        this.evoBannerTimer = 2.6;
+        const upgraded = getUpgradedWeaponName(weaponId, level);
+        this.evoBannerText =
+          level === 3
+            ? `¡PACK-A-BRICK NV. 3! → ${upgraded}`
+            : `¡OVERCLOCK NV. 2! → ${upgraded}`;
       }
     });
 
@@ -612,6 +622,9 @@ export class GameEngine {
           this.entities.player.deaths = me.deaths;
           this.entities.player.streak = me.streak;
           this.entities.player.cubesCollected = me.cubes;
+          if (me.cubes > this.weapons.getCubes()) {
+            this.weapons.addCubes(me.cubes - this.weapons.getCubes());
+          }
           this.prediction.reconcile(
             this.entities.player.state,
             me,
@@ -1244,12 +1257,19 @@ export class GameEngine {
       this.bus.emit('shot', {
         weaponId: fireRes.weaponId,
         isPlayer: true,
+        evolution: fireRes.evolution,
       });
 
       const fireSeq = this.nextFireSeq++;
       const vfxProfile = getWeaponVfxProfile(fireRes.weaponId);
+      const flashSize =
+        fireRes.evolution === 3 && vfxProfile.flashSize === 'compact'
+          ? 'standard'
+          : fireRes.evolution === 3
+            ? 'heavy'
+            : vfxProfile.flashSize;
       const fireTrauma =
-        vfxProfile.flashSize === 'heavy' ? 0.36 : vfxProfile.flashSize === 'standard' ? 0.2 : 0.13;
+        flashSize === 'heavy' ? 0.36 : flashSize === 'standard' ? 0.2 : 0.13;
       this.shake.addTrauma(fireTrauma);
       const scoped = this.weapons.isSniperScopeActive();
       const muzzleWorld = this.vmLocalToWorldAligned(fireRes.muzzleLocalVm, this.tmpMuzzleAligned);
@@ -1261,7 +1281,7 @@ export class GameEngine {
       }
 
       if (!scoped) {
-        this.vfx.flashMuzzle(muzzleWorld, fireRes.tracerColor, baseFwd, vfxProfile.flashSize, true);
+        this.vfx.flashMuzzle(muzzleWorld, fireRes.tracerColor, baseFwd, flashSize, true);
       }
 
       if (this.isOnline) {
@@ -1296,6 +1316,7 @@ export class GameEngine {
             this.world,
             this.debris,
             this.vfx,
+            fireRes.streakLenMult,
           );
         }
       }
@@ -1540,7 +1561,7 @@ export class GameEngine {
       alive: p.alive,
       respawnTimer: p.respawnTimer,
       activeWeapon: activeWpn.id,
-      weaponName: activeWpn.displayName,
+      weaponName: this.weapons.getActiveDisplayName(),
       ammo: activeState.ammo,
       maxAmmo: activeSlot.maxAmmo,
       reserveLabel: '∞',

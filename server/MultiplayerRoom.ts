@@ -465,7 +465,7 @@ export class MultiplayerRoom {
     c.reloadWeaponId = weaponId;
     c.reloadTimer = Math.max(
       0.35,
-      base.reloadMode === 'shellByShell' ? (base.shellReloadSec ?? 0.42) : base.reloadSec,
+      base.reloadMode === 'shellByShell' ? eff.shellReloadSec : eff.reloadSec,
     );
   }
 
@@ -500,11 +500,12 @@ export class MultiplayerRoom {
       }
     }
 
+    const eff = getEffectiveStats(wId, shooter.evolution);
     if (shooter.ammo[wId] <= 0) {
       shooter.reloadWeaponId = wId;
       shooter.reloadTimer = Math.max(
         0.35,
-        base.reloadMode === 'shellByShell' ? (base.shellReloadSec ?? 0.42) : base.reloadSec,
+        base.reloadMode === 'shellByShell' ? eff.shellReloadSec : eff.reloadSec,
       );
       return;
     }
@@ -513,9 +514,8 @@ export class MultiplayerRoom {
     shooter.state.yaw = Number.isFinite(payload.yaw) ? payload.yaw : shooter.state.yaw;
     shooter.state.pitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, Number.isFinite(payload.pitch) ? payload.pitch : 0));
 
-    const eff = getEffectiveStats(wId, shooter.evolution);
     const minInterval = base.cycleAction !== 'none'
-      ? Math.max(eff.fireIntervalSec, base.cycleSec)
+      ? Math.max(eff.fireIntervalSec, eff.cycleSec)
       : eff.fireIntervalSec;
     shooter.fireCooldown = Math.max(0.05, minInterval * 0.85);
 
@@ -526,12 +526,12 @@ export class MultiplayerRoom {
       z: shooter.state.pos.z,
     };
     const baseFwd = dirFromYawPitch(shooter.state.yaw, shooter.state.pitch);
-    const spreadDeg = payload.ads ? base.adsSpreadDeg : base.hipSpreadDeg;
+    const spreadDeg = (payload.ads ? base.adsSpreadDeg : base.hipSpreadDeg) * eff.spreadMult;
     const range = base.range;
     const damage = eff.damage;
 
     const seed = createShotSeed(wId, payload.fireSeq, 0);
-    const dirs = generatePelletDirections(baseFwd, spreadDeg, base.pellets, seed);
+    const dirs = generatePelletDirections(baseFwd, spreadDeg, eff.pellets, seed);
     const ends: Vec3[] = [];
     let primaryVictim: ServerCombatant | null = null;
     let totalDamage = 0;
@@ -618,8 +618,12 @@ export class MultiplayerRoom {
       attacker.streak++;
 
       if (attacker.streak > 0 && attacker.streak % 3 === 0) {
+        const prevEvo = attacker.evolution;
         attacker.cubes++;
         attacker.evolution = getEvolutionLevel(attacker.cubes);
+        if (attacker.evolution > prevEvo) {
+          attacker.ammo = createFullAmmo(attacker.evolution);
+        }
       }
 
       if (attacker.team === 'red') this.redScore++;
@@ -775,7 +779,7 @@ export class MultiplayerRoom {
           if (base.reloadMode === 'shellByShell') {
             c.ammo[rw] = Math.min(eff.magSize, c.ammo[rw] + 1);
             if (c.ammo[rw] < eff.magSize) {
-              c.reloadTimer = Math.max(0.35, base.shellReloadSec ?? 0.42);
+              c.reloadTimer = Math.max(0.35, eff.shellReloadSec);
             } else {
               c.reloadWeaponId = null;
             }
@@ -899,8 +903,12 @@ export class MultiplayerRoom {
         if (!c.alive) continue;
         const d = Math.hypot(c.state.pos.x - cube.pos.x, c.state.pos.z - cube.pos.z);
         if (d < (c.isBot ? 1.5 : 2.1)) {
+          const prevEvo = c.evolution;
           c.cubes++;
           c.evolution = getEvolutionLevel(c.cubes);
+          if (c.evolution > prevEvo) {
+            c.ammo = createFullAmmo(c.evolution);
+          }
           c.hp = Math.min(c.maxHp, c.hp + 10);
           this.broadcast({
             type: 's:cube_pickup',

@@ -1,4 +1,5 @@
 import type { HudState, WeaponId } from '../core/Types.ts';
+import { EVO_THRESHOLDS } from '../weapons/WeaponStats.ts';
 
 export class HudController {
   private root: HTMLElement;
@@ -448,12 +449,18 @@ export class HudController {
     this.els.hpAlert.classList.toggle('visible', isDamaged);
 
     // Evolution
-    this.els.evoLevel.textContent = `EVO NV. ${s.evolution}`;
+    this.els.evoLevel.textContent =
+      s.evolution === 3
+        ? 'PACK-A-BRICK NV. 3'
+        : s.evolution === 2
+          ? 'OVERCLOCK NV. 2'
+          : 'EVO NV. 1';
     if (s.nextEvoCubes === null) {
       this.els.evoCubes.textContent = `${s.cubes} CUBOS · MÁX`;
       this.els.evoBar.style.width = '100%';
     } else {
-      const prevFloor = s.evolution === 1 ? 0 : 4;
+      const prevFloor =
+        s.evolution === 1 ? EVO_THRESHOLDS[0].cubes : EVO_THRESHOLDS[1].cubes;
       const pct = Math.max(0, Math.min(100, ((s.cubes - prevFloor) / (s.nextEvoCubes - prevFloor)) * 100));
       this.els.evoCubes.textContent = `${s.cubes} / ${s.nextEvoCubes} CUBOS`;
       this.els.evoBar.style.width = `${pct}%`;
@@ -467,8 +474,8 @@ export class HudController {
     this.els.ammoCur.classList.toggle('low', s.ammo <= Math.ceil(s.maxAmmo * 0.25));
     this.els.ammoMax.textContent = `/ ${s.maxAmmo}`;
 
-    // Weapon slots (rebuild only on active weapon or loadout change, never on ammo tick)
-    const slotsKey = `${s.activeWeapon}|${s.slots.map((x) => `${x.id}:${x.slot}`).join(',')}`;
+    // Weapon slots (rebuild only on active weapon, evolution tier, or loadout change)
+    const slotsKey = `${s.activeWeapon}|${s.evolution}|${s.slots.map((x) => `${x.id}:${x.slot}:${x.label}`).join(',')}`;
     if (slotsKey !== this.lastSlotsKey) {
       this.lastSlotsKey = slotsKey;
       this.els.slots.innerHTML = s.slots

@@ -55,9 +55,29 @@ export const WEAPON_CATEGORIES: { id: WeaponCategory; label: string }[] = [
 
 export const EVO_THRESHOLDS: { level: WeaponEvolutionLevel; cubes: number }[] = [
   { level: 1, cubes: 0 },
-  { level: 2, cubes: 4 },
-  { level: 3, cubes: 10 },
+  { level: 2, cubes: 12 },
+  { level: 3, cubes: 28 },
 ];
+
+export const PACK_A_BRICK_NAMES: Record<WeaponId, string> = {
+  snap9: 'VORTEX-9',
+  eagle50: 'SOLAR EAGLE .50',
+  arcBlaster: 'ARC-TEMPEST',
+  brickP90: 'SWARM-9000',
+  brick8Rail: 'RAIL-BREAKER VIII',
+  ak47: 'IRON TSAR 47',
+  brickPump12: 'THUNDER-12',
+  auto12: 'CYCLONE-12',
+  boltAwp: 'STARPIERCER .338',
+  block50Cal: 'TITAN-50 RAIL',
+};
+
+export function getUpgradedWeaponName(id: WeaponId, evo: WeaponEvolutionLevel): string {
+  const baseName = WEAPON_STATS[id].displayName;
+  if (evo === 3) return PACK_A_BRICK_NAMES[id];
+  if (evo === 2) return `${baseName} MK.II`;
+  return baseName;
+}
 
 export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
   // ==================== PISTOLAS (2) ====================
@@ -374,13 +394,26 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
   },
 };
 
+export type EvoTierLabel = 'BASE' | 'MK.II' | 'PACK-A-BRICK';
+
 export interface EffectiveWeaponStats {
   damage: number;
   rpm: number;
   magSize: number;
   recoilMult: number;
+  reloadSec: number;
+  shellReloadSec: number;
+  cycleSec: number;
+  adsTimeSec: number;
+  spreadMult: number;
+  pellets: number;
+  auto: boolean;
   reach: number;
   fireIntervalSec: number;
+  upgradedName: string;
+  tierLabel: EvoTierLabel;
+  tracerColor: number;
+  streakLenMult: number;
 }
 
 export const WEAPON_VFX_PROFILES: Record<WeaponId, WeaponVfxProfile> = {
@@ -401,14 +434,14 @@ export function getWeaponVfxProfile(id: WeaponId): WeaponVfxProfile {
 }
 
 export function getEvolutionLevel(cubes: number): WeaponEvolutionLevel {
-  if (cubes >= 10) return 3;
-  if (cubes >= 4) return 2;
+  if (cubes >= EVO_THRESHOLDS[2].cubes) return 3;
+  if (cubes >= EVO_THRESHOLDS[1].cubes) return 2;
   return 1;
 }
 
 export function getNextEvoCubes(cubes: number): number | null {
-  if (cubes < 4) return 4;
-  if (cubes < 10) return 10;
+  if (cubes < EVO_THRESHOLDS[1].cubes) return EVO_THRESHOLDS[1].cubes;
+  if (cubes < EVO_THRESHOLDS[2].cubes) return EVO_THRESHOLDS[2].cubes;
   return null;
 }
 
@@ -417,18 +450,40 @@ export function getEffectiveStats(
   evo: WeaponEvolutionLevel,
 ): EffectiveWeaponStats {
   const base = WEAPON_STATS[id];
-  const dmgMult = evo === 3 ? 1.22 : evo === 2 ? 1.11 : 1.0;
-  const rpmMult = evo === 3 ? 1.15 : evo === 2 ? 1.07 : 1.0;
-  const magBonus = evo === 3 ? Math.max(1, Math.ceil(base.magSize * 0.3)) : evo === 2 ? Math.max(1, Math.ceil(base.magSize * 0.15)) : 0;
-  const recoilMult = evo === 3 ? 0.72 : evo === 2 ? 0.85 : 1.0;
-
+  const dmgMult = evo === 3 ? 1.65 : evo === 2 ? 1.3 : 1.0;
+  const rpmMult = evo === 3 ? 1.28 : evo === 2 ? 1.15 : 1.0;
+  const magBonus =
+    evo === 3
+      ? Math.max(4, Math.ceil(base.magSize * 0.85))
+      : evo === 2
+        ? Math.max(2, Math.ceil(base.magSize * 0.45))
+        : 0;
+  const recoilMult = evo === 3 ? 0.58 : evo === 2 ? 0.78 : 1.0;
+  const reloadMult = evo === 3 ? 0.68 : evo === 2 ? 0.82 : 1.0;
+  const shellReloadMult = evo === 3 ? 0.66 : evo === 2 ? 0.82 : 1.0;
+  const cycleMult = evo === 3 ? 0.7 : evo === 2 ? 0.84 : 1.0;
+  const adsMult = evo === 3 ? 0.76 : evo === 2 ? 0.86 : 1.0;
+  const spreadMult = evo === 3 ? 0.62 : evo === 2 ? 0.8 : 1.0;
+  const pelletBonus = base.pellets > 1 ? (evo === 3 ? 4 : evo === 2 ? 1 : 0) : 0;
   const rpm = base.rpm * rpmMult;
+
   return {
     damage: Math.round(base.damage * dmgMult),
     rpm,
     magSize: base.magSize + magBonus,
     recoilMult,
+    reloadSec: base.reloadSec * reloadMult,
+    shellReloadSec: (base.shellReloadSec ?? 0.42) * shellReloadMult,
+    cycleSec: base.cycleSec * cycleMult,
+    adsTimeSec: base.adsTimeSec * adsMult,
+    spreadMult,
+    pellets: base.pellets + pelletBonus,
+    auto: base.auto || (evo === 3 && id === 'eagle50'),
     reach: base.range,
     fireIntervalSec: 60 / rpm,
+    upgradedName: getUpgradedWeaponName(id, evo),
+    tierLabel: evo === 3 ? 'PACK-A-BRICK' : evo === 2 ? 'MK.II' : 'BASE',
+    tracerColor: evo === 3 ? 0x6ec6dc : evo === 2 ? 0xf4c46a : base.tracerColor,
+    streakLenMult: evo === 3 ? 1.42 : evo === 2 ? 1.18 : 1.0,
   };
 }

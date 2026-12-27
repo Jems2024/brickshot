@@ -406,6 +406,9 @@ export class SpringAnimator {
     );
 
     if (parts.evo2.visible) parts.evo2.scale.setScalar(evoPopScale);
-    if (parts.evo3.visible) parts.evo3.scale.setScalar(evoPopScale);
+    if (parts.evo3.visible) {
+      const pulse = evoPopScale * (1 + Math.sin(time * 5.2) * 0.022);
+      parts.evo3.scale.setScalar(pulse);
+    }
   }
 }

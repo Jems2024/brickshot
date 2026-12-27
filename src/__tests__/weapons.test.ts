@@ -7,7 +7,14 @@ import { EventBus } from '../core/EventBus.ts';
 import { FirstPersonHands } from '../weapons/FirstPersonHands.ts';
 import { ALL_WEAPON_IDS, WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
 import { WeaponSystem } from '../weapons/WeaponSystem.ts';
-import { getEffectiveStats, getEvolutionLevel, WEAPON_STATS } from '../weapons/WeaponStats.ts';
+import {
+  EVO_THRESHOLDS,
+  getEffectiveStats,
+  getEvolutionLevel,
+  getNextEvoCubes,
+  getUpgradedWeaponName,
+  WEAPON_STATS,
+} from '../weapons/WeaponStats.ts';
 
 function makeSystem(): WeaponSystem {
   const geom = new BrickGeometryFactory();
@@ -44,8 +51,8 @@ describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
       const model = builder.buildModel(bp.specs, bp.scale);
       expect(model.brickCount).toBeGreaterThanOrEqual(8);
       expect(model.studCount).toBeGreaterThanOrEqual(4);
-      expect(model.parts.evo2.children.length).toBeGreaterThan(0);
-      expect(model.parts.evo3.children.length).toBeGreaterThan(0);
+      expect(model.parts.evo2.children.length).toBeGreaterThanOrEqual(2);
+      expect(model.parts.evo3.children.length).toBeGreaterThanOrEqual(2);
       expect(Number.isFinite(bp.adsSightLocal.y)).toBe(true);
     }
 
@@ -107,12 +114,17 @@ describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
     expect(sys.getActiveId()).toBe('snap9');
   });
 
-  it('evolves weapons from Lv1 -> Lv2 -> Lv3 at 4 and 10 cubes with stat upgrades', () => {
+  it('evolves weapons Pack-a-Brick style (Lv1 -> Lv2 -> Lv3 at 12 and 28 cubes) with dramatic transformations', () => {
     const sys = makeSystem();
     expect(sys.getEvolutionLevel()).toBe(1);
-    expect(getEvolutionLevel(3)).toBe(1);
-    expect(getEvolutionLevel(4)).toBe(2);
-    expect(getEvolutionLevel(10)).toBe(3);
+    expect(EVO_THRESHOLDS.map((t) => t.cubes)).toEqual([0, 12, 28]);
+    expect(getEvolutionLevel(11)).toBe(1);
+    expect(getEvolutionLevel(12)).toBe(2);
+    expect(getEvolutionLevel(27)).toBe(2);
+    expect(getEvolutionLevel(28)).toBe(3);
+    expect(getNextEvoCubes(0)).toBe(12);
+    expect(getNextEvoCubes(12)).toBe(28);
+    expect(getNextEvoCubes(28)).toBeNull();
 
     const base = getEffectiveStats('brick8Rail', 1);
     const lv2 = getEffectiveStats('brick8Rail', 2);
@@ -120,13 +132,50 @@ describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
 
     expect(lv2.damage).toBeGreaterThan(base.damage);
     expect(lv2.magSize).toBeGreaterThan(base.magSize);
+    expect(lv2.reloadSec).toBeLessThan(base.reloadSec);
+    expect(lv2.adsTimeSec).toBeLessThan(base.adsTimeSec);
+    expect(lv2.spreadMult).toBeLessThan(base.spreadMult);
     expect(lv3.damage).toBeGreaterThan(lv2.damage);
     expect(lv3.rpm).toBeGreaterThan(lv2.rpm);
+    expect(lv3.magSize).toBeGreaterThan(lv2.magSize);
+    expect(lv3.reloadSec).toBeLessThan(lv2.reloadSec);
+    expect(lv3.adsTimeSec).toBeLessThan(lv2.adsTimeSec);
+    expect(lv3.spreadMult).toBeLessThan(lv2.spreadMult);
 
-    sys.addCubes(4);
+    // Signature Pack-a-Brick renames across tiers.
+    expect(getUpgradedWeaponName('snap9', 1)).toBe('SNAP-9');
+    expect(getUpgradedWeaponName('snap9', 2)).toBe('SNAP-9 MK.II');
+    expect(getUpgradedWeaponName('snap9', 3)).toBe('VORTEX-9');
+    expect(getUpgradedWeaponName('brick8Rail', 3)).toBe('RAIL-BREAKER VIII');
+
+    // Shotgun extra pellets & faster cycle speed.
+    expect(getEffectiveStats('brickPump12', 1).pellets).toBe(8);
+    expect(getEffectiveStats('brickPump12', 2).pellets).toBe(9);
+    expect(getEffectiveStats('brickPump12', 3).pellets).toBe(12);
+    expect(getEffectiveStats('auto12', 3).pellets).toBe(12);
+    expect(getEffectiveStats('brickPump12', 3).cycleSec).toBeLessThan(
+      getEffectiveStats('brickPump12', 1).cycleSec,
+    );
+
+    // Functional mutation: Block Eagle .50 becomes full-auto Solar Eagle .50 at Lv.3.
+    expect(getEffectiveStats('eagle50', 1).auto).toBe(false);
+    expect(getEffectiveStats('eagle50', 2).auto).toBe(false);
+    expect(getEffectiveStats('eagle50', 3).auto).toBe(true);
+    expect(getEffectiveStats('eagle50', 3).upgradedName).toBe('SOLAR EAGLE .50');
+
+    // Live WeaponSystem evolution updates names, slots and expanded mag capacity.
+    sys.resetForNewMatch(['snap9', 'eagle50']);
+    sys.addCubes(12);
     expect(sys.getEvolutionLevel()).toBe(2);
-    sys.addCubes(6);
+    expect(sys.getActiveDisplayName()).toBe('SNAP-9 MK.II');
+    expect(sys.getSlotsHud().map((s) => s.label)).toEqual(['SNAP-9 MK.II', 'BLOCK EAGLE .50 MK.II']);
+    expect(sys.getActiveState().ammo).toBe(getEffectiveStats('snap9', 2).magSize);
+
+    sys.addCubes(16);
     expect(sys.getEvolutionLevel()).toBe(3);
+    expect(sys.getActiveDisplayName()).toBe('VORTEX-9');
+    expect(sys.getSlotsHud().map((s) => s.label)).toEqual(['VORTEX-9', 'SOLAR EAGLE .50']);
+    expect(sys.getActiveState().ammo).toBe(getEffectiveStats('snap9', 3).magSize);
   });
 
   it('executes classic magazine reload on SNAP-9 and topMag amber reload on BRICK-P90', () => {

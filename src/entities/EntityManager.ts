@@ -472,6 +472,7 @@ export class EntityManager {
     world: WorldCollider,
     debris: DebrisPhysics,
     vfx: CombatVFX,
+    streakLenMult = 1.0,
   ): { hit: boolean; headshot: boolean; kill: boolean } {
     const ffa = this.mode === 'ffa';
     const wallHit = world.raycast(origin, dir, maxDist);
@@ -496,7 +497,7 @@ export class EntityManager {
     }
 
     const vfxProfile = getWeaponVfxProfile(weaponId);
-    vfx.spawnTracer(tracerStart, endPoint, tracerColor, 0.085, vfxProfile.streakLen);
+    vfx.spawnTracer(tracerStart, endPoint, tracerColor, 0.085, vfxProfile.streakLen * streakLenMult);
 
     if (hitBot) {
       const dmg = Math.round(damage * (headshot ? headshotMult : 1.0));

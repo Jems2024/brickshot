@@ -48,13 +48,17 @@ export const BRICK_PUMP12_BLUEPRINT: WeaponBlueprint = {
     // Blue recoil buttpad
     { gx: 0, y: -2.75, gz: 7.65, sx: 1.98, sz: 0.56, height: 3.15, color: 'royalBlue', studs: false, partGroup: 'base' },
 
-    // --- EVO LV 2 & 3 ---
-    { gx: -1.16, y: -0.45, gz: 0.2, sx: 0.34, sz: 3.1, height: 0.65, color: 'orange', studs: true, studDirection: 'left', studCountZ: 4, partGroup: 'evo2' },
-    { gx: 0, y: -1.05, gz: -9.85, sx: 1.45, sz: 1.15, height: 1.55, color: 'darkGray', studs: false, partGroup: 'evo2' },
+    // --- EVO LV 2 (Overclock MK.II: twin orange side shell saddles + heavy choke collar) ---
+    { gx: -1.24, y: -0.38, gz: -0.35, sx: 0.44, sz: 3.9, height: 0.85, color: 'orange', studs: true, studDirection: 'left', studCountZ: 4, partGroup: 'evo2' },
+    { gx: 1.24, y: -0.38, gz: -0.35, sx: 0.44, sz: 3.9, height: 0.85, color: 'orange', studs: true, studDirection: 'right', studCountZ: 4, partGroup: 'evo2' },
+    { gx: 0, y: -1.16, gz: -9.85, sx: 1.88, sz: 1.45, height: 1.62, color: 'silver', studs: true, studDirection: 'down', studCountX: 2, studCountZ: 1, partGroup: 'evo2' },
 
-    { gx: 0, y: -0.25, gz: -10.55, sx: 1.72, sz: 0.85, height: 0.96, color: 'energyGold', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
-    { gx: -1.24, y: -0.4, gz: -2.6, sx: 0.22, sz: 1.5, height: 0.24, color: 'energyCyan', studs: false, partGroup: 'evo3' },
-    { gx: 1.24, y: -0.4, gz: -2.6, sx: 0.22, sz: 1.5, height: 0.24, color: 'energyCyan', studs: false, partGroup: 'evo3' },
+    // --- EVO LV 3 (Pack-a-Brick: twin glowing barrel accelerator rails + thunder choke crown) ---
+    { gx: -1.24, y: 0.35, gz: -4.2, sx: 0.34, sz: 4.4, height: 0.52, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 5, partGroup: 'evo3' },
+    { gx: 1.24, y: 0.35, gz: -4.2, sx: 0.34, sz: 4.4, height: 0.52, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 5, partGroup: 'evo3' },
+    { gx: -1.36, y: -0.1, gz: -0.35, sx: 0.3, sz: 2.6, height: 0.46, color: 'energyGold', studs: true, studDirection: 'left', studCountZ: 3, partGroup: 'evo3' },
+    { gx: 1.36, y: -0.1, gz: -0.35, sx: 0.3, sz: 2.6, height: 0.46, color: 'energyGold', studs: true, studDirection: 'right', studCountZ: 3, partGroup: 'evo3' },
+    { gx: 0, y: -0.42, gz: -10.75, sx: 2.1, sz: 1.0, height: 1.18, color: 'energyGold', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
   ],
   adsSightLocal: { x: 0, y: 1.55, z: 2.6 },
   hipPos: { x: 0.165, y: -0.145, z: -0.255 },
@@ -112,13 +116,17 @@ export const AUTO12_BLUEPRINT: WeaponBlueprint = {
     { gx: 0, y: -3.75, gz: 0.95, sx: 1.48, sz: 1.45, height: 2.65, color: 'red', rx: -0.32, studs: false, partGroup: 'base' },
     { gx: 0, y: -3.35, gz: 0.85, sx: 1.54, sz: 0.82, height: 1.9, color: 'carbon', rx: -0.32, studs: false, partGroup: 'base' },
 
-    // --- EVO LV 2 & 3 ---
-    { gx: -1.36, y: -0.22, gz: -5.2, sx: 0.36, sz: 2.8, height: 0.44, color: 'red', studs: false, partGroup: 'evo2' },
-    { gx: 1.36, y: -0.22, gz: -5.2, sx: 0.36, sz: 2.8, height: 0.44, color: 'red', studs: false, partGroup: 'evo2' },
+    // --- EVO LV 2 (Overclock MK.II: heavy red studded flank rails + extended drum muzzle shroud) ---
+    { gx: -1.4, y: -0.24, gz: -4.95, sx: 0.48, sz: 4.1, height: 0.68, color: 'red', studs: true, studDirection: 'left', studCountZ: 4, partGroup: 'evo2' },
+    { gx: 1.4, y: -0.24, gz: -4.95, sx: 0.48, sz: 4.1, height: 0.68, color: 'red', studs: true, studDirection: 'right', studCountZ: 4, partGroup: 'evo2' },
+    { gx: 0, y: -1.16, gz: -8.35, sx: 1.82, sz: 1.65, height: 0.64, color: 'silver', studs: false, partGroup: 'evo2' },
 
-    { gx: 0, y: -0.78, gz: -9.65, sx: 1.62, sz: 0.82, height: 1.38, color: 'energyGold', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
-    { gx: -1.42, y: -0.14, gz: -5.2, sx: 0.24, sz: 2.0, height: 0.24, color: 'energyCyan', studs: false, partGroup: 'evo3' },
-    { gx: 1.42, y: -0.14, gz: -5.2, sx: 0.24, sz: 2.0, height: 0.24, color: 'energyCyan', studs: false, partGroup: 'evo3' },
+    // --- EVO LV 3 (Pack-a-Brick: twin elevated energy rails + cyclone muzzle crown) ---
+    { gx: -1.48, y: 0.62, gz: -4.3, sx: 0.36, sz: 4.8, height: 0.54, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 5, partGroup: 'evo3' },
+    { gx: 1.48, y: 0.62, gz: -4.3, sx: 0.36, sz: 4.8, height: 0.54, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 5, partGroup: 'evo3' },
+    { gx: -1.52, y: -0.02, gz: -0.6, sx: 0.32, sz: 2.6, height: 0.46, color: 'energyGold', studs: true, studDirection: 'left', studCountZ: 3, partGroup: 'evo3' },
+    { gx: 1.52, y: -0.02, gz: -0.6, sx: 0.32, sz: 2.6, height: 0.46, color: 'energyGold', studs: true, studDirection: 'right', studCountZ: 3, partGroup: 'evo3' },
+    { gx: 0, y: -0.92, gz: -9.85, sx: 1.98, sz: 1.0, height: 1.44, color: 'energyGold', studs: true, studCountX: 2, studCountZ: 1, partGroup: 'evo3' },
   ],
   adsSightLocal: { x: 0, y: 2.38, z: 2.6 },
   hipPos: { x: 0.17, y: -0.14, z: -0.245 },

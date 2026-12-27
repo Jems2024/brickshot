@@ -1,5 +1,5 @@
 import type { EventBus } from '../core/EventBus.ts';
-import type { WeaponId } from '../core/Types.ts';
+import type { WeaponEvolutionLevel, WeaponId } from '../core/Types.ts';
 import { WEAPON_STATS } from '../weapons/WeaponStats.ts';
 
 /**
@@ -37,8 +37,8 @@ export class ProceduralAudio {
   }
 
   attachBus(bus: EventBus): void {
-    bus.on('shot', ({ weaponId, isPlayer }) => {
-      this.playShot(weaponId, isPlayer ? 1.0 : 0.25);
+    bus.on('shot', ({ weaponId, isPlayer, evolution }) => {
+      this.playShot(weaponId, isPlayer ? 1.0 : 0.25, evolution ?? 1);
     });
     bus.on('hit', ({ headshot, kill, cracked }) => {
       this.playHitmarker(headshot, kill);
@@ -85,7 +85,11 @@ export class ProceduralAudio {
     return buf;
   }
 
-  private playShot(weaponId: WeaponId, volScale: number): void {
+  private playShot(
+    weaponId: WeaponId,
+    volScale: number,
+    evolution: WeaponEvolutionLevel = 1,
+  ): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const t = this.ctx.currentTime;
     const cat = WEAPON_STATS[weaponId].category;
@@ -193,6 +197,65 @@ export class ProceduralAudio {
     noise.connect(filter).connect(ng).connect(this.masterGain);
     noise.start(t);
     noise.stop(t + noiseDur + 0.02);
+
+    // Pack-a-Brick audio signature (Call of Duty Zombies Pack-a-Punch style).
+    if (evolution === 2) {
+      const sub = this.ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(115, t);
+      sub.frequency.exponentialRampToValueAtTime(42, t + 0.11);
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime(0.14 * volScale, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      sub.connect(sg).connect(this.masterGain);
+      sub.start(t);
+      sub.stop(t + 0.13);
+
+      const harm = this.ctx.createOscillator();
+      harm.type = 'triangle';
+      harm.frequency.setValueAtTime(920, t);
+      harm.frequency.exponentialRampToValueAtTime(420, t + 0.075);
+      const hg = this.ctx.createGain();
+      hg.gain.setValueAtTime(0.12 * volScale, t);
+      hg.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+      harm.connect(hg).connect(this.masterGain);
+      harm.start(t);
+      harm.stop(t + 0.09);
+    } else if (evolution === 3) {
+      // Iconic Pack-a-Punch laser-infused harmonic sweep + deep cannon thump.
+      const sub = this.ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(130, t);
+      sub.frequency.exponentialRampToValueAtTime(36, t + 0.16);
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime(0.22 * volScale, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
+      sub.connect(sg).connect(this.masterGain);
+      sub.start(t);
+      sub.stop(t + 0.18);
+
+      const pew = this.ctx.createOscillator();
+      pew.type = 'sine';
+      pew.frequency.setValueAtTime(1620, t);
+      pew.frequency.exponentialRampToValueAtTime(340, t + 0.135);
+      const pg = this.ctx.createGain();
+      pg.gain.setValueAtTime(0.16 * volScale, t);
+      pg.gain.exponentialRampToValueAtTime(0.001, t + 0.145);
+      pew.connect(pg).connect(this.masterGain);
+      pew.start(t);
+      pew.stop(t + 0.155);
+
+      const det = this.ctx.createOscillator();
+      det.type = 'triangle';
+      det.frequency.setValueAtTime(1180, t);
+      det.frequency.exponentialRampToValueAtTime(260, t + 0.12);
+      const dg = this.ctx.createGain();
+      dg.gain.setValueAtTime(0.13 * volScale, t);
+      dg.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+      det.connect(dg).connect(this.masterGain);
+      det.start(t);
+      det.stop(t + 0.14);
+    }
   }
 
   private playPumpRack(): void {
@@ -384,18 +447,26 @@ export class ProceduralAudio {
 
   private playEvolutionFanfare(level: number): void {
     if (!this.ctx || !this.masterGain) return;
-    const t = this.ctx.currentTime;
-    const chord = level === 3 ? [523.25, 659.25, 783.99, 1046.5] : [440, 554.37, 659.25];
+    // Crisp mechanical brick-snap assembly clacks before the power-up chime.
+    this.playPlasticClackAt(0.45, 760, 0);
+    this.playPlasticClackAt(0.55, 1140, 0.07);
+
+    const t = this.ctx.currentTime + 0.11;
+    const chord =
+      level === 3
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+        : [440, 554.37, 659.25];
     chord.forEach((f, i) => {
       const osc = this.ctx!.createOscillator();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(f, t + i * 0.06);
+      osc.type = level === 3 && i >= 3 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(f, t + i * 0.065);
       const g = this.ctx!.createGain();
-      g.gain.setValueAtTime(0.22, t + i * 0.06);
-      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.06 + 0.35);
+      const dur = level === 3 ? 0.42 : 0.34;
+      g.gain.setValueAtTime(level === 3 ? 0.24 : 0.2, t + i * 0.065);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.065 + dur);
       osc.connect(g).connect(this.masterGain!);
-      osc.start(t + i * 0.06);
-      osc.stop(t + i * 0.06 + 0.38);
+      osc.start(t + i * 0.065);
+      osc.stop(t + i * 0.065 + dur + 0.03);
     });
   }
 
