@@ -97,10 +97,13 @@ export class WeaponSystem {
   };
 
   private pendingEject: EjectEvent | null = null;
+  private pendingCycleShell: WeaponId | null = null;
+  private cycleShellEjected = false;
   private ejectFiredForReload = false;
   private magInFiredForReload = false;
   private rackImpulseFiredForReload = false;
   private scratchMuzzle = new THREE.Vector3();
+  private scratchBreech = new THREE.Vector3();
 
   constructor(brickBuilder: BrickBuilder, bus: EventBus, palette?: PlasticPalette) {
     this.bus = bus;
@@ -190,6 +193,21 @@ export class WeaponSystem {
     return ev;
   }
 
+  consumeCycleShellEvent(): WeaponId | null {
+    const wId = this.pendingCycleShell;
+    this.pendingCycleShell = null;
+    return wId;
+  }
+
+  getBreechLocalVmPosition(): THREE.Vector3 {
+    const bp = WEAPON_BLUEPRINTS[this.activeId];
+    const model = this.models.get(this.activeId)!;
+    this.viewModelRoot.updateMatrixWorld(true);
+    this.scratchBreech.set(bp.ejectLocal.x + 0.07, bp.ejectLocal.y + 0.05, bp.ejectLocal.z);
+    model.root.localToWorld(this.scratchBreech);
+    return this.scratchBreech;
+  }
+
   resetForNewMatch(loadout?: LoadoutPair): void {
     if (loadout) {
       this.loadout = sanitizeLoadoutPair(loadout);
@@ -199,6 +217,8 @@ export class WeaponSystem {
     this.fireCooldown = 0;
     this.cycleTimer = 0;
     this.cycleDuration = 0;
+    this.cycleShellEjected = false;
+    this.pendingCycleShell = null;
     this.adsBlend = 0;
     this.inspectActive = false;
     this.switchDip = 0.6;
@@ -249,6 +269,8 @@ export class WeaponSystem {
     this.fireCooldown = Math.max(this.fireCooldown, 0.16);
     this.cycleTimer = 0;
     this.cycleDuration = 0;
+    this.cycleShellEjected = false;
+    this.pendingCycleShell = null;
     this.inspectActive = false;
     this.reload.phase = 'idle';
     this.reload.elapsed = 0;
@@ -355,6 +377,13 @@ export class WeaponSystem {
 
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     this.cycleTimer = Math.max(0, this.cycleTimer - dt);
+    if (this.cycleDuration > 0 && this.cycleTimer > 0 && !this.cycleShellEjected) {
+      const cycleProg = 1 - this.cycleTimer / Math.max(0.01, this.cycleDuration);
+      if (cycleProg >= 0.34) {
+        this.cycleShellEjected = true;
+        this.pendingCycleShell = this.activeId;
+      }
+    }
     this.switchDip = Math.max(0, this.switchDip - dt * 4.5);
     this.evoPopScale = THREE.MathUtils.lerp(this.evoPopScale, 1.0, Math.min(1, dt * 11));
 
@@ -469,6 +498,7 @@ export class WeaponSystem {
           if (base.cycleAction !== 'none' && st.ammo > 0) {
             this.cycleTimer = base.cycleSec;
             this.cycleDuration = base.cycleSec;
+            this.cycleShellEjected = false;
             this.bus.emit('weaponCycle', { weaponId: this.activeId, kind: base.cycleAction });
           }
 
@@ -481,7 +511,7 @@ export class WeaponSystem {
             spreadDeg: THREE.MathUtils.lerp(base.hipSpreadDeg, base.adsSpreadDeg, this.adsBlend),
             range: base.range,
             muzzleLocalVm: this.getMuzzleLocalVmPosition().clone(),
-            tracerColor: this.evolution === 3 ? 0x22e8ff : base.tracerColor,
+            tracerColor: this.evolution === 3 ? 0x68b5c8 : base.tracerColor,
           };
         } else {
           this.triggerReload();

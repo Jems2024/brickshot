@@ -22,7 +22,7 @@ import type { DebrisPhysics } from '../physics/DebrisPhysics.ts';
 import type { WorldCollider } from '../physics/WorldCollider.ts';
 import { selectBestSpawn } from '../shared/SpawnSystem.ts';
 import type { CombatVFX } from '../vfx/CombatVFX.ts';
-import { getEvolutionLevel, WEAPON_STATS } from '../weapons/WeaponStats.ts';
+import { getEvolutionLevel, getWeaponVfxProfile, WEAPON_STATS } from '../weapons/WeaponStats.ts';
 import { BlockCharacterMesh, raycastCharacter } from './BlockCharacterMesh.ts';
 import { BotAI, type BotTargetCandidate } from './BotAI.ts';
 
@@ -98,6 +98,7 @@ export class EntityManager {
   private tmpOrigin = new THREE.Vector3();
   private tmpDir = new THREE.Vector3();
   private tmpEnd = new THREE.Vector3();
+  private tmpNormal = new THREE.Vector3();
 
   constructor(
     arena: ArenaBlueprint,
@@ -431,19 +432,25 @@ export class EntityManager {
     }
 
     const muzzlePos = bot.mesh.getMuzzleWorldPos();
-    const tracerCol = bot.team === 'red' ? 0xc8894b : 0x4e8d9e;
+    const tracerCol = bot.team === 'red' ? 0xc8894b : 0x5ca4b8;
+    const vfxProfile = getWeaponVfxProfile(bot.weaponId);
     bot.mesh.triggerShoot();
-    vfx.flashMuzzle(muzzlePos, tracerCol, dir);
-    vfx.spawnTracer(muzzlePos, endPoint, tracerCol, 0.085);
+    vfx.flashMuzzle(muzzlePos, tracerCol, dir, vfxProfile.flashSize, false);
+    vfx.spawnTracer(muzzlePos, endPoint, tracerCol, 0.085, vfxProfile.streakLen);
     this.bus.emit('shot', { weaponId: bot.weaponId, isPlayer: false });
 
     if (hitPlayer) {
       this.damagePlayer(botDmg, bot, debris);
     } else if (hitBot) {
       this.damageBot(hitBot, botDmg, false, bot.id, bot.name, bot.team, bot.weaponId, debris);
-    } else if (wallHit && wallHit.kind === 'destructible' && wallHit.brickId !== undefined) {
-      world.damageBrick(wallHit.brickId, botDmg);
-      vfx.spawnImpactSparks(endPoint, 0xfacc15, 3);
+    } else if (wallHit) {
+      this.tmpNormal.set(wallHit.normal.x, wallHit.normal.y, wallHit.normal.z);
+      if (wallHit.kind === 'destructible' && wallHit.brickId !== undefined) {
+        world.damageBrick(wallHit.brickId, botDmg);
+        vfx.spawnSurfaceImpact(endPoint, this.tmpNormal, 'brick', 0xd99a52, vfxProfile.heavyImpact);
+      } else {
+        vfx.spawnSurfaceImpact(endPoint, this.tmpNormal, 'concrete', undefined, vfxProfile.heavyImpact);
+      }
     }
   }
 
@@ -483,12 +490,20 @@ export class EntityManager {
       }
     }
 
-    vfx.spawnTracer(tracerStart, endPoint, tracerColor, 0.095);
+    const vfxProfile = getWeaponVfxProfile(weaponId);
+    vfx.spawnTracer(tracerStart, endPoint, tracerColor, 0.085, vfxProfile.streakLen);
 
     if (hitBot) {
       const dmg = Math.round(damage * (headshot ? headshotMult : 1.0));
       const prevHp = hitBot.hp;
-      vfx.spawnImpactSparks(endPoint, headshot ? 0xffd029 : 0xffffff, headshot ? 8 : 5);
+      this.tmpNormal.copy(dir).negate();
+      vfx.spawnSurfaceImpact(
+        endPoint,
+        this.tmpNormal,
+        headshot ? 'headshot' : 'armor',
+        undefined,
+        vfxProfile.heavyImpact,
+      );
       const killed = this.damageBot(
         hitBot,
         dmg,
@@ -512,11 +527,12 @@ export class EntityManager {
     }
 
     if (wallHit) {
+      this.tmpNormal.set(wallHit.normal.x, wallHit.normal.y, wallHit.normal.z);
       if (wallHit.kind === 'destructible' && wallHit.brickId !== undefined) {
         world.damageBrick(wallHit.brickId, damage);
-        vfx.spawnImpactSparks(endPoint, tracerColor, 6);
+        vfx.spawnSurfaceImpact(endPoint, this.tmpNormal, 'brick', tracerColor, vfxProfile.heavyImpact);
       } else {
-        vfx.spawnImpactSparks(endPoint, 0xe2e8f0, 4);
+        vfx.spawnSurfaceImpact(endPoint, this.tmpNormal, 'concrete', undefined, vfxProfile.heavyImpact);
       }
     }
     return { hit: false, headshot: false, kill: false };

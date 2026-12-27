@@ -27,6 +27,7 @@ import type {
   ScoreboardRow,
   TeamId,
   Vec3,
+  WeaponId,
   WorldNameplate,
 } from '../core/Types.ts';
 import { raycastCharacter } from '../entities/BlockCharacterMesh.ts';
@@ -52,7 +53,7 @@ import {
 } from '../ui/MenuController.ts';
 import { loadAutoFirePref, MobileControls } from '../ui/MobileControls.ts';
 import { CombatVFX } from '../vfx/CombatVFX.ts';
-import { getNextEvoCubes, WEAPON_STATS } from '../weapons/WeaponStats.ts';
+import { getNextEvoCubes, getWeaponVfxProfile, WEAPON_STATS } from '../weapons/WeaponStats.ts';
 import { WeaponSystem } from '../weapons/WeaponSystem.ts';
 
 type GamePhase = 'menu' | 'playing' | 'paused' | 'ended';
@@ -170,6 +171,10 @@ export class GameEngine {
   private tmpNamePos = new THREE.Vector3();
   private tmpVel = new THREE.Vector3();
   private tmpUp = new THREE.Vector3(0, 2.2, 0);
+  private tmpNormal = new THREE.Vector3();
+  private tmpShellOrigin = new THREE.Vector3();
+  private tmpCamUp = new THREE.Vector3();
+  private tmpMuzzleAligned = new THREE.Vector3();
   private tmpAutoCenter = new THREE.Vector3();
   private tmpAutoToTarget = new THREE.Vector3();
   private autoFireLockAccum = 0;
@@ -364,6 +369,7 @@ export class GameEngine {
     }
     this.arenaBuilder.setQuality(quality);
     this.postFx?.setQuality(quality);
+    this.vfx.setQuality(quality);
   }
 
   private setupSceneGraph(): void {
@@ -539,6 +545,7 @@ export class GameEngine {
         this.remotes.clear();
         this.remotes.root.visible = true;
         this.debris.clear();
+        this.vfx.clear();
         this.prediction.clear();
         this.pendingSendCmds.length = 0;
         this.recentSentCmds.length = 0;
@@ -611,18 +618,50 @@ export class GameEngine {
         if (!this.isOnline) return;
         const isMe = pkt.shooterId === this.localNetId;
         const originVec = isMe
-          ? this.getPlayerMuzzleWorld()
+          ? this.vmLocalToWorldAligned(this.weapons.getMuzzleLocalVmPosition(), this.tmpOrigin)
           : (this.remotes.getMuzzleWorldPos(pkt.shooterId) ?? this.tmpOrigin.set(pkt.origin.x, pkt.origin.y, pkt.origin.z));
         const col = WEAPON_STATS[pkt.weaponId].tracerColor;
+        const vfxProfile = getWeaponVfxProfile(pkt.weaponId);
         const firstEnd = pkt.ends[0];
-        if (firstEnd) {
+        if (firstEnd && !isMe) {
           const dir = this.tmpDir.set(firstEnd.x, firstEnd.y, firstEnd.z).sub(originVec).normalize();
-          this.vfx.flashMuzzle(originVec, col, dir);
+          this.vfx.flashMuzzle(originVec, col, dir, vfxProfile.flashSize, false);
         }
         for (const end of pkt.ends) {
           const eVec = this.tmpEnd.set(end.x, end.y, end.z);
-          this.vfx.spawnTracer(originVec, eVec, col, 0.09);
-          this.vfx.spawnImpactSparks(eVec, pkt.headshot ? 0xffd029 : pkt.damage > 0 ? 0xffffff : 0xe2e8f0, pkt.damage > 0 ? 7 : 4);
+          this.vfx.spawnTracer(originVec, eVec, col, 0.085, vfxProfile.streakLen);
+          const shotDir = this.tmpDir.set(end.x - pkt.origin.x, end.y - pkt.origin.y, end.z - pkt.origin.z);
+          const shotDist = shotDir.length();
+          if (pkt.damage > 0) {
+            if (shotDist > 1e-4) {
+              this.tmpNormal.copy(shotDir).multiplyScalar(-1 / shotDist);
+            } else {
+              this.tmpNormal.set(0, 1, 0);
+            }
+            this.vfx.spawnSurfaceImpact(
+              eVec,
+              this.tmpNormal,
+              pkt.headshot ? 'headshot' : 'armor',
+              undefined,
+              vfxProfile.heavyImpact,
+            );
+          } else if (shotDist > 1e-4) {
+            shotDir.multiplyScalar(1 / shotDist);
+            const wallHit = this.world.raycast(pkt.origin, shotDir, shotDist + 0.35);
+            if (wallHit) {
+              this.tmpNormal.set(wallHit.normal.x, wallHit.normal.y, wallHit.normal.z);
+              this.vfx.spawnSurfaceImpact(
+                eVec,
+                this.tmpNormal,
+                wallHit.kind === 'destructible' ? 'brick' : 'concrete',
+                wallHit.kind === 'destructible' ? col : undefined,
+                vfxProfile.heavyImpact,
+              );
+            } else {
+              this.tmpNormal.copy(shotDir).negate();
+              this.vfx.spawnSurfaceImpact(eVec, this.tmpNormal, 'concrete', undefined, vfxProfile.heavyImpact);
+            }
+          }
         }
         if (isMe && pkt.damage > 0) {
           this.bus.emit('hit', {
@@ -711,6 +750,7 @@ export class GameEngine {
 
     this.buildWorld();
     this.debris.clear();
+    this.vfx.clear();
     this.recoil.reset();
     this.weapons.resetForNewMatch(cfg.loadout);
     this.entities.setupMatch(cfg.mode, cfg.difficulty, cfg.playerTeam, this.world);
@@ -817,9 +857,34 @@ export class GameEngine {
     });
   }
 
-  private getPlayerMuzzleWorld(): THREE.Vector3 {
+  private vmLocalToWorldAligned(localVm: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
     this.camera.updateMatrixWorld();
-    return this.tmpOrigin.copy(this.weapons.getMuzzleLocalVmPosition()).applyMatrix4(this.camera.matrixWorld);
+    if (this.weapons.isSniperScopeActive()) {
+      return out.set(0, -0.07, -0.48).applyMatrix4(this.camera.matrixWorld);
+    }
+    const worldTan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
+    const vmTan = Math.tan(THREE.MathUtils.degToRad(this.vmCamera.fov * 0.5));
+    const fovRatio = THREE.MathUtils.clamp(worldTan / Math.max(1e-4, vmTan), 0.45, 1.85);
+    return out
+      .set(localVm.x * fovRatio, localVm.y * fovRatio, localVm.z)
+      .applyMatrix4(this.camera.matrixWorld);
+  }
+
+  private ejectPlayerShell(weaponId: WeaponId): void {
+    const origin = this.vmLocalToWorldAligned(
+      this.weapons.getBreechLocalVmPosition(),
+      this.tmpShellOrigin,
+    );
+    this.tmpRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    this.tmpCamUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
+    this.tmpFwd.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    this.vfx.spawnShellCasing(
+      origin,
+      this.tmpRight,
+      this.tmpCamUp,
+      this.tmpFwd,
+      getWeaponVfxProfile(weaponId).shellKind,
+    );
   }
 
   private onResize = (): void => {
@@ -897,7 +962,7 @@ export class GameEngine {
         -1.8 + Math.sin(this.menuOrbitAngle) * 4.2,
       );
       this.camera.lookAt(-10.5, 1.9, -10.5);
-      this.vfx.update(rawDt);
+      this.vfx.update(rawDt, this.camera.position);
     }
 
     this.arenaBuilder.update(rawDt, this.simTime + this.menuOrbitAngle, this.camera.position);
@@ -1104,6 +1169,11 @@ export class GameEngine {
       this.debris.spawnReloadPiece(ejectWorld, this.tmpVel, eject.color);
     }
 
+    const cycleShellWeapon = this.weapons.consumeCycleShellEvent();
+    if (cycleShellWeapon) {
+      this.ejectPlayerShell(cycleShellWeapon);
+    }
+
     if (fireRes && fireRes.fired) {
       const kickScale = adsBlend > 0.5 ? 0.65 : 1.0;
       const kick = this.recoil.registerShot(fireRes.weaponId, kickScale);
@@ -1116,10 +1186,19 @@ export class GameEngine {
       });
 
       const fireSeq = this.nextFireSeq++;
-      this.camera.updateMatrixWorld();
-      const muzzleWorld = fireRes.muzzleLocalVm.clone().applyMatrix4(this.camera.matrixWorld);
+      const vfxProfile = getWeaponVfxProfile(fireRes.weaponId);
+      const scoped = this.weapons.isSniperScopeActive();
+      const muzzleWorld = this.vmLocalToWorldAligned(fireRes.muzzleLocalVm, this.tmpMuzzleAligned);
       const eyeOrigin = this.tmpEye.copy(this.camera.position);
       const baseFwd = this.tmpFwd.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+
+      if (WEAPON_STATS[fireRes.weaponId].cycleAction === 'none') {
+        this.ejectPlayerShell(fireRes.weaponId);
+      }
+
+      if (!scoped) {
+        this.vfx.flashMuzzle(muzzleWorld, fireRes.tracerColor, baseFwd, vfxProfile.flashSize, true);
+      }
 
       if (this.isOnline) {
         this.net.send({
@@ -1132,7 +1211,6 @@ export class GameEngine {
           shotServerTime: this.net.getEstimatedServerTime(),
         });
       } else {
-        this.vfx.flashMuzzle(muzzleWorld, fireRes.tracerColor, baseFwd);
         const seed = createShotSeed(fireRes.weaponId, fireSeq, 0);
         const dirs = generatePelletDirections(
           { x: baseFwd.x, y: baseFwd.y, z: baseFwd.z },
@@ -1193,7 +1271,7 @@ export class GameEngine {
       }
     }
 
-    this.vfx.update(dt);
+    this.vfx.update(dt, this.camera.position);
   }
 
   private hasEnemyInCrosshair(maxRange: number): boolean {

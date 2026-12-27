@@ -1,7 +1,15 @@
 import type { WeaponCategory, WeaponEvolutionLevel, WeaponId } from '../core/Types.ts';
+import type { MuzzleFlashSize, ShellKind } from '../vfx/CombatVFX.ts';
 
 export type ReloadMode = 'mag' | 'topMag' | 'drum' | 'shellByShell';
 export type CycleAction = 'none' | 'pump' | 'bolt';
+
+export interface WeaponVfxProfile {
+  shellKind: ShellKind;
+  flashSize: MuzzleFlashSize;
+  heavyImpact: boolean;
+  streakLen: number;
+}
 
 export interface WeaponBaseStats {
   id: WeaponId;
@@ -81,7 +89,7 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     recoilYawRad: 0.008,
     range: 65,
     moveSpeedMult: 1.06,
-    tracerColor: 0x29abe2,
+    tracerColor: 0xe6b468,
   },
   eagle50: {
     id: 'eagle50',
@@ -111,7 +119,7 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     recoilYawRad: 0.015,
     range: 82,
     moveSpeedMult: 1.02,
-    tracerColor: 0xffb703,
+    tracerColor: 0xf0ba60,
   },
 
   // ==================== SUBFUSILES (2) ====================
@@ -143,7 +151,7 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     recoilYawRad: 0.01,
     range: 68,
     moveSpeedMult: 1.04,
-    tracerColor: 0xfacc15,
+    tracerColor: 0xe8c474,
   },
   brickP90: {
     id: 'brickP90',
@@ -173,7 +181,7 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     recoilYawRad: 0.011,
     range: 60,
     moveSpeedMult: 1.05,
-    tracerColor: 0xf59e0b,
+    tracerColor: 0xe0ab58,
   },
 
   // ==================== FUSILES DE ASALTO (2) ====================
@@ -205,7 +213,7 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     recoilYawRad: 0.01,
     range: 95,
     moveSpeedMult: 0.98,
-    tracerColor: 0x00f2fe,
+    tracerColor: 0x62aac0,
   },
   ak47: {
     id: 'ak47',
@@ -235,7 +243,7 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     recoilYawRad: 0.014,
     range: 95,
     moveSpeedMult: 0.96,
-    tracerColor: 0xff7300,
+    tracerColor: 0xe39b52,
   },
 
   // ==================== ESCOPETAS (2) ====================
@@ -268,7 +276,7 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     recoilYawRad: 0.02,
     range: 36,
     moveSpeedMult: 0.99,
-    tracerColor: 0xff9e00,
+    tracerColor: 0xe5a254,
   },
   auto12: {
     id: 'auto12',
@@ -298,7 +306,7 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     recoilYawRad: 0.018,
     range: 32,
     moveSpeedMult: 0.94,
-    tracerColor: 0xfef08a,
+    tracerColor: 0xe8bd6c,
   },
 
   // ==================== FRANCOTIRADORES (2) ====================
@@ -331,7 +339,7 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     recoilYawRad: 0.014,
     range: 160,
     moveSpeedMult: 0.91,
-    tracerColor: 0x38bdf8,
+    tracerColor: 0x6ab4c9,
   },
   block50Cal: {
     id: 'block50Cal',
@@ -362,7 +370,7 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     recoilYawRad: 0.02,
     range: 185,
     moveSpeedMult: 0.87,
-    tracerColor: 0xf43f5e,
+    tracerColor: 0xf2b263,
   },
 };
 
@@ -373,6 +381,23 @@ export interface EffectiveWeaponStats {
   recoilMult: number;
   reach: number;
   fireIntervalSec: number;
+}
+
+export const WEAPON_VFX_PROFILES: Record<WeaponId, WeaponVfxProfile> = {
+  snap9: { shellKind: 'pistol', flashSize: 'compact', heavyImpact: false, streakLen: 4.4 },
+  eagle50: { shellKind: 'heavy', flashSize: 'heavy', heavyImpact: true, streakLen: 6.2 },
+  arcBlaster: { shellKind: 'pistol', flashSize: 'compact', heavyImpact: false, streakLen: 4.6 },
+  brickP90: { shellKind: 'pistol', flashSize: 'compact', heavyImpact: false, streakLen: 4.2 },
+  brick8Rail: { shellKind: 'rifle', flashSize: 'standard', heavyImpact: false, streakLen: 5.8 },
+  ak47: { shellKind: 'rifle', flashSize: 'standard', heavyImpact: true, streakLen: 6.2 },
+  brickPump12: { shellKind: 'shotgun', flashSize: 'heavy', heavyImpact: true, streakLen: 3.2 },
+  auto12: { shellKind: 'shotgun', flashSize: 'standard', heavyImpact: false, streakLen: 3.0 },
+  boltAwp: { shellKind: 'heavy', flashSize: 'heavy', heavyImpact: true, streakLen: 9.2 },
+  block50Cal: { shellKind: 'heavy', flashSize: 'heavy', heavyImpact: true, streakLen: 10.5 },
+};
+
+export function getWeaponVfxProfile(id: WeaponId): WeaponVfxProfile {
+  return WEAPON_VFX_PROFILES[id];
 }
 
 export function getEvolutionLevel(cubes: number): WeaponEvolutionLevel {
