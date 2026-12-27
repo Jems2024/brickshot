@@ -29,6 +29,8 @@ export class InputManager {
   private touchAds = false;
   private touchCrouch = false;
   private touchJumpHeld = false;
+  private touchAutoFireEnabled = true;
+  private touchAutoFireHeld = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -122,6 +124,20 @@ export class InputManager {
     this.touchJumpHeld = held;
   }
 
+  /** Mobile auto-fire option: when enabled, the engine fires automatically while an enemy is under the crosshair. */
+  setTouchAutoFireEnabled(enabled: boolean): void {
+    this.touchAutoFireEnabled = enabled;
+    if (!enabled) this.touchAutoFireHeld = false;
+  }
+
+  isTouchAutoFireEnabled(): boolean {
+    return this.touchMode && this.touchAutoFireEnabled;
+  }
+
+  setTouchAutoFireHeld(held: boolean): void {
+    this.touchAutoFireHeld = held && this.touchAutoFireEnabled;
+  }
+
   triggerReload(): void {
     this.pendingReload = true;
   }
@@ -137,6 +153,7 @@ export class InputManager {
     this.touchAds = false;
     this.touchCrouch = false;
     this.touchJumpHeld = false;
+    this.touchAutoFireHeld = false;
   }
 
   requestPointerLock(): void {
@@ -185,7 +202,7 @@ export class InputManager {
       jump: this.pendingJump || this.keys.has('Space') || this.touchJumpHeld,
       sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || touchSprint,
       crouch: this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.touchCrouch,
-      fire: (this.mouseLeft && this.locked) || this.touchFire,
+      fire: (this.mouseLeft && this.locked) || this.touchFire || this.touchAutoFireHeld,
       ads: (this.mouseRight && this.locked) || this.touchAds,
       reload: this.pendingReload,
       inspect: this.pendingInspect,

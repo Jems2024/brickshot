@@ -82,6 +82,7 @@ export interface MatchConfig {
   playerTeam: TeamId;
   loadout: LoadoutPair;
   graphicsQuality?: GraphicsQuality;
+  autoFire?: boolean;
   scoreLimit: number;
   timeLimitSec: number;
   sensitivity: number;
@@ -190,6 +191,7 @@ export interface HudState {
   nextEvoCubes: number | null;
   streak: number;
   isAds: boolean;
+  crosshairTargetLocked: boolean;
   sniperScopeActive: boolean;
   sniperScopeTint: 'olive' | 'gray';
   isSprinting: boolean;

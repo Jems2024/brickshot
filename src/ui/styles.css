@@ -283,6 +283,16 @@ body,
   opacity: 0;
 }
 
+.hud-crosshair.target-locked .ch-line {
+  background: #ff5722;
+  box-shadow: 0 0 8px #ff5722;
+}
+
+.hud-crosshair.target-locked .ch-dot {
+  background: #ffdd57;
+  box-shadow: 0 0 8px #ff5722;
+}
+
 .ch-line {
   position: absolute;
   background: rgba(0, 242, 254, 0.9);
@@ -1119,18 +1129,18 @@ body,
   position: fixed;
   left: 0;
   bottom: 0;
-  width: 44vw;
-  height: 62vh;
+  width: 38vw;
+  height: 58vh;
   pointer-events: auto;
   touch-action: none;
 }
 
 .mc-joy-base {
   position: absolute;
-  left: 96px;
-  top: calc(100% - 92px);
-  width: 104px;
-  height: 104px;
+  left: calc(env(safe-area-inset-left, 0px) + 76px);
+  top: calc(100% - env(safe-area-inset-bottom, 0px) - 68px);
+  width: 92px;
+  height: 92px;
   border-radius: 50%;
   transform: translate(-50%, -50%);
   border: 2px solid rgba(0, 242, 254, 0.42);
@@ -1173,9 +1183,9 @@ body,
 .mc-actions {
   position: fixed;
   right: calc(env(safe-area-inset-right, 0px) + 12px);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 54px);
-  width: 176px;
-  height: 150px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  width: 164px;
+  height: 168px;
   pointer-events: none;
 }
 
@@ -1204,11 +1214,11 @@ body,
 }
 
 .mc-fire {
-  right: 4px;
-  bottom: 8px;
-  width: 72px;
-  height: 72px;
-  font-size: 12px;
+  right: 6px;
+  bottom: 12px;
+  width: 64px;
+  height: 64px;
+  font-size: 11px;
   border-color: var(--orange);
   background: radial-gradient(circle, rgba(255, 115, 0, 0.55), rgba(217, 30, 42, 0.38));
   box-shadow: 0 0 18px rgba(255, 115, 0, 0.35);
@@ -1220,10 +1230,10 @@ body,
 }
 
 .mc-ads {
-  right: 16px;
-  bottom: 90px;
-  width: 50px;
-  height: 50px;
+  right: 10px;
+  bottom: 88px;
+  width: 46px;
+  height: 46px;
   font-size: 9px;
 }
 
@@ -1234,30 +1244,52 @@ body,
 }
 
 .mc-jump {
-  right: 84px;
-  bottom: 48px;
-  width: 48px;
-  height: 48px;
-  font-size: 15px;
+  right: 80px;
+  bottom: 60px;
+  width: 44px;
+  height: 44px;
+  font-size: 14px;
 }
 
 .mc-slide {
   right: 84px;
-  bottom: -4px;
-  width: 46px;
-  height: 44px;
+  bottom: 8px;
+  width: 44px;
+  height: 40px;
   border-radius: 12px;
   font-size: 10px;
 }
 
 .mc-reload {
-  right: 76px;
-  bottom: 102px;
-  width: 40px;
-  height: 40px;
-  font-size: 12px;
+  right: 66px;
+  bottom: 114px;
+  width: 38px;
+  height: 38px;
+  font-size: 11px;
   border-color: var(--amber);
   color: var(--amber);
+}
+
+.mc-auto {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 34px);
+  right: calc(env(safe-area-inset-right, 0px) + 8px);
+  width: auto;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 9px;
+  letter-spacing: 0.6px;
+  border-color: rgba(148, 163, 184, 0.4);
+  color: #94a3b8;
+  z-index: 16;
+}
+
+.mc-auto.on {
+  border-color: var(--cyan);
+  background: rgba(0, 242, 254, 0.24);
+  color: #e0faff;
+  box-shadow: 0 0 10px rgba(0, 242, 254, 0.35);
 }
 
 /* ==================== COMPACT MOBILE / SMALL VIEWPORT HUD & MENUS ==================== */
@@ -1289,12 +1321,23 @@ body,
   }
 
   .radar-frame {
+    width: 74px;
+    height: 74px;
     padding: 2px;
   }
 
   #hud-radar {
-    width: 72px;
-    height: 72px;
+    width: 100%;
+    height: 100%;
+  }
+
+  .np-name {
+    font-size: 8px;
+  }
+
+  .np-bar {
+    width: 38px;
+    height: 3px;
   }
 
   .radar-corner {
@@ -1494,19 +1537,107 @@ body,
   }
 }
 
-/* On narrow portrait mobile keep bottom-left/right cards cleanly clear of thumbstick/fire */
-@media (max-width: 600px) and (pointer: coarse) {
-  .hud-bottom-left {
-    bottom: auto;
-    top: calc(env(safe-area-inset-top, 0px) + 96px);
-    width: 124px;
+/* Dedicated zero-overlap touch-mode HUD (leaves bottom-left for joystick & bottom-right for thumb arc) */
+#hud-root.touch-mode .radar-frame {
+  width: 74px;
+  height: 74px;
+  padding: 2px;
+}
+
+#hud-root.touch-mode #hud-radar {
+  width: 100%;
+  height: 100%;
+}
+
+#hud-root.touch-mode .hud-killfeed {
+  margin-top: 26px;
+  max-width: 185px;
+}
+
+#hud-root.touch-mode .hud-bottom-left {
+  top: calc(env(safe-area-inset-top, 0px) + 38px);
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(268px, 48vw);
+  flex-direction: row;
+  align-items: stretch;
+  gap: 5px;
+}
+
+#hud-root.touch-mode .hud-bottom-left .hud-card {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 7px;
+}
+
+#hud-root.touch-mode .hp-row {
+  margin-bottom: 2px;
+}
+
+#hud-root.touch-mode .hp-val {
+  font-size: 16px;
+}
+
+#hud-root.touch-mode .streak-pill {
+  display: none;
+}
+
+#hud-root.touch-mode .hud-bottom-right {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 6px);
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+#hud-root.touch-mode .weapon-panel {
+  min-width: 72px;
+  padding: 3px 8px;
+  text-align: center;
+}
+
+#hud-root.touch-mode .weapon-name-row {
+  display: none;
+}
+
+#hud-root.touch-mode .ammo-row {
+  justify-content: center;
+  margin-top: 0;
+}
+
+#hud-root.touch-mode .ammo-cur {
+  font-size: 18px;
+}
+
+#hud-root.touch-mode .slot-label {
+  display: inline;
+  max-width: 68px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Portrait phone safe layout */
+@media (max-width: 540px) and (pointer: coarse) {
+  #hud-root.touch-mode .hud-bottom-left {
+    width: min(210px, 56vw);
   }
 
-  .weapon-panel {
-    position: fixed;
-    top: calc(env(safe-area-inset-top, 0px) + 56px);
-    right: calc(env(safe-area-inset-right, 0px) + 8px);
-    bottom: auto;
+  #hud-root.touch-mode .hud-bottom-right {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 186px);
+  }
+
+  #hud-root.touch-mode .slot-label {
+    display: none;
+  }
+}
+
+@media (max-width: 460px) and (pointer: coarse) {
+  .backend-chip {
+    display: none;
   }
 }
 

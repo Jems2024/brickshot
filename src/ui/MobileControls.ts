@@ -1,5 +1,24 @@
 import type { InputManager } from '../core/InputManager.ts';
 
+const AUTO_FIRE_STORAGE_KEY = 'brickshot_autofire_v1';
+
+export function loadAutoFirePref(): boolean {
+  try {
+    const raw = localStorage.getItem(AUTO_FIRE_STORAGE_KEY);
+    return raw === null ? true : raw === '1';
+  } catch {
+    return true;
+  }
+}
+
+export function saveAutoFirePref(enabled: boolean): void {
+  try {
+    localStorage.setItem(AUTO_FIRE_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors (private mode).
+  }
+}
+
 /**
  * Zero-churn multi-touch FPS controls for phones & tablets:
  * - Left floating analog thumbstick (auto-sprint when pushed past 80%).
@@ -11,6 +30,7 @@ export class MobileControls {
   private root: HTMLElement;
   private input: InputManager;
   private onUnlockAudio: () => void;
+  private onAutoFireChange?: (enabled: boolean) => void;
 
   private joyZone!: HTMLElement;
   private joyBase!: HTMLElement;
@@ -21,6 +41,7 @@ export class MobileControls {
   private btnJump!: HTMLButtonElement;
   private btnSlide!: HTMLButtonElement;
   private btnReload!: HTMLButtonElement;
+  private btnAuto!: HTMLButtonElement;
 
   private joyPointerId: number | null = null;
   private joyOriginX = 0;
@@ -38,12 +59,30 @@ export class MobileControls {
   private jumpPointerId: number | null = null;
   private slidePointerId: number | null = null;
 
-  constructor(root: HTMLElement, input: InputManager, onUnlockAudio: () => void) {
+  constructor(
+    root: HTMLElement,
+    input: InputManager,
+    onUnlockAudio: () => void,
+    onAutoFireChange?: (enabled: boolean) => void,
+  ) {
     this.root = root;
     this.input = input;
     this.onUnlockAudio = onUnlockAudio;
+    this.onAutoFireChange = onAutoFireChange;
     this.render();
     this.bindEvents();
+    this.applyAutoFire(loadAutoFirePref());
+  }
+
+  syncAutoFireState(enabled: boolean): void {
+    this.applyAutoFire(enabled);
+  }
+
+  private applyAutoFire(enabled: boolean): void {
+    this.input.setTouchAutoFireEnabled(enabled);
+    this.btnAuto.classList.toggle('on', enabled);
+    this.btnAuto.textContent = enabled ? 'AUTO: SÍ' : 'AUTO: NO';
+    this.btnAuto.setAttribute('aria-pressed', enabled ? 'true' : 'false');
   }
 
   private render(): void {
@@ -55,6 +94,7 @@ export class MobileControls {
         </div>
       </div>
       <div class="mc-look-zone" id="mc-look-zone"></div>
+      <button type="button" class="mc-btn mc-auto" id="mc-auto" aria-label="Auto disparo">AUTO: SÍ</button>
       <div class="mc-actions">
         <button type="button" class="mc-btn mc-reload" id="mc-reload" aria-label="Recargar">R</button>
         <button type="button" class="mc-btn mc-ads" id="mc-ads" aria-label="Apuntar">MIRA</button>
@@ -73,6 +113,7 @@ export class MobileControls {
     this.btnJump = this.root.querySelector('#mc-jump')!;
     this.btnSlide = this.root.querySelector('#mc-slide')!;
     this.btnReload = this.root.querySelector('#mc-reload')!;
+    this.btnAuto = this.root.querySelector('#mc-auto')!;
   }
 
   setVisible(visible: boolean): void {
@@ -251,6 +292,17 @@ export class MobileControls {
     };
     this.btnSlide.addEventListener('pointerup', releaseSlide);
     this.btnSlide.addEventListener('pointercancel', releaseSlide);
+
+    // --- Auto-Fire Toggle ---
+    this.btnAuto.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onUnlockAudio();
+      const next = !this.input.isTouchAutoFireEnabled();
+      saveAutoFirePref(next);
+      this.applyAutoFire(next);
+      this.onAutoFireChange?.(next);
+    });
 
     // --- Reload Button ---
     this.btnReload.addEventListener('pointerdown', (e) => {

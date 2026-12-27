@@ -320,6 +320,7 @@ export class WeaponSystem {
     time: number,
     opts: {
       fireHeld: boolean;
+      autoFireTarget?: boolean;
       adsHeld: boolean;
       reloadPressed: boolean;
       inspectPressed: boolean;
@@ -358,7 +359,7 @@ export class WeaponSystem {
       opts.alive &&
       this.reload.phase === 'reloading' &&
       base.reloadMode === 'shellByShell' &&
-      fireJustPressed &&
+      (fireJustPressed || Boolean(opts.autoFireTarget)) &&
       st.ammo > 0
     ) {
       this.reload.phase = 'idle';
@@ -429,7 +430,7 @@ export class WeaponSystem {
       this.cycleTimer <= 0 &&
       this.switchDip < 0.35
     ) {
-      const wantFire = base.auto ? opts.fireHeld : fireJustPressed;
+      const wantFire = (base.auto ? opts.fireHeld : fireJustPressed) || Boolean(opts.autoFireTarget);
       if (wantFire) {
         if (st.ammo > 0) {
           st.ammo--;

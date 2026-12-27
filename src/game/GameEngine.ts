@@ -27,6 +27,7 @@ import type {
   Vec3,
   WorldNameplate,
 } from '../core/Types.ts';
+import { raycastCharacter } from '../entities/BlockCharacterMesh.ts';
 import { EntityManager } from '../entities/EntityManager.ts';
 import { ClientPrediction } from '../net/ClientPrediction.ts';
 import { NetworkClient } from '../net/NetworkClient.ts';
@@ -47,7 +48,7 @@ import {
   MenuController,
   type OnlineLobbyCreateOptions,
 } from '../ui/MenuController.ts';
-import { MobileControls } from '../ui/MobileControls.ts';
+import { loadAutoFirePref, MobileControls } from '../ui/MobileControls.ts';
 import { CombatVFX } from '../vfx/CombatVFX.ts';
 import { getNextEvoCubes, WEAPON_STATS } from '../weapons/WeaponStats.ts';
 import { WeaponSystem } from '../weapons/WeaponSystem.ts';
@@ -128,6 +129,7 @@ export class GameEngine {
     playerTeam: 'red',
     loadout: loadSavedLoadout(),
     graphicsQuality: loadSavedQuality() ?? undefined,
+    autoFire: loadAutoFirePref(),
     scoreLimit: 30,
     timeLimitSec: 240,
     sensitivity: 1.0,
@@ -165,6 +167,11 @@ export class GameEngine {
   private tmpNamePos = new THREE.Vector3();
   private tmpVel = new THREE.Vector3();
   private tmpUp = new THREE.Vector3(0, 2.2, 0);
+  private tmpAutoCenter = new THREE.Vector3();
+  private tmpAutoToTarget = new THREE.Vector3();
+  private autoFireLockAccum = 0;
+  private autoFireHoldTimer = 0;
+  private autoFireLocked = false;
   private debugEl: HTMLDivElement | null = null;
   private lastPhysSteps = 0;
   private lastFrameMs = 0;
@@ -192,6 +199,7 @@ export class GameEngine {
       () => this.weapons.getLoadout(),
     );
     this.input.setTouchMode(this.isTouch);
+    this.input.setTouchAutoFireEnabled(Boolean(this.config.autoFire));
     this.input.setSensitivity(this.config.sensitivity);
 
     this.hud = new HudController(
@@ -215,7 +223,15 @@ export class GameEngine {
     this.hud.setTouchMode(this.isTouch);
 
     if (mobileRoot && this.isTouch) {
-      this.mobileControls = new MobileControls(mobileRoot, this.input, () => this.audio.unlock());
+      this.mobileControls = new MobileControls(
+        mobileRoot,
+        this.input,
+        () => this.audio.unlock(),
+        (enabled) => {
+          this.config.autoFire = enabled;
+          this.menu.setAutoFire(enabled);
+        },
+      );
     }
 
     this.menu = new MenuController(menuRoot, this.config, {
@@ -227,6 +243,10 @@ export class GameEngine {
         this.audio.setVolume(cfg.volume);
         if (cfg.graphicsQuality && cfg.graphicsQuality !== this.currentQuality) {
           this.applyGraphicsQuality(cfg.graphicsQuality);
+        }
+        if (typeof cfg.autoFire === 'boolean') {
+          this.input.setTouchAutoFireEnabled(cfg.autoFire);
+          this.mobileControls?.syncAutoFireState(cfg.autoFire);
         }
       },
       onCreateOnlineRoom: (opts) => { void this.createOnlineRoom(opts); },
@@ -494,6 +514,10 @@ export class GameEngine {
         this.dmgPopups.length = 0;
         this.netKillFeed.length = 0;
 
+        this.timeRemainingSec = 240;
+        this.autoFireLockAccum = 0;
+        this.autoFireHoldTimer = 0;
+        this.autoFireLocked = false;
         this.entities.player.id = pkt.playerId;
         this.entities.player.team = pkt.team;
         this.entities.player.state = createCharacterState(pkt.spawn, pkt.yaw);
@@ -666,6 +690,9 @@ export class GameEngine {
     this.damageFlash = 0;
     this.killBannerTimer = 0;
     this.evoBannerTimer = 0;
+    this.autoFireLockAccum = 0;
+    this.autoFireHoldTimer = 0;
+    this.autoFireLocked = false;
     this.phase = 'playing';
     this.weapons.viewModelRoot.visible = true;
 
@@ -681,6 +708,9 @@ export class GameEngine {
     this.input.setAllowPointerLock(false);
     this.input.exitPointerLock();
     this.input.resetState();
+    this.autoFireLockAccum = 0;
+    this.autoFireHoldTimer = 0;
+    this.autoFireLocked = false;
     this.mobileControls?.setVisible(false);
     this.hud.setVisible(false);
     this.weapons.viewModelRoot.visible = false;
@@ -698,6 +728,9 @@ export class GameEngine {
     this.phase = 'paused';
     this.input.setAllowPointerLock(false);
     this.input.resetState();
+    this.autoFireLockAccum = 0;
+    this.autoFireHoldTimer = 0;
+    this.autoFireLocked = false;
     this.mobileControls?.setVisible(false);
     this.menu.showPauseMenu(this.isOnline ? this.roomCode : null);
   }
@@ -717,6 +750,9 @@ export class GameEngine {
     this.input.setAllowPointerLock(false);
     this.input.exitPointerLock();
     this.input.resetState();
+    this.autoFireLockAccum = 0;
+    this.autoFireHoldTimer = 0;
+    this.autoFireLocked = false;
     this.mobileControls?.setVisible(false);
     this.hud.setVisible(false);
     this.weapons.viewModelRoot.visible = false;
@@ -965,9 +1001,30 @@ export class GameEngine {
     this.camera.rotation.x = p.state.pitch;
     this.camera.rotation.z = (p.state.sliding ? 0.045 : 0) + this.recoil.cameraRoll;
 
+    // Mobile auto-fire: wall-occluded raycast + ergonomic touch cone hysteresis.
+    if (this.input.isTouchAutoFireEnabled() && p.alive) {
+      const targetNow = this.hasEnemyInCrosshair(WEAPON_STATS[activeWId].range);
+      if (targetNow) {
+        this.autoFireLockAccum += dt;
+        this.autoFireHoldTimer = 0.09;
+      } else {
+        this.autoFireLockAccum = 0;
+        this.autoFireHoldTimer = Math.max(0, this.autoFireHoldTimer - dt);
+      }
+      this.autoFireLocked =
+        (targetNow && this.autoFireLockAccum >= 0.045) || this.autoFireHoldTimer > 0;
+      this.input.setTouchAutoFireHeld(this.autoFireLocked);
+    } else {
+      this.autoFireLockAccum = 0;
+      this.autoFireHoldTimer = 0;
+      this.autoFireLocked = false;
+      this.input.setTouchAutoFireHeld(false);
+    }
+
     const speedRatio = Math.min(1, Math.hypot(p.state.vel.x, p.state.vel.z) / 9.4);
     const fireRes = this.weapons.update(dt, this.simTime, {
       fireHeld: frame.fire,
+      autoFireTarget: this.autoFireLocked,
       adsHeld: frame.ads,
       reloadPressed: frame.reload,
       inspectPressed: frame.inspect,
@@ -1100,6 +1157,55 @@ export class GameEngine {
     this.vfx.update(dt);
   }
 
+  private hasEnemyInCrosshair(maxRange: number): boolean {
+    const p = this.entities.player;
+    if (!p.alive) return false;
+    const eyeOrigin = this.tmpEye.set(
+      p.state.pos.x,
+      p.state.pos.y + p.state.eyeHeight,
+      p.state.pos.z,
+    );
+    const aimDir = this.tmpFwd.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    const wallHit = this.world.raycast(eyeOrigin, aimDir, maxRange);
+    const wallDist = wallHit ? wallHit.distance : maxRange;
+    const ffa = this.config.mode === 'ffa';
+    const tolSq = 0.56 * 0.56;
+
+    const checkCandidate = (pos: Vec3, height: number): boolean => {
+      if (raycastCharacter(eyeOrigin, aimDir, wallDist, pos, height).hit) {
+        return true;
+      }
+      this.tmpAutoCenter.set(pos.x, pos.y + height * 0.56, pos.z);
+      this.tmpAutoToTarget.subVectors(this.tmpAutoCenter, eyeOrigin);
+      const proj = this.tmpAutoToTarget.dot(aimDir);
+      if (proj > 0.35 && proj < wallDist) {
+        const perpSq = this.tmpAutoToTarget.lengthSq() - proj * proj;
+        if (
+          perpSq <= tolSq &&
+          this.world.hasLineOfSight(eyeOrigin, { x: pos.x, y: pos.y + height * 0.65, z: pos.z })
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    if (this.isOnline) {
+      for (const entry of this.remotes.getAll()) {
+        if (!entry.latest.alive) continue;
+        if (!ffa && entry.latest.team === p.team) continue;
+        if (checkCandidate(entry.mesh.root.position, entry.latest.height)) return true;
+      }
+    } else {
+      for (const bot of this.entities.bots) {
+        if (!bot.alive || bot.spawnInvuln > 0) continue;
+        if (!ffa && bot.team === p.team) continue;
+        if (checkCandidate(bot.state.pos, bot.state.height)) return true;
+      }
+    }
+    return false;
+  }
+
   private projectToScreen(worldPos: THREE.Vector3): { x: number; y: number; visible: boolean } {
     this.projVec.copy(worldPos).project(this.camera);
     if (this.projVec.z < -1 || this.projVec.z > 1) return { x: 0, y: 0, visible: false };
@@ -1135,9 +1241,14 @@ export class GameEngine {
       }
     }
 
-    // Project tactical nameplates (allies always within 28m, enemies when recently hit).
+    // Project tactical nameplates with LOS/center-aim declutter so names don't pile over the crosshair.
     const nameplates: WorldNameplate[] = [];
     const radarBlips: RadarBlip[] = [];
+    const pEye: Vec3 = {
+      x: p.state.pos.x,
+      y: p.state.pos.y + p.state.eyeHeight,
+      z: p.state.pos.z,
+    };
     const scoreboard: ScoreboardRow[] = [
       {
         id: p.id,
@@ -1170,9 +1281,14 @@ export class GameEngine {
         radarBlips.push({ x: st.pos.x, z: st.pos.z, team: st.team, isPlayer: false });
         const isAlly = this.config.mode === 'tdm' && st.team === p.team;
         if (isAlly || entry.recentlyHitTimer > 0) {
+          const distXZ = Math.hypot(st.pos.x - p.state.pos.x, st.pos.z - p.state.pos.z);
+          if (isAlly && distXZ > 22) continue;
+          const inLos = this.world.hasLineOfSight(pEye, { x: st.pos.x, y: st.pos.y + 1.5, z: st.pos.z });
+          if (!isAlly && !inLos) continue;
           this.tmpNamePos.set(st.pos.x, st.pos.y + 2.25, st.pos.z);
           const sp = this.projectToScreen(this.tmpNamePos);
           if (sp.visible) {
+            if (isAlly && !inLos && Math.hypot(sp.x - 0.5, sp.y - 0.5) < 0.14) continue;
             nameplates.push({
               id: st.id,
               name: st.name,
@@ -1207,9 +1323,18 @@ export class GameEngine {
         if (!bot.alive) continue;
         const isAlly = this.config.mode === 'tdm' && bot.team === p.team;
         if (isAlly || bot.recentlyHitTimer > 0) {
+          const distXZ = Math.hypot(bot.state.pos.x - p.state.pos.x, bot.state.pos.z - p.state.pos.z);
+          if (isAlly && distXZ > 22) continue;
+          const inLos = this.world.hasLineOfSight(pEye, {
+            x: bot.state.pos.x,
+            y: bot.state.pos.y + 1.5,
+            z: bot.state.pos.z,
+          });
+          if (!isAlly && !inLos) continue;
           this.tmpNamePos.set(bot.state.pos.x, bot.state.pos.y + 2.25, bot.state.pos.z);
           const sp = this.projectToScreen(this.tmpNamePos);
           if (sp.visible) {
+            if (isAlly && !inLos && Math.hypot(sp.x - 0.5, sp.y - 0.5) < 0.14) continue;
             nameplates.push({
               id: bot.id,
               name: bot.name,
@@ -1243,6 +1368,7 @@ export class GameEngine {
       nextEvoCubes: getNextEvoCubes(this.weapons.getCubes()),
       streak: p.streak,
       isAds: this.weapons.getAdsBlend() > 0.55,
+      crosshairTargetLocked: this.autoFireLocked,
       sniperScopeActive: this.weapons.isSniperScopeActive(),
       sniperScopeTint: this.weapons.getSniperScopeTint(),
       isSprinting: p.state.sprinting,

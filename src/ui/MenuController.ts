@@ -12,6 +12,7 @@ import type {
 import { DEFAULT_LOADOUT, type RoomSummary, sanitizeLoadoutPair } from '../shared/Protocol.ts';
 import { ALL_WEAPON_IDS } from '../weapons/WeaponBlueprints.ts';
 import { WEAPON_CATEGORIES, WEAPON_STATS } from '../weapons/WeaponStats.ts';
+import { loadAutoFirePref, saveAutoFirePref } from './MobileControls.ts';
 
 const LOADOUT_STORAGE_KEY = 'brickshot_loadout_v2';
 const QUALITY_STORAGE_KEY = 'brickshot_quality_v1';
@@ -102,6 +103,7 @@ export class MenuController {
     this.config = {
       ...initialConfig,
       loadout: sanitizeLoadoutPair(initialConfig.loadout ?? loadSavedLoadout()),
+      autoFire: initialConfig.autoFire ?? loadAutoFirePref(),
     };
     this.activeCategory = WEAPON_STATS[this.config.loadout[0]].category;
     this.onStart = callbacks.onStart;
@@ -149,6 +151,10 @@ export class MenuController {
 
   setGraphicsQuality(q: GraphicsQuality): void {
     this.config.graphicsQuality = q;
+  }
+
+  setAutoFire(enabled: boolean): void {
+    this.config.autoFire = enabled;
   }
 
   hide(): void {
@@ -379,6 +385,16 @@ export class MenuController {
       });
     });
 
+    this.root.querySelectorAll('[data-autofire]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const enabled = (el as HTMLElement).dataset.autofire === '1';
+        this.config.autoFire = enabled;
+        saveAutoFirePref(enabled);
+        this.onSettingsChange({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair });
+        this.showStartMenu();
+      });
+    });
+
     const sensInput = this.root.querySelector('#opt-sens') as HTMLInputElement | null;
     const sensVal = this.root.querySelector('#opt-sens-val');
     if (sensInput && sensVal) {
@@ -462,12 +478,18 @@ export class MenuController {
 
   private renderQualityRow(): string {
     const q = this.config.graphicsQuality ?? 'high';
+    const af = this.config.autoFire ?? loadAutoFirePref();
     return `
       <div class="menu-label" style="margin-top:4px">Calidad Gráfica</div>
       <div class="seg-row">
         <button type="button" class="seg-btn ${q === 'low' ? 'active' : ''}" data-gfx="low">MÓVIL</button>
         <button type="button" class="seg-btn ${q === 'high' ? 'active' : ''}" data-gfx="high">ALTO</button>
         <button type="button" class="seg-btn ${q === 'ultra' ? 'active' : ''}" data-gfx="ultra">ULTRA</button>
+      </div>
+      <div class="menu-label" style="margin-top:4px">Auto-Disparo (Móvil)</div>
+      <div class="seg-row">
+        <button type="button" class="seg-btn ${af ? 'active' : ''}" data-autofire="1">ACTIVADO</button>
+        <button type="button" class="seg-btn ${!af ? 'active' : ''}" data-autofire="0">MANUAL</button>
       </div>
     `;
   }
@@ -633,6 +655,16 @@ export class MenuController {
         const q = (el as HTMLElement).dataset.gfx as GraphicsQuality;
         this.config.graphicsQuality = q;
         saveQuality(q);
+        this.onSettingsChange({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair });
+        this.showPauseMenu(onlineRoomCode);
+      });
+    });
+
+    this.root.querySelectorAll('[data-autofire]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const enabled = (el as HTMLElement).dataset.autofire === '1';
+        this.config.autoFire = enabled;
+        saveAutoFirePref(enabled);
         this.onSettingsChange({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair });
         this.showPauseMenu(onlineRoomCode);
       });

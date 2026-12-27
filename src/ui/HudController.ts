@@ -329,6 +329,7 @@ export class HudController {
 
     // Crosshair hides cleanly in ADS / Sniper scope so player looks straight through reticle.
     this.els.crosshair.classList.toggle('ads-dim', s.isAds || s.sniperScopeActive);
+    this.els.crosshair.classList.toggle('target-locked', s.crosshairTargetLocked);
     this.els.sniperScope.classList.toggle('visible', s.sniperScopeActive);
     this.els.sniperScope.classList.toggle('scope-olive', s.sniperScopeTint === 'olive');
     this.els.sniperScope.classList.toggle('scope-gray', s.sniperScopeTint !== 'olive');
