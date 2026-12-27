@@ -20,8 +20,9 @@ import type {
   ArenaBlockSpec,
   ArenaBlueprint,
   NeonStripSpec,
-  SkyscraperSpec,
 } from './ArenaBlueprint.ts';
+import { CitySkylineBuilder } from './CitySkylineBuilder.ts';
+import { GOLDEN_HOUR_SUN_DIR, GoldenHourSky } from './GoldenHourSky.ts';
 
 interface PatrolDrone {
   group: THREE.Group;
@@ -34,7 +35,7 @@ interface PatrolDrone {
   bobAmp: number;
 }
 
-const RAIN_COUNT = 220;
+const MOTE_COUNT = 160;
 
 export class ArenaBuilder {
   readonly root = new THREE.Group();
@@ -43,9 +44,11 @@ export class ArenaBuilder {
   private floorStandardMat: THREE.MeshPhysicalNodeMaterial | null = null;
   private floorUltraMat: THREE.MeshPhysicalNodeMaterial | null = null;
   private sunLight: THREE.DirectionalLight | null = null;
-  private rainMesh: THREE.InstancedMesh | null = null;
-  private rainOffsets = new Float32Array(RAIN_COUNT * 3);
-  private rainSpeeds = new Float32Array(RAIN_COUNT);
+  private goldenHourSky: GoldenHourSky | null = null;
+  private citySkyline: CitySkylineBuilder | null = null;
+  private moteMesh: THREE.InstancedMesh | null = null;
+  private moteOffsets = new Float32Array(MOTE_COUNT * 3);
+  private moteSpeeds = new Float32Array(MOTE_COUNT);
   private drones: PatrolDrone[] = [];
   private dummy = new THREE.Object3D();
   private geomFactory: BrickGeometryFactory;
@@ -193,11 +196,12 @@ export class ArenaBuilder {
       this.root.add(nMesh);
     }
 
-    // Towering cyberpunk skyscrapers + emissive neon signs, billboards, AC units & cables.
-    this.addSkyscrapers(blueprint.skyscrapers, flatBoxGeom);
+    // Realistic multi-tier Golden Hour city skyline + utility cables, drones & dust motes.
+    this.citySkyline = new CitySkylineBuilder();
+    this.citySkyline.build(blueprint.skyscrapers, this.root);
     this.addUtilityCables(blueprint.halfSize);
     this.addDrones();
-    this.addRain();
+    this.addDustMotes();
 
     // Destructible composite-brick cover barricades.
     const dBlocks = blueprint.destructibleBlocks;
@@ -250,9 +254,10 @@ export class ArenaBuilder {
         this.floorMesh.material = this.floorStandardMat;
       }
     }
-    if (this.rainMesh) {
-      this.rainMesh.visible = quality !== 'low';
+    if (this.moteMesh) {
+      this.moteMesh.visible = quality !== 'low';
     }
+    this.goldenHourSky?.setQuality(quality);
     if (this.sunLight) {
       const cast = quality !== 'low';
       this.sunLight.castShadow = cast;
@@ -285,6 +290,10 @@ export class ArenaBuilder {
   }
 
   dispose(): void {
+    this.goldenHourSky?.dispose();
+    this.goldenHourSky = null;
+    this.citySkyline?.dispose();
+    this.citySkyline = null;
     for (const r of this.ownedResources) r.dispose();
     this.ownedResources.length = 0;
     this.root.clear();
@@ -293,12 +302,15 @@ export class ArenaBuilder {
     this.floorStandardMat = null;
     this.floorUltraMat = null;
     this.sunLight = null;
-    this.rainMesh = null;
+    this.moteMesh = null;
     this.drones.length = 0;
     this.built = false;
   }
 
   update(dt: number, time: number, focusPos?: { x: number; y: number; z: number }): void {
+    this.goldenHourSky?.update(time);
+    this.citySkyline?.update(time);
+
     for (const d of this.drones) {
       const angle = time * d.speed + d.phase;
       const nx = Math.cos(angle) * d.radiusX;
@@ -318,29 +330,32 @@ export class ArenaBuilder {
       }
     }
 
-    if (this.rainMesh && this.rainMesh.visible) {
+    if (this.moteMesh && this.moteMesh.visible) {
       const fx = focusPos?.x ?? 0;
       const fz = focusPos?.z ?? 0;
       const halfSpan = 17;
-      for (let i = 0; i < RAIN_COUNT; i++) {
+      for (let i = 0; i < MOTE_COUNT; i++) {
         const idx = i * 3;
-        this.rainOffsets[idx + 1] -= this.rainSpeeds[i] * dt;
-        if (this.rainOffsets[idx + 1] < 0.2) {
-          this.rainOffsets[idx + 1] = 15.8;
-          this.rainOffsets[idx] = (Math.random() - 0.5) * halfSpan * 2;
-          this.rainOffsets[idx + 2] = (Math.random() - 0.5) * halfSpan * 2;
-        }
+        const speed = this.moteSpeeds[i];
+        this.moteOffsets[idx] += speed * 0.65 * dt;
+        this.moteOffsets[idx + 1] += Math.sin(time * 0.8 + i * 1.7) * 0.16 * dt;
+        this.moteOffsets[idx + 2] += speed * 0.45 * dt;
+        if (this.moteOffsets[idx] > halfSpan) this.moteOffsets[idx] -= halfSpan * 2;
+        if (this.moteOffsets[idx + 2] > halfSpan) this.moteOffsets[idx + 2] -= halfSpan * 2;
+        if (this.moteOffsets[idx + 1] < 0.8) this.moteOffsets[idx + 1] = 11.5;
+        if (this.moteOffsets[idx + 1] > 12.2) this.moteOffsets[idx + 1] = 1.2;
         this.dummy.position.set(
-          fx + this.rainOffsets[idx],
-          this.rainOffsets[idx + 1],
-          fz + this.rainOffsets[idx + 2],
+          fx + this.moteOffsets[idx],
+          this.moteOffsets[idx + 1],
+          fz + this.moteOffsets[idx + 2],
         );
-        this.dummy.rotation.set(0.06, 0, 0.04);
-        this.dummy.scale.set(1, 1, 1);
+        this.dummy.rotation.set(0, 0, 0);
+        const pulse = 0.75 + Math.sin(time * 2.1 + i) * 0.25;
+        this.dummy.scale.setScalar(pulse);
         this.dummy.updateMatrix();
-        this.rainMesh.setMatrixAt(i, this.dummy.matrix);
+        this.moteMesh.setMatrixAt(i, this.dummy.matrix);
       }
-      this.rainMesh.instanceMatrix.needsUpdate = true;
+      this.moteMesh.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -353,327 +368,36 @@ export class ArenaBuilder {
     this.destructibleMesh.instanceMatrix.needsUpdate = true;
   }
 
-  private addRain(): void {
-    const geom = new THREE.BoxGeometry(0.012, 0.85, 0.012);
+  private addDustMotes(): void {
+    const geom = new THREE.BoxGeometry(0.045, 0.045, 0.045);
     const mat = new THREE.MeshBasicMaterial({
-      color: 0x9be8ff,
+      color: 0xffe3a8,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.32,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const inst = new THREE.InstancedMesh(geom, mat, RAIN_COUNT);
+    const inst = new THREE.InstancedMesh(geom, mat, MOTE_COUNT);
     inst.frustumCulled = false;
     inst.castShadow = false;
     inst.receiveShadow = false;
     inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
-    for (let i = 0; i < RAIN_COUNT; i++) {
+    for (let i = 0; i < MOTE_COUNT; i++) {
       const idx = i * 3;
-      this.rainOffsets[idx] = (Math.random() - 0.5) * 34;
-      this.rainOffsets[idx + 1] = Math.random() * 16;
-      this.rainOffsets[idx + 2] = (Math.random() - 0.5) * 34;
-      this.rainSpeeds[i] = 17 + Math.random() * 7;
-      this.dummy.position.set(this.rainOffsets[idx], this.rainOffsets[idx + 1], this.rainOffsets[idx + 2]);
-      this.dummy.scale.set(1, 1, 1);
+      this.moteOffsets[idx] = (Math.random() - 0.5) * 34;
+      this.moteOffsets[idx + 1] = 1.0 + Math.random() * 11;
+      this.moteOffsets[idx + 2] = (Math.random() - 0.5) * 34;
+      this.moteSpeeds[i] = 0.35 + Math.random() * 0.55;
+      this.dummy.position.set(this.moteOffsets[idx], this.moteOffsets[idx + 1], this.moteOffsets[idx + 2]);
+      this.dummy.scale.setScalar(1);
       this.dummy.updateMatrix();
       inst.setMatrixAt(i, this.dummy.matrix);
     }
     inst.instanceMatrix.needsUpdate = true;
     this.ownedResources.push(geom, mat);
-    this.rainMesh = inst;
+    this.moteMesh = inst;
     this.root.add(inst);
-  }
-
-  private createBillboardTexture(label: string, accentHex: string): THREE.CanvasTexture | null {
-    if (typeof document === 'undefined') return null;
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 512;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-
-    ctx.fillStyle = '#07111e';
-    ctx.fillRect(0, 0, 256, 512);
-
-    ctx.strokeStyle = accentHex;
-    ctx.lineWidth = 14;
-    ctx.strokeRect(12, 12, 232, 488);
-
-    // Subtle scanlines for holographic depth.
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';
-    for (let y = 0; y < 512; y += 8) {
-      ctx.fillRect(0, y, 256, 2);
-    }
-
-    ctx.fillStyle = accentHex;
-    ctx.font = '900 44px "Segoe UI", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const [top, bottom] = label.split('\n');
-    ctx.fillText(top, 128, 178);
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '900 34px "Segoe UI", sans-serif';
-    ctx.fillText(bottom ?? 'ARENA', 128, 260);
-
-    // Glowing decorative bar footer.
-    ctx.fillStyle = accentHex;
-    ctx.fillRect(54, 345, 148, 10);
-    ctx.fillRect(78, 372, 100, 6);
-
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    this.ownedResources.push(tex);
-    return tex;
-  }
-
-  private addSkyscrapers(skyscrapers: SkyscraperSpec[], boxGeom: THREE.BoxGeometry): void {
-    if (skyscrapers.length === 0) return;
-
-    const bodyMesh = new THREE.InstancedMesh(
-      boxGeom,
-      this.palette.get('buildingDark'),
-      skyscrapers.length,
-    );
-    bodyMesh.castShadow = false;
-    bodyMesh.receiveShadow = false;
-
-    const winMats: { color: PlasticColorName; x: number; y: number; z: number; w: number; h: number; d: number }[] = [];
-    const detailBoxes: { x: number; y: number; z: number; w: number; h: number; d: number }[] = [];
-    const billboardConfigs: {
-      x: number;
-      y: number;
-      z: number;
-      ry: number;
-      label: string;
-      accent: string;
-      hex: number;
-    }[] = [];
-
-    const glyphLabels: { label: string; accent: string; hex: number }[] = [
-      { label: 'ネオン\nBRICK', accent: '#00f2fe', hex: 0x00f2fe },
-      { label: 'サイバー\n09', accent: '#e838bf', hex: 0xe838bf },
-      { label: 'ブロック\nARENA', accent: '#ff7300', hex: 0xff7300 },
-      { label: 'メガ\nSNAP', accent: '#00f2fe', hex: 0x00f2fe },
-      { label: 'バトル\nCITY', accent: '#f5be18', hex: 0xf5be18 },
-      { label: 'コア\nNEO', accent: '#e838bf', hex: 0xe838bf },
-    ];
-
-    skyscrapers.forEach((s, idx) => {
-      this.dummy.position.set(s.x, s.h * 0.5 - 0.2, s.z);
-      this.dummy.rotation.set(0, 0, 0);
-      this.dummy.scale.set(s.w, s.h, s.d);
-      this.dummy.updateMatrix();
-      bodyMesh.setMatrixAt(idx, this.dummy.matrix);
-
-      const facingZ = Math.abs(s.z) >= Math.abs(s.x);
-      const sign = facingZ ? (s.z > 0 ? -1 : 1) : (s.x > 0 ? -1 : 1);
-
-      // Rooftop neon beacon band.
-      winMats.push({
-        color: s.neonColor,
-        x: s.x,
-        y: s.h - 0.65,
-        z: s.z,
-        w: s.w + 0.35,
-        h: 0.55,
-        d: s.d + 0.35,
-      });
-
-      // Vertical neon billboard strip facing arena.
-      const signH = Math.min(s.h * 0.34, 13);
-      const signY = s.h * (0.48 + (idx % 3) * 0.08);
-      if (facingZ) {
-        winMats.push({
-          color: idx % 2 === 0 ? 'neonCyan' : 'neonMagenta',
-          x: s.x + ((idx % 3) - 1) * (s.w * 0.22),
-          y: signY,
-          z: s.z + sign * (s.d * 0.5 + 0.14),
-          w: 1.5,
-          h: signH,
-          d: 0.25,
-        });
-      } else {
-        winMats.push({
-          color: idx % 2 === 0 ? 'neonOrange' : 'neonCyan',
-          x: s.x + sign * (s.w * 0.5 + 0.14),
-          y: signY,
-          z: s.z + ((idx % 3) - 1) * (s.d * 0.22),
-          w: 0.25,
-          h: signH,
-          d: 1.5,
-        });
-      }
-
-      // 6 large holographic glyph billboards on prominent inner towers.
-      if (billboardConfigs.length < 6 && idx % Math.max(1, Math.floor(skyscrapers.length / 6)) === 0) {
-        const g = glyphLabels[billboardConfigs.length];
-        if (facingZ) {
-          billboardConfigs.push({
-            x: s.x,
-            y: Math.min(s.h * 0.55, 16),
-            z: s.z + sign * (s.d * 0.5 + 0.45),
-            ry: sign > 0 ? 0 : Math.PI,
-            label: g.label,
-            accent: g.accent,
-            hex: g.hex,
-          });
-        } else {
-          billboardConfigs.push({
-            x: s.x + sign * (s.w * 0.5 + 0.45),
-            y: Math.min(s.h * 0.55, 16),
-            z: s.z,
-            ry: sign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5,
-            label: g.label,
-            accent: g.accent,
-            hex: g.hex,
-          });
-        }
-      }
-
-      // Industrial AC units & vertical conduit pipes on closest perimeter walls.
-      if (Math.hypot(s.x, s.z) < 52) {
-        if (facingZ) {
-          detailBoxes.push({
-            x: s.x - s.w * 0.26,
-            y: 6.5 + (idx % 3) * 3.0,
-            z: s.z + sign * (s.d * 0.5 + 0.45),
-            w: 1.8,
-            h: 1.1,
-            d: 0.85,
-          });
-          detailBoxes.push({
-            x: s.x + s.w * 0.34,
-            y: s.h * 0.4,
-            z: s.z + sign * (s.d * 0.5 + 0.24),
-            w: 0.34,
-            h: s.h * 0.72,
-            d: 0.34,
-          });
-        } else {
-          detailBoxes.push({
-            x: s.x + sign * (s.w * 0.5 + 0.45),
-            y: 6.5 + (idx % 3) * 3.0,
-            z: s.z - s.d * 0.26,
-            w: 0.85,
-            h: 1.1,
-            d: 1.8,
-          });
-          detailBoxes.push({
-            x: s.x + sign * (s.w * 0.5 + 0.24),
-            y: s.h * 0.4,
-            z: s.z + s.d * 0.34,
-            w: 0.34,
-            h: s.h * 0.72,
-            d: 0.34,
-          });
-        }
-      }
-
-      // Horizontal lit window rows.
-      const rows = Math.floor(s.h / 4.2);
-      for (let r = 2; r < rows; r++) {
-        if ((r + idx) % 3 === 0) continue;
-        const wy = r * 4.0;
-        const wColor: PlasticColorName =
-          (r + idx) % 5 === 0 ? 'neonCyan' : (r + idx) % 4 === 0 ? 'energyGold' : 'neonOrange';
-        if (facingZ) {
-          winMats.push({
-            color: wColor,
-            x: s.x,
-            y: wy,
-            z: s.z + sign * (s.d * 0.5 + 0.08),
-            w: s.w * 0.78,
-            h: 0.62,
-            d: 0.12,
-          });
-        } else {
-          winMats.push({
-            color: wColor,
-            x: s.x + sign * (s.w * 0.5 + 0.08),
-            y: wy,
-            z: s.z,
-            w: 0.12,
-            h: 0.62,
-            d: s.d * 0.78,
-          });
-        }
-      }
-    });
-
-    bodyMesh.instanceMatrix.needsUpdate = true;
-    this.root.add(bodyMesh);
-
-    if (detailBoxes.length > 0) {
-      const detailMesh = new THREE.InstancedMesh(boxGeom, this.palette.get('gunmetal'), detailBoxes.length);
-      detailMesh.castShadow = false;
-      detailMesh.receiveShadow = true;
-      detailBoxes.forEach((b, idx) => {
-        this.dummy.position.set(b.x, b.y, b.z);
-        this.dummy.rotation.set(0, 0, 0);
-        this.dummy.scale.set(b.w, b.h, b.d);
-        this.dummy.updateMatrix();
-        detailMesh.setMatrixAt(idx, this.dummy.matrix);
-      });
-      detailMesh.instanceMatrix.needsUpdate = true;
-      this.root.add(detailMesh);
-    }
-
-    // Upgrade emissive windows/signs to MeshPhysicalNodeMaterial so MRT selective bloom glows cleanly.
-    const grouped = new Map<PlasticColorName, typeof winMats>();
-    for (const w of winMats) {
-      let arr = grouped.get(w.color);
-      if (!arr) {
-        arr = [];
-        grouped.set(w.color, arr);
-      }
-      arr.push(w);
-    }
-
-    for (const [colorName, list] of grouped.entries()) {
-      const hex = PLASTIC_HEX[colorName];
-      const m = new THREE.MeshPhysicalNodeMaterial({
-        color: hex,
-        emissive: hex,
-        emissiveIntensity: 2.2,
-        roughness: 0.2,
-        metalness: 0.05,
-      });
-      this.ownedResources.push(m);
-      const inst = new THREE.InstancedMesh(boxGeom, m, list.length);
-      inst.castShadow = false;
-      inst.receiveShadow = false;
-      list.forEach((w, idx) => {
-        this.dummy.position.set(w.x, w.y, w.z);
-        this.dummy.rotation.set(0, 0, 0);
-        this.dummy.scale.set(w.w, w.h, w.d);
-        this.dummy.updateMatrix();
-        inst.setMatrixAt(idx, this.dummy.matrix);
-      });
-      inst.instanceMatrix.needsUpdate = true;
-      this.root.add(inst);
-    }
-
-    // Holographic vertical glyph billboards.
-    const boardGeom = new THREE.PlaneGeometry(4.2, 8.4);
-    this.ownedResources.push(boardGeom);
-    for (const b of billboardConfigs) {
-      const tex = this.createBillboardTexture(b.label, b.accent);
-      if (!tex) continue;
-      const mat = new THREE.MeshPhysicalNodeMaterial({
-        map: tex,
-        emissive: 0xffffff,
-        emissiveMap: tex,
-        emissiveIntensity: 1.9,
-        roughness: 0.2,
-        metalness: 0.1,
-      });
-      this.ownedResources.push(mat);
-      const mesh = new THREE.Mesh(boardGeom, mat);
-      mesh.position.set(b.x, b.y, b.z);
-      mesh.rotation.y = b.ry;
-      this.root.add(mesh);
-    }
   }
 
   private addDrones(): void {
@@ -810,7 +534,7 @@ export class ArenaBuilder {
       const bctx = bumpCanvas.getContext('2d');
 
       if (cctx && rctx && bctx) {
-        cctx.fillStyle = '#242f3e';
+        cctx.fillStyle = '#313842';
         cctx.fillRect(0, 0, res, res);
         rctx.fillStyle = '#aaaaaa';
         rctx.fillRect(0, 0, res, res);
@@ -820,7 +544,7 @@ export class ArenaBuilder {
         const cells = 4;
         const step = res / cells;
 
-        cctx.strokeStyle = '#0e141f';
+        cctx.strokeStyle = '#171c23';
         cctx.lineWidth = 14;
         bctx.strokeStyle = '#1f1f1f';
         bctx.lineWidth = 16;
@@ -843,7 +567,7 @@ export class ArenaBuilder {
             const cx = (gx + 0.5) * step;
             const cy = (gz + 0.5) * step;
 
-            cctx.fillStyle = '#303e50';
+            cctx.fillStyle = '#3f4854';
             cctx.beginPath();
             cctx.arc(cx, cy, step * 0.25, 0, Math.PI * 2);
             cctx.fill();
@@ -879,8 +603,8 @@ export class ArenaBuilder {
           rctx.fill();
 
           const cgrad = cctx.createRadialGradient(px, py, rx * 0.1, px, py, rx);
-          cgrad.addColorStop(0, 'rgba(10, 16, 28, 0.45)');
-          cgrad.addColorStop(1, 'rgba(10, 16, 28, 0)');
+          cgrad.addColorStop(0, 'rgba(16, 18, 22, 0.36)');
+          cgrad.addColorStop(1, 'rgba(16, 18, 22, 0)');
           cctx.fillStyle = cgrad;
           cctx.beginPath();
           cctx.ellipse(px, py, rx, ry, 0.22, 0, Math.PI * 2);
@@ -970,13 +694,18 @@ export class ArenaBuilder {
     this.floorMesh = floor;
     this.root.add(floor);
 
-    // Dark twilight city ground plane outside perimeter.
-    const outerFloor = new THREE.Mesh(
-      new THREE.PlaneGeometry(220, 220),
-      new THREE.MeshBasicMaterial({ color: 0x0f1422 }),
-    );
+    // Warm shadowed urban ground plane outside perimeter receiving Golden Hour aerial fog.
+    const outerFloorGeom = new THREE.PlaneGeometry(340, 340);
+    const outerFloorMat = new THREE.MeshStandardMaterial({
+      color: 0x322d30,
+      roughness: 0.92,
+      metalness: 0.05,
+    });
+    this.ownedResources.push(outerFloorGeom, outerFloorMat);
+    const outerFloor = new THREE.Mesh(outerFloorGeom, outerFloorMat);
     outerFloor.rotation.x = -Math.PI / 2;
     outerFloor.position.y = -0.18;
+    outerFloor.receiveShadow = true;
     this.root.add(outerFloor);
   }
 
@@ -1009,70 +738,37 @@ export class ArenaBuilder {
   }
 
   private addSkyAndLighting(): void {
-    let skyMat: THREE.MeshBasicMaterial;
-    if (typeof document !== 'undefined') {
-      const skyCanvas = document.createElement('canvas');
-      skyCanvas.width = 1024;
-      skyCanvas.height = 512;
-      const ctx = skyCanvas.getContext('2d');
-      if (ctx) {
-        const grad = ctx.createLinearGradient(0, 0, 0, 512);
-        grad.addColorStop(0.0, '#0a0f24');
-        grad.addColorStop(0.28, '#1f1b3a');
-        grad.addColorStop(0.46, '#5c2c4d');
-        grad.addColorStop(0.56, '#c2410c');
-        grad.addColorStop(0.64, '#f59e0b');
-        grad.addColorStop(0.72, '#3b1d45');
-        grad.addColorStop(1.0, '#0b1020');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 1024, 512);
+    this.goldenHourSky = new GoldenHourSky();
+    this.root.add(this.goldenHourSky.mesh);
 
-        const sunGrad = ctx.createRadialGradient(260, 290, 12, 260, 290, 220);
-        sunGrad.addColorStop(0.0, 'rgba(255, 248, 196, 0.95)');
-        sunGrad.addColorStop(0.22, 'rgba(251, 146, 60, 0.72)');
-        sunGrad.addColorStop(0.58, 'rgba(232, 56, 191, 0.25)');
-        sunGrad.addColorStop(1.0, 'rgba(232, 56, 191, 0)');
-        ctx.fillStyle = sunGrad;
-        ctx.fillRect(0, 70, 560, 360);
-
-        ctx.fillStyle = 'rgba(249, 115, 22, 0.22)';
-        const streaks: [number, number, number, number][] = [
-          [90, 210, 240, 22], [380, 195, 290, 20], [720, 225, 260, 24],
-          [160, 175, 210, 16], [560, 160, 310, 18], [820, 188, 190, 14],
-        ];
-        for (const [cx, cy, w, h] of streaks) {
-          ctx.beginPath();
-          ctx.ellipse(cx + w * 0.5, cy, w * 0.5, h, 0, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-      const skyTex = new THREE.CanvasTexture(skyCanvas);
-      skyTex.colorSpace = THREE.SRGBColorSpace;
-      this.ownedResources.push(skyTex);
-      skyMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false });
-    } else {
-      skyMat = new THREE.MeshBasicMaterial({ color: 0x1f1b3a, side: THREE.BackSide, fog: false });
-    }
-
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(135, 24, 16), skyMat);
-    this.root.add(skyDome);
-
-    const hemi = new THREE.HemisphereLight(0x818cf8, 0x1a1526, 0.92);
+    // Warm-key / cool-shadow Golden Hour illumination rig.
+    const hemi = new THREE.HemisphereLight(0x88b9ee, 0x6b4b38, 1.15);
     this.root.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xff9d5c, 2.85);
-    sun.position.set(-26, 20, 20);
+    const sun = new THREE.DirectionalLight(0xffb162, 3.4);
+    sun.position.copy(GOLDEN_HOUR_SUN_DIR).multiplyScalar(54);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
     sun.shadow.mapSize.height = 2048;
-    sun.shadow.camera.near = 4;
-    sun.shadow.camera.far = 95;
-    sun.shadow.camera.left = -26;
-    sun.shadow.camera.right = 26;
-    sun.shadow.camera.top = 26;
-    sun.shadow.camera.bottom = -26;
-    sun.shadow.bias = -0.0005;
+    sun.shadow.camera.near = 8;
+    sun.shadow.camera.far = 120;
+    sun.shadow.camera.left = -28;
+    sun.shadow.camera.right = 28;
+    sun.shadow.camera.top = 28;
+    sun.shadow.camera.bottom = -28;
+    sun.shadow.bias = -0.00045;
+    sun.shadow.normalBias = 0.035;
     this.sunLight = sun;
     this.root.add(sun);
+
+    // Subtle anti-solar cerulean sky fill so shadowed block faces stay rich and legible.
+    const skyFill = new THREE.DirectionalLight(0x7aaee8, 0.52);
+    skyFill.position.set(
+      -GOLDEN_HOUR_SUN_DIR.x * 36,
+      22,
+      -GOLDEN_HOUR_SUN_DIR.z * 36,
+    );
+    skyFill.castShadow = false;
+    this.root.add(skyFill);
   }
 }

@@ -1,5 +1,9 @@
 import * as THREE from 'three/webgpu';
 import { describe, expect, it } from 'vitest';
+import { createBrickboxArena } from '../arena/ArenaBlueprint.ts';
+import { ArenaBuilder } from '../arena/ArenaBuilder.ts';
+import { CitySkylineBuilder } from '../arena/CitySkylineBuilder.ts';
+import { GOLDEN_HOUR_SUN_DIR, GoldenHourSky } from '../arena/GoldenHourSky.ts';
 import { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import {
   BrickGeometryFactory,
@@ -8,6 +12,7 @@ import {
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import { resolveDefaultQuality } from '../core/RendererFactory.ts';
 import { BlockCharacterMesh } from '../entities/BlockCharacterMesh.ts';
+import { WorldCollider } from '../physics/WorldCollider.ts';
 import { FirstPersonHands } from '../weapons/FirstPersonHands.ts';
 import { ALL_WEAPON_IDS, WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
 
@@ -70,6 +75,67 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
     expect(trooper.root.children.length).toBeGreaterThan(10);
 
     trooper.dispose();
+    palette.dispose();
+    geom.dispose();
+  });
+
+  it('generates Golden Hour HDRI with finite texels and HDR sun luminance > 1.5', () => {
+    const palette = new PlasticPalette();
+    const env = palette.getEnvironmentTexture();
+    const data = env.image.data as Uint16Array;
+    let maxLum = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = THREE.DataUtils.fromHalfFloat(data[i]);
+      const g = THREE.DataUtils.fromHalfFloat(data[i + 1]);
+      const b = THREE.DataUtils.fromHalfFloat(data[i + 2]);
+      expect(Number.isFinite(r)).toBe(true);
+      expect(Number.isFinite(g)).toBe(true);
+      expect(Number.isFinite(b)).toBe(true);
+      const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      if (lum > maxLum) maxLum = lum;
+    }
+    expect(maxLum).toBeGreaterThan(1.5);
+    palette.dispose();
+  });
+
+  it('builds GoldenHourSky with unit low-elevation sun, MeshBasicNodeMaterial and quality switching', () => {
+    expect(GOLDEN_HOUR_SUN_DIR.length()).toBeCloseTo(1.0, 4);
+    expect(GOLDEN_HOUR_SUN_DIR.y).toBeGreaterThan(0.15);
+    expect(GOLDEN_HOUR_SUN_DIR.y).toBeLessThan(0.38);
+
+    const sky = new GoldenHourSky();
+    expect(sky.mesh.material).toBeInstanceOf(THREE.MeshBasicNodeMaterial);
+    sky.setQuality('low');
+    expect(sky.mesh.material).toBeInstanceOf(THREE.MeshBasicNodeMaterial);
+    sky.setQuality('high');
+    sky.setQuality('ultra');
+    sky.update(12.5);
+    sky.dispose();
+  });
+
+  it('builds all 34 multi-tier city skyline skyscrapers and full ArenaBuilder cleanly in Node', () => {
+    const bp = createBrickboxArena();
+    expect(bp.skyscrapers.length).toBe(34);
+
+    const cityGroup = new THREE.Group();
+    const skyline = new CitySkylineBuilder();
+    skyline.build(bp.skyscrapers, cityGroup);
+    expect(cityGroup.children.length).toBeGreaterThanOrEqual(6);
+    for (const child of cityGroup.children) {
+      expect(child).toBeInstanceOf(THREE.InstancedMesh);
+    }
+    skyline.update(5.0);
+    skyline.dispose();
+
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new ArenaBuilder(geom, palette);
+    const world = new WorldCollider();
+    builder.build(bp, world);
+    builder.setQuality('ultra');
+    builder.setQuality('low');
+    builder.update(0.016, 4.0);
+    builder.dispose();
     palette.dispose();
     geom.dispose();
   });

@@ -13,6 +13,7 @@ import {
   pow,
   smoothstep,
 } from 'three/tsl';
+import { GOLDEN_HOUR_SUN_DIR } from '../arena/GoldenHourSky.ts';
 import type { PlasticColorName } from '../core/Types.ts';
 
 export const PLASTIC_HEX: Record<PlasticColorName, number> = {
@@ -80,8 +81,9 @@ function hash2(x: number, y: number): number {
 }
 
 /**
- * Generates a 512x256 HDR HalfFloat equirectangular cyberpunk sunset environment map
- * purely in memory (DOM-free so Vitest/Node runs cleanly, linear-filtered on all GPUs).
+ * Generates a 512x256 HDR HalfFloat equirectangular Golden Hour environment map
+ * purely in memory (DOM-free so Vitest/Node runs cleanly, linear-filtered on all GPUs),
+ * aligned with `GOLDEN_HOUR_SUN_DIR` for realistic sunlit sky & glass reflections.
  */
 export function createCyberSunsetEnvTexture(): THREE.DataTexture {
   const w = 512;
@@ -89,81 +91,96 @@ export function createCyberSunsetEnvTexture(): THREE.DataTexture {
   const data = new Uint16Array(w * h * 4);
   const toHalf = THREE.DataUtils.toHalfFloat;
   const halfOne = toHalf(1.0);
+  const sx = GOLDEN_HOUR_SUN_DIR.x;
+  const sy = GOLDEN_HOUR_SUN_DIR.y;
+  const sz = GOLDEN_HOUR_SUN_DIR.z;
+  const sunHorizLen = Math.hypot(sx, sz) || 1;
+  const shx = sx / sunHorizLen;
+  const shz = sz / sunHorizLen;
 
   for (let y = 0; y < h; y++) {
     const v = y / (h - 1);
+    const lat = (v - 0.5) * Math.PI;
+    const cosLat = Math.cos(lat);
+    const dy = Math.sin(lat);
+
     for (let x = 0; x < w; x++) {
       const u = x / (w - 1);
-      const du = Math.min(Math.abs(u - 0.25), Math.abs(u - 1.25));
-      const sunDist = Math.hypot(du / 0.055, (v - 0.56) / 0.085);
-      const sunDisk = Math.exp(-sunDist * sunDist * 2.2);
-      const sunHalo = Math.exp(-Math.pow(du / 0.16, 2) - Math.pow((v - 0.55) / 0.14, 2));
-      const horizonGlow = Math.exp(-Math.pow((v - 0.51) / 0.095, 2));
+      const lon = (u - 0.5) * Math.PI * 2;
+      const dx = Math.cos(lon) * cosLat;
+      const dz = Math.sin(lon) * cosLat;
+      const sunDot = Math.max(0, dx * sx + dy * sy + dz * sz);
 
       let r = 0;
       let g = 0;
       let b = 0;
 
-      if (v >= 0.48) {
-        const skyT = (v - 0.48) / 0.52;
-        const zenithCurve = Math.pow(skyT, 0.72);
-        r = THREE.MathUtils.lerp(0.88, 0.12, zenithCurve);
-        g = THREE.MathUtils.lerp(0.32, 0.16, Math.pow(skyT, 0.78));
-        b = THREE.MathUtils.lerp(0.54, 0.42, Math.pow(skyT, 0.68));
+      if (dy >= 0) {
+        const horizLen = Math.hypot(dx, dz) || 1;
+        const sunSide = Math.max(0, Math.min(1, ((dx / horizLen) * shx + (dz / horizLen) * shz) * 0.5 + 0.5));
+        const elevT = Math.pow(Math.min(1, dy), 0.65);
 
-        // HDR horizon glow & fiery sunset disk.
-        r += horizonGlow * 1.32 + sunHalo * 2.4 + sunDisk * 3.8;
-        g += horizonGlow * 0.53 + sunHalo * 1.15 + sunDisk * 2.45;
-        b += horizonGlow * 0.18 + sunHalo * 0.22 + sunDisk * 1.15;
+        // Cobalt zenith -> clear azure -> warm apricot/honey-gold horizon.
+        const hR = THREE.MathUtils.lerp(0.62, 1.05, sunSide);
+        const hG = THREE.MathUtils.lerp(0.38, 0.62, sunSide);
+        const hB = THREE.MathUtils.lerp(0.30, 0.24, sunSide);
 
-        // Crisp dark skyline silhouette punctuated by HDR neon cyan/magenta/amber windows.
-        const col = Math.floor(u * 38);
-        const towerH = 0.48 + (0.04 + hash2(col, 3.1) * 0.13) * (hash2(col, 7.7) > 0.2 ? 1 : 0.45);
-        if (v < towerH) {
-          r = 0.03;
-          g = 0.04;
-          b = 0.08;
-          const localU = (u * 38) % 1;
-          const winBand = Math.sin(v * 240.0);
-          if (localU > 0.18 && localU < 0.82 && winBand > 0.62) {
-            const pick = hash2(col, Math.floor(v * 40));
-            if (pick > 0.78) {
-              r = 0.08;
-              g = 2.7;
-              b = 3.1;
-            } else if (pick > 0.6) {
-              r = 2.5;
-              g = 0.35;
-              b = 2.0;
-            } else if (pick > 0.36) {
-              r = 2.4;
-              g = 1.4;
-              b = 0.3;
+        r = THREE.MathUtils.lerp(hR, 0.04, elevT);
+        g = THREE.MathUtils.lerp(hG, 0.14, elevT);
+        b = THREE.MathUtils.lerp(hB, 0.38, elevT);
+
+        // Broad golden Mie glow + tight corona + blazing HDR sun disk.
+        const mieBroad = Math.pow(sunDot, 5);
+        const mieCorona = Math.pow(sunDot, 48);
+        const sunDisk = Math.pow(sunDot, 600);
+        r += mieBroad * 0.9 + mieCorona * 1.8 + sunDisk * 6.2;
+        g += mieBroad * 0.45 + mieCorona * 1.05 + sunDisk * 4.1;
+        b += mieBroad * 0.12 + mieCorona * 0.35 + sunDisk * 1.85;
+
+        // Subtle sunlit warm cloud bands across mid-sky reflections.
+        if (dy > 0.12 && dy < 0.55) {
+          const band = Math.sin(lon * 3.0 + dy * 14.0) * Math.sin(lon * 5.0 - dy * 9.0 + 1.1);
+          if (band > 0.22) {
+            const cAmt = (band - 0.22) * 0.45 * Math.sin(((dy - 0.12) / 0.43) * Math.PI);
+            const lit = 0.35 + sunSide * 0.65;
+            r += cAmt * (0.95 * lit + 0.15);
+            g += cAmt * (0.64 * lit + 0.12);
+            b += cAmt * (0.34 * lit + 0.16);
+          }
+        }
+
+        // Realistic dark reflective glass & warm stone skyline silhouettes with tungsten windows.
+        const col = Math.floor(u * 42);
+        const towerH = (0.04 + hash2(col, 3.1) * 0.16) * (hash2(col, 7.7) > 0.18 ? 1 : 0.42);
+        if (dy < towerH) {
+          const stoneMix = hash2(col, 11.4);
+          r = THREE.MathUtils.lerp(0.05, 0.13, stoneMix);
+          g = THREE.MathUtils.lerp(0.06, 0.11, stoneMix);
+          b = THREE.MathUtils.lerp(0.08, 0.10, stoneMix);
+
+          const localU = (u * 42) % 1;
+          const winBand = Math.sin(dy * 290.0);
+          if (localU > 0.18 && localU < 0.82 && winBand > 0.58) {
+            const pick = hash2(col, Math.floor(dy * 48));
+            if (pick > 0.72) {
+              r = 1.5;
+              g = 1.05;
+              b = 0.45;
             }
           }
-          // Rooftop neon beacon strip.
-          if (Math.abs(v - towerH) < 0.008) {
-            if (col % 2 === 0) {
-              r = 0.1;
-              g = 2.6;
-              b = 3.1;
-            } else {
-              r = 2.6;
-              g = 0.4;
-              b = 2.1;
-            }
+          // Subtle golden rim-light on sun-facing tower rooflines.
+          if (towerH - dy < 0.01 && sunSide > 0.45) {
+            r += 0.45 * sunSide;
+            g += 0.26 * sunSide;
+            b += 0.10 * sunSide;
           }
         }
       } else {
-        // Dark wet street bounce reflecting neon cyan, magenta & warm sunset rim.
-        const gndT = v / 0.48;
-        const neonBand = Math.exp(-Math.pow((v - 0.43) / 0.085, 2));
-        const cityCyan = Math.max(0, Math.sin(u * Math.PI * 14)) * neonBand;
-        const cityMag = Math.max(0, Math.sin(u * Math.PI * 10 + 1.4)) * neonBand;
-
-        r = THREE.MathUtils.lerp(0.03, 0.14, gndT) + cityMag * 1.15 + horizonGlow * sunHalo * 0.9;
-        g = THREE.MathUtils.lerp(0.05, 0.15, gndT) + cityCyan * 1.25 + horizonGlow * sunHalo * 0.42;
-        b = THREE.MathUtils.lerp(0.09, 0.24, gndT) + cityCyan * 1.55 + cityMag * 0.95;
+        // Warm dusk urban asphalt/brick ground bounce below horizon.
+        const gndT = Math.min(1, Math.abs(dy));
+        r = THREE.MathUtils.lerp(0.42, 0.14, gndT);
+        g = THREE.MathUtils.lerp(0.26, 0.10, gndT);
+        b = THREE.MathUtils.lerp(0.16, 0.08, gndT);
       }
 
       const idx = (y * w + x) * 4;

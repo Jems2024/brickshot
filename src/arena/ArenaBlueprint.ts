@@ -41,13 +41,19 @@ export interface VentPanelSpec {
   d: number;
 }
 
+export type BuildingStyle = 'glass' | 'limestone' | 'steel' | 'brick';
+
 export interface SkyscraperSpec {
   x: number;
   z: number;
   w: number;
   h: number;
   d: number;
-  neonColor: 'neonCyan' | 'neonOrange' | 'neonMagenta';
+  style: BuildingStyle;
+  neonColor?: 'neonCyan' | 'neonOrange' | 'neonMagenta';
+  hasPodium?: boolean;
+  hasSetback?: boolean;
+  hasSpire?: boolean;
 }
 
 export interface ArenaBlueprint {
@@ -290,32 +296,46 @@ export function createBrickboxArena(): ArenaBlueprint {
   addWallOfBricks(8.5, 0, -12.2, 3, 2, 'x', ['cyan', 'darkBlue'], 1.0, 50);
   addWallOfBricks(-10.5, 0, -12.2, 3, 2, 'x', ['darkGreen', 'lime'], 1.0, 50);
 
-  // --- Towering Cyberpunk Neon Skyscrapers surrounding the arena ---
+  // --- Realistic 2-Ring Golden Hour Metropolitan Skyline (34 multi-tier buildings) ---
+  // NW corridor along (-0.66, -0.708) stays open so the low Golden Hour sun shines between towers.
   const skyscrapers: SkyscraperSpec[] = [
-    // North skyline (-Z)
-    { x: -34, z: -34, w: 11, h: 48, d: 10, neonColor: 'neonCyan' },
-    { x: -18, z: -38, w: 9, h: 32, d: 9, neonColor: 'neonMagenta' },
-    { x: -3, z: -42, w: 12, h: 56, d: 10, neonColor: 'neonCyan' },
-    { x: 14, z: -37, w: 10, h: 42, d: 9, neonColor: 'neonOrange' },
-    { x: 30, z: -33, w: 12, h: 52, d: 11, neonColor: 'neonMagenta' },
-    // East skyline (+X)
-    { x: 38, z: -15, w: 10, h: 38, d: 10, neonColor: 'neonCyan' },
-    { x: 42, z: 2, w: 12, h: 54, d: 11, neonColor: 'neonOrange' },
-    { x: 36, z: 18, w: 9, h: 34, d: 9, neonColor: 'neonMagenta' },
-    { x: 49, z: -30, w: 11, h: 44, d: 11, neonColor: 'neonCyan' },
-    { x: 48, z: 26, w: 12, h: 46, d: 10, neonColor: 'neonCyan' },
-    // South skyline (+Z)
-    { x: 30, z: 36, w: 10, h: 40, d: 10, neonColor: 'neonOrange' },
-    { x: 12, z: 40, w: 12, h: 50, d: 10, neonColor: 'neonCyan' },
-    { x: -6, z: 44, w: 10, h: 35, d: 9, neonColor: 'neonMagenta' },
-    { x: -22, z: 39, w: 11, h: 58, d: 11, neonColor: 'neonOrange' },
-    { x: -35, z: 32, w: 10, h: 42, d: 10, neonColor: 'neonCyan' },
-    // West skyline (-X)
-    { x: -40, z: 14, w: 11, h: 46, d: 10, neonColor: 'neonMagenta' },
-    { x: -43, z: -4, w: 12, h: 55, d: 11, neonColor: 'neonOrange' },
-    { x: -37, z: -20, w: 9, h: 36, d: 9, neonColor: 'neonCyan' },
-    { x: -50, z: 24, w: 12, h: 48, d: 12, neonColor: 'neonCyan' },
-    { x: -50, z: -34, w: 11, h: 52, d: 11, neonColor: 'neonMagenta' },
+    // Inner urban ring (34-54m, 18 mid-rises/high-rises)
+    { x: -46, z: -18, w: 11, h: 36, d: 10, style: 'steel', hasPodium: true, hasSetback: true },
+    { x: -18, z: -46, w: 12, h: 42, d: 11, style: 'glass', hasPodium: true, hasSetback: true, hasSpire: true },
+    { x: -2, z: -44, w: 11, h: 34, d: 10, style: 'limestone', hasPodium: true },
+    { x: 16, z: -40, w: 10, h: 26, d: 9, style: 'brick', hasPodium: true },
+    { x: 32, z: -35, w: 12, h: 48, d: 11, style: 'glass', hasPodium: true, hasSetback: true, hasSpire: true },
+    { x: 40, z: -18, w: 11, h: 40, d: 10, style: 'steel', hasPodium: true, hasSetback: true },
+    { x: 44, z: 0, w: 13, h: 54, d: 12, style: 'glass', hasPodium: true, hasSetback: true, hasSpire: true },
+    { x: 39, z: 18, w: 10, h: 24, d: 9, style: 'brick', hasPodium: true },
+    { x: 34, z: 34, w: 11, h: 38, d: 10, style: 'limestone', hasPodium: true, hasSetback: true },
+    { x: 16, z: 42, w: 12, h: 46, d: 10, style: 'glass', hasPodium: true, hasSetback: true },
+    { x: -2, z: 46, w: 11, h: 36, d: 10, style: 'steel', hasPodium: true, hasSetback: true },
+    { x: -20, z: 42, w: 10, h: 28, d: 9, style: 'brick', hasPodium: true },
+    { x: -36, z: 33, w: 12, h: 50, d: 11, style: 'glass', hasPodium: true, hasSetback: true, hasSpire: true },
+    { x: -44, z: 16, w: 11, h: 32, d: 10, style: 'limestone', hasPodium: true },
+    { x: -46, z: -2, w: 12, h: 44, d: 11, style: 'glass', hasPodium: true, hasSetback: true },
+    { x: 48, z: -32, w: 11, h: 30, d: 11, style: 'limestone', hasPodium: true },
+    { x: 50, z: 26, w: 13, h: 52, d: 11, style: 'steel', hasPodium: true, hasSetback: true, hasSpire: true },
+    { x: -50, z: 28, w: 12, h: 46, d: 11, style: 'steel', hasPodium: true, hasSetback: true },
+
+    // Outer downtown skyline ring (66-112m, 16 landmark skyscrapers fading into golden haze)
+    { x: -88, z: -38, w: 16, h: 84, d: 14, style: 'glass', hasSetback: true, hasSpire: true },
+    { x: -40, z: -90, w: 16, h: 92, d: 15, style: 'steel', hasSetback: true, hasSpire: true },
+    { x: -14, z: -84, w: 15, h: 76, d: 14, style: 'glass', hasSetback: true },
+    { x: 16, z: -78, w: 14, h: 68, d: 13, style: 'steel', hasSetback: true },
+    { x: 46, z: -70, w: 16, h: 82, d: 14, style: 'glass', hasSetback: true, hasSpire: true },
+    { x: 72, z: -56, w: 14, h: 58, d: 13, style: 'limestone', hasSetback: true },
+    { x: 84, z: -24, w: 15, h: 74, d: 14, style: 'steel', hasSetback: true },
+    { x: 88, z: 12, w: 17, h: 88, d: 15, style: 'glass', hasSetback: true, hasSpire: true },
+    { x: 78, z: 46, w: 14, h: 64, d: 13, style: 'steel', hasSetback: true },
+    { x: 54, z: 72, w: 15, h: 78, d: 14, style: 'glass', hasSetback: true },
+    { x: 24, z: 86, w: 14, h: 60, d: 13, style: 'limestone', hasSetback: true },
+    { x: -14, z: 88, w: 16, h: 86, d: 15, style: 'glass', hasSetback: true, hasSpire: true },
+    { x: -48, z: 76, w: 15, h: 72, d: 14, style: 'steel', hasSetback: true },
+    { x: -78, z: 48, w: 15, h: 80, d: 14, style: 'glass', hasSetback: true, hasSpire: true },
+    { x: -92, z: 12, w: 15, h: 70, d: 14, style: 'steel', hasSetback: true },
+    { x: -74, z: -18, w: 14, h: 62, d: 13, style: 'glass', hasSetback: true },
   ];
 
   return {
