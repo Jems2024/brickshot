@@ -12,6 +12,8 @@ export class ProceduralAudio {
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private volume = 0.7;
+  private sfxVolume = 1.0;
+  private uiVolume = 0.8;
   private lastBounceMs = 0;
 
   setVolume(vol: number): void {
@@ -19,6 +21,30 @@ export class ProceduralAudio {
     if (this.masterGain) {
       this.masterGain.gain.value = this.volume;
     }
+  }
+
+  setSfxVolume(vol: number): void {
+    this.sfxVolume = Math.max(0, Math.min(1, vol));
+  }
+
+  setUiVolume(vol: number): void {
+    this.uiVolume = Math.max(0, Math.min(1, vol));
+  }
+
+  playUiClick(accent = false): void {
+    if (!this.ctx || !this.masterGain || this.uiVolume <= 0.01) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    const startFreq = accent ? 1120 : 840;
+    osc.frequency.setValueAtTime(startFreq, t);
+    osc.frequency.exponentialRampToValueAtTime(accent ? 640 : 480, t + 0.045);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime((accent ? 0.14 : 0.09) * this.uiVolume, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.055);
   }
 
   unlock(): void {
@@ -38,7 +64,7 @@ export class ProceduralAudio {
 
   attachBus(bus: EventBus): void {
     bus.on('shot', ({ weaponId, isPlayer, evolution }) => {
-      this.playShot(weaponId, isPlayer ? 1.0 : 0.25, evolution ?? 1);
+      this.playShot(weaponId, (isPlayer ? 1.0 : 0.25) * this.sfxVolume, evolution ?? 1);
     });
     bus.on('hit', ({ headshot, kill, cracked }) => {
       this.playHitmarker(headshot, kill);
@@ -338,7 +364,7 @@ export class ProceduralAudio {
     filter.Q.value = 3.2;
 
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(volume, t);
+    g.gain.setValueAtTime(volume * this.sfxVolume, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.048);
     osc.connect(filter).connect(g).connect(this.masterGain);
     osc.start(t);

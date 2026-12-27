@@ -614,11 +614,11 @@ export class EntityManager {
       bot.mesh.setEvolutionVisual(postDeath.level);
       bot.mesh.triggerDeath();
 
-      // Explode into vibrant bouncing toy bricks + drop 3 collectible Evo Cubes!
+      // Explode into vibrant bouncing toy bricks in the trooper's team color + drop 3 Evo Cubes!
       debris.spawnBrickBurst(
         { x: bot.state.pos.x, y: bot.state.pos.y + 0.95, z: bot.state.pos.z },
         20,
-        undefined,
+        bot.team === 'red' ? 'red' : 'royalBlue',
         7.8,
         0.24,
       );

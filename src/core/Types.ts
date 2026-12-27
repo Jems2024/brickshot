@@ -83,6 +83,8 @@ export interface AABB {
 }
 
 export type GraphicsQuality = 'low' | 'high' | 'ultra';
+export type MenuPageId = 'play' | 'team' | 'arsenal' | 'settings';
+export type RendererPreference = 'webgpu' | 'webgl2';
 
 export interface MatchConfig {
   mode: GameMode;
@@ -91,6 +93,16 @@ export interface MatchConfig {
   loadout: LoadoutPair;
   graphicsQuality?: GraphicsQuality;
   autoFire?: boolean;
+  fov?: number;
+  invertY?: boolean;
+  bloomEnabled?: boolean;
+  floorReflections?: boolean;
+  showFps?: boolean;
+  showReticle?: boolean;
+  sfxVolume?: number;
+  uiVolume?: number;
+  preferredRenderer?: RendererPreference;
+  nickname?: string;
   scoreLimit: number;
   timeLimitSec: number;
   sensitivity: number;

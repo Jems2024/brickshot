@@ -48,11 +48,12 @@ import {
 import { HudController } from '../ui/HudController.ts';
 import {
   loadSavedLoadout,
-  loadSavedQuality,
   MenuController,
   type OnlineLobbyCreateOptions,
 } from '../ui/MenuController.ts';
+import { MenuStage3D } from '../ui/MenuStage3D.ts';
 import { loadAutoFirePref, MobileControls } from '../ui/MobileControls.ts';
+import { loadUserSettings, type UserSettings } from '../ui/SettingsStore.ts';
 import { CombatVFX } from '../vfx/CombatVFX.ts';
 import {
   EVO_DEATH_RETENTION_MIN_KILLS,
@@ -109,6 +110,8 @@ export class GameEngine {
   private input: InputManager;
   private hud: HudController;
   private menu: MenuController;
+  private menuStage: MenuStage3D;
+  private baseFov = BASE_FOV;
   private mobileControls: MobileControls | null = null;
   private isTouch = false;
   private isMobileRenderer = false;
@@ -141,7 +144,7 @@ export class GameEngine {
     difficulty: 'normal',
     playerTeam: 'red',
     loadout: loadSavedLoadout(),
-    graphicsQuality: loadSavedQuality() ?? undefined,
+    graphicsQuality: undefined,
     autoFire: loadAutoFirePref(),
     scoreLimit: 30,
     timeLimitSec: 240,
@@ -213,6 +216,36 @@ export class GameEngine {
     this.entities = new EntityManager(this.arenaBlueprint, this.brickBuilder, this.palette, this.bus);
     this.remotes = new RemoteCombatants(this.brickBuilder, this.palette);
 
+    const savedSettings = loadUserSettings();
+    this.baseFov = savedSettings.fov;
+    this.config = {
+      mode: 'tdm',
+      difficulty: 'normal',
+      playerTeam: savedSettings.team,
+      loadout: loadSavedLoadout(),
+      graphicsQuality: savedSettings.graphicsQuality,
+      autoFire: savedSettings.autoFire,
+      fov: savedSettings.fov,
+      invertY: savedSettings.invertY,
+      bloomEnabled: savedSettings.bloomEnabled,
+      floorReflections: savedSettings.floorReflections,
+      showFps: savedSettings.showFps,
+      showReticle: savedSettings.showReticle,
+      sfxVolume: savedSettings.sfxVolume,
+      uiVolume: savedSettings.uiVolume,
+      preferredRenderer: savedSettings.preferredRenderer,
+      nickname: savedSettings.nickname,
+      scoreLimit: 30,
+      timeLimitSec: 240,
+      sensitivity: savedSettings.sensitivity,
+      volume: savedSettings.masterVolume,
+    };
+
+    this.menuStage = new MenuStage3D(this.brickBuilder, this.geomFactory, this.palette);
+    this.menuStage.setSelectedTeam(this.config.playerTeam);
+    this.menuStage.setPrimaryWeapon(this.config.loadout[0]);
+    this.menuStage.setPreviewWeapon(this.config.loadout[0]);
+
     this.input = new InputManager(
       canvas,
       () => this.weapons.getActiveId(),
@@ -221,6 +254,10 @@ export class GameEngine {
     this.input.setTouchMode(this.isTouch);
     this.input.setTouchAutoFireEnabled(Boolean(this.config.autoFire));
     this.input.setSensitivity(this.config.sensitivity);
+    this.input.setInvertY(Boolean(this.config.invertY));
+    this.audio.setVolume(this.config.volume);
+    this.audio.setSfxVolume(savedSettings.sfxVolume);
+    this.audio.setUiVolume(savedSettings.uiVolume);
 
     this.hud = new HudController(
       hudRoot,
@@ -251,6 +288,10 @@ export class GameEngine {
       },
     );
     this.hud.setTouchMode(this.isTouch);
+    this.hud.setDisplayOptions({
+      showFps: this.config.showFps,
+      showReticle: this.config.showReticle,
+    });
 
     if (mobileRoot && this.isTouch) {
       this.mobileControls = new MobileControls(
@@ -279,6 +320,34 @@ export class GameEngine {
           this.mobileControls?.syncAutoFireState(cfg.autoFire);
         }
       },
+      onUserSettingsChange: (s: UserSettings) => this.applyUserSettings(s),
+      onPageChange: (page) => {
+        this.menuStage.setPage(page);
+      },
+      onTeamChange: (team) => {
+        this.config.playerTeam = team;
+        this.menuStage.setSelectedTeam(team);
+      },
+      onArsenalPreviewWeapon: (id) => {
+        this.menuStage.setPreviewWeapon(id);
+      },
+      onLoadoutChange: (pair) => {
+        this.config.loadout = pair;
+        this.menuStage.setPrimaryWeapon(pair[0]);
+      },
+      onStageDrag: (dx, dy) => {
+        this.menuStage.drag(dx, dy);
+      },
+      onStageZoom: (delta) => {
+        this.menuStage.zoomWeapon(delta);
+      },
+      onStageRotateKey: (deltaYaw) => {
+        this.menuStage.rotateTeam(deltaYaw);
+      },
+      onUiClick: (accent) => {
+        this.audio.unlock();
+        this.audio.playUiClick(Boolean(accent));
+      },
       onCreateOnlineRoom: (opts) => { void this.createOnlineRoom(opts); },
       onJoinOnlineRoom: (code, name, team, loadout) => { void this.joinOnlineRoom(code, name, team, loadout); },
       onRefreshRooms: () => { void this.refreshOnlineRooms(); },
@@ -304,8 +373,28 @@ export class GameEngine {
     window.addEventListener('resize', this.onResize);
   }
 
+  private applyUserSettings(s: UserSettings): void {
+    this.baseFov = s.fov;
+    this.input.setSensitivity(s.sensitivity);
+    this.input.setInvertY(s.invertY);
+    this.input.setTouchAutoFireEnabled(s.autoFire);
+    this.mobileControls?.syncAutoFireState(s.autoFire);
+    this.audio.setVolume(s.masterVolume);
+    this.audio.setSfxVolume(s.sfxVolume);
+    this.audio.setUiVolume(s.uiVolume);
+    this.postFx?.setBloomEnabled(s.bloomEnabled);
+    this.arenaBuilder.setFloorReflectionsEnabled(s.floorReflections);
+    this.hud.setDisplayOptions({
+      showFps: s.showFps,
+      showReticle: s.showReticle,
+    });
+    if (s.graphicsQuality !== this.currentQuality) {
+      this.applyGraphicsQuality(s.graphicsQuality);
+    }
+  }
+
   async init(): Promise<void> {
-    const bundle = await createRenderer(this.canvas);
+    const bundle = await createRenderer(this.canvas, this.config.preferredRenderer);
     this.renderer = bundle.renderer;
     this.backend = bundle.backend;
     this.isMobileRenderer = bundle.isMobile;
@@ -317,10 +406,13 @@ export class GameEngine {
       this.vmScene,
       this.vmCamera,
     );
+    this.postFx.setBloomEnabled(this.config.bloomEnabled ?? true);
+    this.arenaBuilder.setFloorReflectionsEnabled(this.config.floorReflections ?? true);
 
-    const initialQuality = loadSavedQuality() ?? resolveDefaultQuality(this.isMobileRenderer, this.backend);
+    const initialQuality = this.config.graphicsQuality ?? resolveDefaultQuality(this.isMobileRenderer, this.backend);
     this.config.graphicsQuality = initialQuality;
     this.menu.setGraphicsQuality(initialQuality);
+    this.menu.setBackendStatus(this.backend, this.net.connected);
     this.applyGraphicsQuality(initialQuality);
 
     // Load verified CC0 1.0 assets (Poly Haven HDRI/PBR, Kenney & Quaternius GLBs/animations).
@@ -364,6 +456,10 @@ export class GameEngine {
       this.debugEl = el;
     }
 
+    this.entities.botRoot.visible = false;
+    this.remotes.root.visible = false;
+    this.menuStage.setVisible(true);
+    this.menuStage.snapCamera(this.camera);
     this.menu.showStartMenu();
     this.lastTimeMs = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
@@ -393,6 +489,7 @@ export class GameEngine {
     this.scene.add(this.entities.botRoot);
     this.scene.add(this.remotes.root);
     this.scene.add(this.vfx.root);
+    this.scene.add(this.menuStage.root);
 
     this.scene.add(this.camera);
 
@@ -494,6 +591,7 @@ export class GameEngine {
   private bindNetworkEvents(): void {
     this.net.onPacket = (pkt: ServerPacket) => this.handleServerPacket(pkt);
     this.net.onStatusChange = (connected) => {
+      this.menu.setBackendStatus(this.backend, connected);
       if (!connected && this.isOnline && this.phase === 'playing') {
         this.leaveToMenu();
         this.menu.setLobbyError('Se perdió la conexión con el servidor.');
@@ -578,6 +676,9 @@ export class GameEngine {
         this.entities.botRoot.visible = false;
         this.remotes.clear();
         this.remotes.root.visible = true;
+        this.menuStage.setVisible(false);
+        this.camera.fov = this.baseFov;
+        this.camera.updateProjectionMatrix();
         this.debris.clear();
         this.vfx.clear();
         this.prediction.clear();
@@ -796,6 +897,9 @@ export class GameEngine {
     this.remotes.clear();
     this.remotes.root.visible = false;
     this.entities.botRoot.visible = true;
+    this.menuStage.setVisible(false);
+    this.camera.fov = this.baseFov;
+    this.camera.updateProjectionMatrix();
 
     this.config = { ...cfg };
     this.audio.unlock();
@@ -853,10 +957,13 @@ export class GameEngine {
     this.mobileControls?.setVisible(false);
     this.hud.setVisible(false);
     this.weapons.viewModelRoot.visible = false;
+    this.entities.botRoot.visible = false;
+    this.remotes.root.visible = false;
+    this.menuStage.setVisible(true);
+    this.menuStage.snapCamera(this.camera);
     if (this.isOnline) {
       this.net.disconnect();
       this.remotes.clear();
-      this.entities.botRoot.visible = true;
       this.isOnline = false;
       this.roomCode = null;
     }
@@ -1022,7 +1129,9 @@ export class GameEngine {
       // Render-rate smooth ADS/sprint/slide FOV + uniform FOV-proportional aim sensitivity.
       const adsBlendNow = this.weapons.getAdsBlend();
       const wStatsNow = WEAPON_STATS[this.weapons.getActiveId()];
-      const hipFovNow = p.state.sliding ? SLIDE_FOV : p.state.sprinting ? SPRINT_FOV : BASE_FOV;
+      const sprintFovNow = this.baseFov + (SPRINT_FOV - BASE_FOV);
+      const slideFovNow = this.baseFov + (SLIDE_FOV - BASE_FOV);
+      const hipFovNow = p.state.sliding ? slideFovNow : p.state.sprinting ? sprintFovNow : this.baseFov;
       const targetWorldFov = THREE.MathUtils.lerp(
         hipFovNow + this.slideCancelFovBoost,
         wStatsNow.adsWorldFov,
@@ -1038,7 +1147,7 @@ export class GameEngine {
         this.vmCamera.fov += (targetVmFovNow - this.vmCamera.fov) * fovLerp;
         this.vmCamera.updateProjectionMatrix();
       }
-      const baseTan = Math.tan(THREE.MathUtils.degToRad(BASE_FOV * 0.5));
+      const baseTan = Math.tan(THREE.MathUtils.degToRad(this.baseFov * 0.5));
       const curTan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
       this.input.setAdsSensitivityScale(THREE.MathUtils.clamp(curTan / baseTan, 0.3, 1.0));
 
@@ -1054,7 +1163,11 @@ export class GameEngine {
       this.camera.rotation.z = this.slideCameraRoll + this.recoil.cameraRoll + this.shake.roll;
 
       this.hud.update(this.buildHudState());
-    } else if (this.phase === 'menu' || this.phase === 'ended') {
+    } else if (this.phase === 'menu') {
+      this.menuOrbitAngle += rawDt * 0.16;
+      this.menuStage.update(rawDt, this.camera);
+      this.vfx.update(rawDt, this.camera.position);
+    } else if (this.phase === 'ended') {
       this.menuOrbitAngle += rawDt * 0.16;
       // Showcase camera sweeping across the full upgraded arena toward the Golden Hour skyline.
       this.camera.position.set(
@@ -1647,6 +1760,8 @@ export class GameEngine {
     window.removeEventListener('resize', this.onResize);
     this.debugEl?.remove();
     this.mobileControls?.dispose();
+    this.menu.dispose();
+    this.menuStage.dispose();
     this.net.disconnect();
     this.input.dispose();
     this.postFx?.dispose();

@@ -33,6 +33,7 @@ export class PostFXPipeline {
   private vmScene: THREE.Scene;
   private vmCamera: THREE.PerspectiveCamera;
   private quality: GraphicsQuality = 'low';
+  private bloomEnabled = true;
   private pipeline: THREE.RenderPipeline | null = null;
   private failed = false;
 
@@ -52,6 +53,14 @@ export class PostFXPipeline {
 
   getQuality(): GraphicsQuality {
     return this.quality;
+  }
+
+  setBloomEnabled(enabled: boolean): void {
+    if (this.bloomEnabled === enabled) return;
+    this.bloomEnabled = enabled;
+    if (this.quality !== 'low') {
+      this.setQuality(this.quality);
+    }
   }
 
   setQuality(quality: GraphicsQuality): void {
@@ -83,15 +92,19 @@ export class PostFXPipeline {
         const invA = float(1.0).sub(clamp(vc.a, 0.0, 1.0));
         const combinedRgb = wc.rgb.mul(invA).add(vc.rgb);
         const combinedEmissive = we.rgb.mul(invA).add(ve.rgb);
-        const hdrHighlights = combinedRgb.mul(smoothstep(1.25, 2.15, luminance(combinedRgb)));
-        const bloomNode = bloom(vec4(combinedEmissive.add(hdrHighlights), 1.0), 0.22, 0.38, 0.08);
         const vig = mix(
           float(0.89),
           float(1.0),
           smoothstep(0.9, 0.24, length(screenUV.sub(vec2(0.5, 0.5)))),
         );
 
-        pipeline.outputNode = vec4(combinedRgb.add(bloomNode.rgb).mul(vig), 1.0);
+        if (this.bloomEnabled) {
+          const hdrHighlights = combinedRgb.mul(smoothstep(1.25, 2.15, luminance(combinedRgb)));
+          const bloomNode = bloom(vec4(combinedEmissive.add(hdrHighlights), 1.0), 0.22, 0.38, 0.08);
+          pipeline.outputNode = vec4(combinedRgb.add(bloomNode.rgb).mul(vig), 1.0);
+        } else {
+          pipeline.outputNode = vec4(combinedRgb.mul(vig), 1.0);
+        }
       } else {
         // Ultra: dual-pass GTAO with bilateral edge-preserving blur + selective emissive bloom.
         worldPass.setMRT(mrt({ output, normal: normalView, emissive }));
@@ -135,15 +148,19 @@ export class PostFXPipeline {
         const invA = float(1.0).sub(clamp(vc.a, 0.0, 1.0));
         const combinedRgb = worldShaded.mul(invA).add(vmShaded);
         const combinedEmissive = we.rgb.mul(invA).add(ve.rgb);
-        const hdrHighlights = combinedRgb.mul(smoothstep(1.25, 2.15, luminance(combinedRgb)));
-        const bloomNode = bloom(vec4(combinedEmissive.add(hdrHighlights), 1.0), 0.24, 0.38, 0.08);
         const vig = mix(
           float(0.89),
           float(1.0),
           smoothstep(0.9, 0.24, length(screenUV.sub(vec2(0.5, 0.5)))),
         );
 
-        pipeline.outputNode = vec4(combinedRgb.add(bloomNode.rgb).mul(vig), 1.0);
+        if (this.bloomEnabled) {
+          const hdrHighlights = combinedRgb.mul(smoothstep(1.25, 2.15, luminance(combinedRgb)));
+          const bloomNode = bloom(vec4(combinedEmissive.add(hdrHighlights), 1.0), 0.24, 0.38, 0.08);
+          pipeline.outputNode = vec4(combinedRgb.add(bloomNode.rgb).mul(vig), 1.0);
+        } else {
+          pipeline.outputNode = vec4(combinedRgb.mul(vig), 1.0);
+        }
       }
 
       this.pipeline = pipeline;

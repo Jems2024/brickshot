@@ -85,7 +85,7 @@ export class RemoteCombatants {
         debris.spawnBrickBurst(
           { x: p.pos.x, y: p.pos.y + 0.9, z: p.pos.z },
           18,
-          undefined,
+          p.team === 'red' ? 'red' : 'royalBlue',
           7.5,
         );
       } else if (!entry.wasAlive && p.alive) {

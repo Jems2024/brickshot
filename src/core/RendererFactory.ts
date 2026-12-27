@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { isCompactViewport, isTouchDevice } from './isMobile.ts';
-import type { GraphicsQuality } from './Types.ts';
+import type { GraphicsQuality, RendererPreference } from './Types.ts';
 
 export interface RendererBundle {
   renderer: THREE.WebGPURenderer;
@@ -27,7 +27,10 @@ export function resolveDefaultQuality(
   return backend === 'WebGPU' ? 'ultra' : 'high';
 }
 
-export async function createRenderer(canvas: HTMLCanvasElement): Promise<RendererBundle> {
+export async function createRenderer(
+  canvas: HTMLCanvasElement,
+  preferredRenderer?: RendererPreference,
+): Promise<RendererBundle> {
   const mobile = isTouchDevice() || isCompactViewport();
 
   const configure = (r: THREE.WebGPURenderer): void => {
@@ -44,15 +47,7 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
   };
 
   let renderer: THREE.WebGPURenderer;
-  try {
-    renderer = new THREE.WebGPURenderer({
-      canvas,
-      antialias: !mobile,
-      powerPreference: 'high-performance',
-    });
-    configure(renderer);
-    await renderer.init();
-  } catch {
+  if (preferredRenderer === 'webgl2') {
     renderer = new THREE.WebGPURenderer({
       canvas,
       antialias: !mobile,
@@ -61,6 +56,25 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
     });
     configure(renderer);
     await renderer.init();
+  } else {
+    try {
+      renderer = new THREE.WebGPURenderer({
+        canvas,
+        antialias: !mobile,
+        powerPreference: 'high-performance',
+      });
+      configure(renderer);
+      await renderer.init();
+    } catch {
+      renderer = new THREE.WebGPURenderer({
+        canvas,
+        antialias: !mobile,
+        forceWebGL: true,
+        powerPreference: 'high-performance',
+      });
+      configure(renderer);
+      await renderer.init();
+    }
   }
 
   const backendObj = renderer.backend as { isWebGPUBackend?: boolean } | undefined;

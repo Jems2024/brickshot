@@ -72,7 +72,12 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
     }
 
     const trooper = new BlockCharacterMesh('red', 'brick8Rail', builder, palette);
-    expect(trooper.root.children.length).toBeGreaterThan(10);
+    let meshCount = 0;
+    trooper.root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) meshCount++;
+    });
+    expect(meshCount).toBeGreaterThan(20);
+    expect(trooper.getStudCount()).toBeGreaterThanOrEqual(20);
 
     trooper.dispose();
     palette.dispose();

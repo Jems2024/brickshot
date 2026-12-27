@@ -44,6 +44,8 @@ export class ArenaBuilder {
   private floorMesh: THREE.Mesh | null = null;
   private floorStandardMat: THREE.MeshPhysicalNodeMaterial | null = null;
   private floorUltraMat: THREE.MeshPhysicalNodeMaterial | null = null;
+  private floorReflectionsEnabled = true;
+  private currentQuality: GraphicsQuality = 'high';
   private sunLight: THREE.DirectionalLight | null = null;
   private goldenHourSky: GoldenHourSky | null = null;
   private citySkyline: CitySkylineBuilder | null = null;
@@ -252,14 +254,23 @@ export class ArenaBuilder {
   }
 
   /** Dynamically switches floor planar reflections, rain visibility, and shadow quality. */
-  setQuality(quality: GraphicsQuality): void {
-    if (this.floorMesh) {
-      if (quality === 'ultra' && this.floorUltraMat) {
-        this.floorMesh.material = this.floorUltraMat;
-      } else if (this.floorStandardMat) {
-        this.floorMesh.material = this.floorStandardMat;
-      }
+  setFloorReflectionsEnabled(enabled: boolean): void {
+    this.floorReflectionsEnabled = enabled;
+    this.applyFloorMaterial();
+  }
+
+  private applyFloorMaterial(): void {
+    if (!this.floorMesh) return;
+    if (this.currentQuality === 'ultra' && this.floorReflectionsEnabled && this.floorUltraMat) {
+      this.floorMesh.material = this.floorUltraMat;
+    } else if (this.floorStandardMat) {
+      this.floorMesh.material = this.floorStandardMat;
     }
+  }
+
+  setQuality(quality: GraphicsQuality): void {
+    this.currentQuality = quality;
+    this.applyFloorMaterial();
     if (this.moteMesh) {
       this.moteMesh.visible = quality !== 'low';
     }

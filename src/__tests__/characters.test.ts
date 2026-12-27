@@ -5,7 +5,7 @@ import { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import { EventBus } from '../core/EventBus.ts';
-import { BlockCharacterMesh, raycastCharacter } from '../entities/BlockCharacterMesh.ts';
+import { BlockCharacterMesh, raycastCharacter, TEAM_ARMOR_COLORS } from '../entities/BlockCharacterMesh.ts';
 import { RemoteCombatants } from '../net/RemoteCombatants.ts';
 import { DebrisPhysics } from '../physics/DebrisPhysics.ts';
 import type { NetCombatantSnapshot } from '../shared/Protocol.ts';
@@ -90,7 +90,7 @@ function makeSnapshot(partial: Partial<NetCombatantSnapshot>): NetCombatantSnaps
 }
 
 describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
-  it('builds procedural red & blue troopers cleanly inside desaturated Golden Hour palette', () => {
+  it('builds modular studded brick red & blue troopers with exact team colors and glowing visors', () => {
     const geom = new BrickGeometryFactory();
     const palette = new PlasticPalette();
     const builder = new BrickBuilder(geom, palette);
@@ -98,24 +98,50 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
     for (const team of ['red', 'blue'] as const) {
       const trooper = new BlockCharacterMesh(team, 'snap9', builder, palette);
       expect(trooper.isUsingSkeletalRig()).toBe(false);
-      expect(trooper.root.children.length).toBeGreaterThan(10);
+      expect(trooper.getTeam()).toBe(team);
+      expect(trooper.getStudCount()).toBeGreaterThanOrEqual(20);
+      expect(trooper.root.children.length).toBeGreaterThan(0);
 
-      let emissiveArmorCount = 0;
+      let foundArmor = false;
+      let foundVisor = false;
+      let instancedStudGroups = 0;
+      const expectedArmor = TEAM_ARMOR_COLORS[team].armor;
+      const expectedVisor = TEAM_ARMOR_COLORS[team].visor;
+
       const walkArmor = (obj: THREE.Object3D): void => {
         if (obj.name === 'trooper_weapon_mount') return;
+        const inst = obj as THREE.InstancedMesh;
+        if (inst.isInstancedMesh && obj.name === 'trooper_studs') {
+          instancedStudGroups++;
+        }
         const mesh = obj as THREE.Mesh;
         if (mesh.isMesh) {
           const mat = mesh.material as THREE.MeshStandardMaterial;
+          if (mat.color && mat.color.getHex() === expectedArmor) foundArmor = true;
+          if (mat.color && mat.color.getHex() === expectedVisor && mat.emissiveIntensity > 1.0) {
+            foundVisor = true;
+          }
           if (mat.emissive && mat.emissive.getHex() !== 0 && mat.emissiveIntensity > 0.01) {
-            emissiveArmorCount++;
-            expect(mat.emissiveIntensity).toBeLessThanOrEqual(0.9);
+            // No magenta anywhere on armor/visors.
             expect(mat.emissive.r > 0.85 && mat.emissive.b > 0.55 && mat.emissive.g < 0.45).toBe(false);
           }
         }
         for (const child of obj.children) walkArmor(child);
       };
       walkArmor(trooper.root);
-      expect(emissiveArmorCount).toBeGreaterThanOrEqual(1);
+
+      expect(foundArmor).toBe(true);
+      expect(foundVisor).toBe(true);
+      expect(instancedStudGroups).toBeGreaterThanOrEqual(4);
+
+      // Verify lobby & team showcase poses update cleanly with finite transforms.
+      trooper.setShowcasePose('lobby');
+      trooper.updateVisual(0.016, { x: 0, y: 0, z: 0 }, 0, 0);
+      expect(trooper.root.getObjectByName('trooper_weapon_mount')?.visible).toBe(true);
+
+      trooper.setShowcasePose('team');
+      trooper.updateVisual(0.016, { x: 0, y: 0, z: 0 }, 0.3, 0);
+      expect(trooper.root.getObjectByName('trooper_weapon_mount')?.visible).toBe(false);
 
       trooper.dispose();
     }
@@ -183,7 +209,7 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
       cloneAnimatedCharacter: () => buildMockUalRig(),
     } as unknown as AssetLibrary;
 
-    const trooper = new BlockCharacterMesh('blue', 'ak47', builder, palette, mockAssets);
+    const trooper = new BlockCharacterMesh('blue', 'ak47', builder, palette, mockAssets, true);
     expect(trooper.isUsingSkeletalRig()).toBe(true);
 
     const head = trooper.root.getObjectByName('DEF-head');

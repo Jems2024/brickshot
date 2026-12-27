@@ -16,6 +16,7 @@ export class InputManager {
   private lastUnlockTime = 0;
   private sensitivity = 1.0;
   private adsSensScale = 1.0;
+  private invertY = false;
   private activeWeaponGetter: () => WeaponId;
   private loadoutGetter: () => LoadoutPair;
   private lockListeners = new Set<(locked: boolean) => void>();
@@ -57,6 +58,10 @@ export class InputManager {
     this.sensitivity = Math.max(0.2, Math.min(3.5, value));
   }
 
+  setInvertY(invert: boolean): void {
+    this.invertY = invert;
+  }
+
   setAdsSensitivityScale(scale: number): void {
     this.adsSensScale = Math.max(0.25, Math.min(1.0, Number.isFinite(scale) ? scale : 1.0));
   }
@@ -95,7 +100,7 @@ export class InputManager {
   addTouchLookDelta(dx: number, dy: number): void {
     const scale = 0.0044 * this.sensitivity * this.adsSensScale;
     this.yawDelta -= dx * scale;
-    this.pitchDelta -= dy * scale;
+    this.pitchDelta -= dy * scale * (this.invertY ? -1 : 1);
   }
 
   setTouchFire(held: boolean): void {
@@ -273,7 +278,7 @@ export class InputManager {
     if (!this.locked) return;
     const scale = 0.0021 * this.sensitivity * this.adsSensScale;
     this.yawDelta -= e.movementX * scale;
-    this.pitchDelta -= e.movementY * scale;
+    this.pitchDelta -= e.movementY * scale * (this.invertY ? -1 : 1);
   };
 
   private onMouseDown = (e: MouseEvent): void => {

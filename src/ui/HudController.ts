@@ -59,6 +59,8 @@ export class HudController {
   private lastBoardKey = '';
   private lastHitmarkerTimer = 0;
   private hitmarkerPeakDuration = 0.17;
+  private showFps = true;
+  private showReticle = true;
 
   constructor(
     root: HTMLElement,
@@ -80,6 +82,18 @@ export class HudController {
   setTouchMode(enabled: boolean): void {
     this.touchMode = enabled;
     this.root.classList.toggle('touch-mode', enabled);
+  }
+
+  setDisplayOptions(opts: { showFps?: boolean; showReticle?: boolean }): void {
+    if (typeof opts.showFps === 'boolean') {
+      this.showFps = opts.showFps;
+      if (this.els?.fps) this.els.fps.style.display = this.showFps ? '' : 'none';
+      if (this.els?.backend) this.els.backend.style.display = this.showFps ? '' : 'none';
+    }
+    if (typeof opts.showReticle === 'boolean') {
+      this.showReticle = opts.showReticle;
+      if (this.els?.crosshair) this.els.crosshair.style.display = this.showReticle ? '' : 'none';
+    }
   }
 
   setVisible(visible: boolean): void {

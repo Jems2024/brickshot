@@ -3,7 +3,7 @@ import type { AssetLibrary } from '../assets/AssetLibrary.ts';
 import type { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import { createRoundedBoxGeometry } from '../bricks/BrickGeometryFactory.ts';
 import type { PlasticPalette } from '../bricks/PlasticPalette.ts';
-import type { PlasticColorName, TeamId, WeaponEvolutionLevel, WeaponId } from '../core/Types.ts';
+import type { TeamId, WeaponEvolutionLevel, WeaponId } from '../core/Types.ts';
 import { WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
 
 export interface CharacterHitTest {
@@ -30,6 +30,8 @@ export type CharacterAnimState =
   | 'jump'
   | 'dead';
 
+export type CharacterShowcasePose = 'combat' | 'lobby' | 'team';
+
 interface FlashableMaterial {
   mat: THREE.MeshStandardMaterial;
   baseEmissiveHex: number;
@@ -38,7 +40,7 @@ interface FlashableMaterial {
 
 const sharedBoxGeoms = new Map<string, THREE.BufferGeometry>();
 function sharedRoundedBox(w: number, h: number, d: number): THREE.BufferGeometry {
-  const key = `${w}x${h}x${d}`;
+  const key = `${w.toFixed(3)}x${h.toFixed(3)}x${d.toFixed(3)}`;
   let g = sharedBoxGeoms.get(key);
   if (!g) {
     g = createRoundedBoxGeometry(w, h, d, Math.min(w, h, d) * 0.14, 2);
@@ -47,19 +49,166 @@ function sharedRoundedBox(w: number, h: number, d: number): THREE.BufferGeometry
   return g;
 }
 
+let sharedStudGeom: THREE.CylinderGeometry | null = null;
+function getStudGeom(): THREE.CylinderGeometry {
+  if (!sharedStudGeom) {
+    sharedStudGeom = new THREE.CylinderGeometry(0.025, 0.027, 0.015, 10);
+  }
+  return sharedStudGeom;
+}
+
 const rayHeadCenter = new THREE.Vector3();
 const rayOc = new THREE.Vector3();
 const rayHitMiss = new THREE.Vector3();
 
+class StudCollector {
+  private entries = new Map<THREE.Material, THREE.Matrix4[]>();
+  private tmpPos = new THREE.Vector3();
+  private tmpQuat = new THREE.Quaternion();
+  private tmpEuler = new THREE.Euler();
+  private tmpScale = new THREE.Vector3(1, 1, 1);
+
+  add(
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    rx = 0,
+    ry = 0,
+    rz = 0,
+    scale = 1,
+  ): void {
+    let list = this.entries.get(mat);
+    if (!list) {
+      list = [];
+      this.entries.set(mat, list);
+    }
+    this.tmpPos.set(x, y, z);
+    this.tmpEuler.set(rx, ry, rz);
+    this.tmpQuat.setFromEuler(this.tmpEuler);
+    this.tmpScale.setScalar(scale);
+    list.push(new THREE.Matrix4().compose(this.tmpPos, this.tmpQuat, this.tmpScale));
+  }
+
+  addGridFront(
+    mat: THREE.Material,
+    cx: number,
+    cy: number,
+    zFront: number,
+    cols: number,
+    rows: number,
+    stepX: number,
+    stepY: number,
+    scale = 0.85,
+  ): void {
+    const startX = -((cols - 1) * stepX) * 0.5;
+    const startY = -((rows - 1) * stepY) * 0.5;
+    for (let ix = 0; ix < cols; ix++) {
+      for (let iy = 0; iy < rows; iy++) {
+        this.add(mat, cx + startX + ix * stepX, cy + startY + iy * stepY, zFront, -Math.PI * 0.5, 0, 0, scale);
+      }
+    }
+  }
+
+  addGridTop(
+    mat: THREE.Material,
+    cx: number,
+    yTop: number,
+    cz: number,
+    cols: number,
+    rows: number,
+    stepX: number,
+    stepZ: number,
+    scale = 0.9,
+  ): void {
+    const startX = -((cols - 1) * stepX) * 0.5;
+    const startZ = -((rows - 1) * stepZ) * 0.5;
+    for (let ix = 0; ix < cols; ix++) {
+      for (let iz = 0; iz < rows; iz++) {
+        this.add(mat, cx + startX + ix * stepX, yTop, cz + startZ + iz * stepZ, 0, 0, 0, scale);
+      }
+    }
+  }
+
+  addGridSide(
+    mat: THREE.Material,
+    xSide: number,
+    cy: number,
+    cz: number,
+    cols: number,
+    rows: number,
+    stepZ: number,
+    stepY: number,
+    dir: -1 | 1,
+    scale = 0.85,
+  ): void {
+    const startZ = -((cols - 1) * stepZ) * 0.5;
+    const startY = -((rows - 1) * stepY) * 0.5;
+    for (let iz = 0; iz < cols; iz++) {
+      for (let iy = 0; iy < rows; iy++) {
+        this.add(
+          mat,
+          xSide,
+          cy + startY + iy * stepY,
+          cz + startZ + iz * stepZ,
+          0,
+          0,
+          dir * Math.PI * 0.5,
+          scale,
+        );
+      }
+    }
+  }
+
+  flushInto(parent: THREE.Object3D): number {
+    const geom = getStudGeom();
+    let count = 0;
+    for (const [mat, mats] of this.entries.entries()) {
+      const inst = new THREE.InstancedMesh(geom, mat, mats.length);
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      inst.name = 'trooper_studs';
+      for (let i = 0; i < mats.length; i++) {
+        inst.setMatrixAt(i, mats[i]);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      parent.add(inst);
+      count += mats.length;
+    }
+    this.entries.clear();
+    return count;
+  }
+}
+
+export const TEAM_ARMOR_COLORS = {
+  red: {
+    armor: 0xd92626,
+    trim: 0x8b1818,
+    visor: 0xffae22,
+    visorEmissive: 0xff9e18,
+    visorIntensity: 1.55,
+  },
+  blue: {
+    armor: 0x1e78ff,
+    trim: 0x1348a8,
+    visor: 0x00f0ff,
+    visorEmissive: 0x00e5ff,
+    visorIntensity: 1.65,
+  },
+} as const;
+
 /**
- * Golden Hour tactical blocky trooper:
- * - Supports Quaternius UAL 53-bone skeletal rig with attached blocky 3D helmet,
- *   horizontal team visor, chest rig, pauldrons, and colored modular brick weapons.
- * - Full animation state machine (idle, walk, jog, sprint, crouch, jump/land,
- *   shoot recoil, hit flinch, death & respawn) on both skeletal & procedural rigs.
+ * BRICKSHOT Modular Studded Brick Tactical Soldier:
+ * - Default (preferSkeletal = false): high-detail 100% studded brick armor over matte charcoal
+ *   tactical undersuit for Equipo Rojo (#d92626 + orange-gold visor) and Equipo Azul
+ *   (#1e78ff + electric cyan visor). Uses shared rounded boxes + InstancedMesh studs.
+ * - Optional skeletal mode (preferSkeletal = true): keeps Quaternius UAL 53-bone compatibility.
  */
 export class BlockCharacterMesh {
   readonly root = new THREE.Group();
+  private bodyGroup = new THREE.Group();
+  private torsoGroup = new THREE.Group();
+  private headGroup = new THREE.Group();
   private leftLeg = new THREE.Group();
   private rightLeg = new THREE.Group();
   private leftArm = new THREE.Group();
@@ -75,7 +224,9 @@ export class BlockCharacterMesh {
   private glbMuzzleAnchor: THREE.Object3D | null = null;
   private muzzleScratch = new THREE.Vector3();
 
+  private showcasePose: CharacterShowcasePose = 'combat';
   private walkPhase = 0;
+  private idleTime = 0;
   private hitFlashTimer = 0;
   private flinchPitch = 0;
   private flinchRoll = 0;
@@ -85,10 +236,11 @@ export class BlockCharacterMesh {
   private deathProgress = 0;
   private wasGrounded = true;
   private animState: CharacterAnimState = 'idle';
+  private studCount = 0;
 
   private flashMaterials: FlashableMaterial[] = [];
+  private ownedMaterials: THREE.Material[] = [];
   private visorMat: THREE.MeshPhysicalNodeMaterial;
-  private visorBaseEmissive = 0.72;
 
   private mixer: THREE.AnimationMixer | null = null;
   private actions = new Map<string, THREE.AnimationAction>();
@@ -103,98 +255,140 @@ export class BlockCharacterMesh {
     brickBuilder: BrickBuilder,
     palette: PlasticPalette,
     assets?: AssetLibrary,
+    preferSkeletal = false,
   ) {
     this.team = team;
     this.weaponId = weaponId;
     this.weaponMount.name = 'trooper_weapon_mount';
 
-    // Cohesive desaturated team visor accent (zero bright neon / magenta).
-    const visorSource: PlasticColorName = team === 'red' ? 'adAmber' : 'adCyanMuted';
-    this.visorMat = palette.get(visorSource).clone();
-    this.visorBaseEmissive = team === 'red' ? 0.68 : 0.78;
-    this.visorMat.emissive.setHex(team === 'red' ? 0xc8894b : 0x4e8d9e);
-    this.visorMat.emissiveIntensity = this.visorBaseEmissive;
+    const cfg = TEAM_ARMOR_COLORS[team];
+    this.visorMat = new THREE.MeshPhysicalNodeMaterial({
+      color: cfg.visor,
+      emissive: cfg.visorEmissive,
+      emissiveIntensity: cfg.visorIntensity,
+      roughness: 0.1,
+      metalness: 0.25,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+    });
+    this.ownedMaterials.push(this.visorMat);
 
-    // Prefer Quaternius CC0 Universal Animation Library (53 bones, 46 clips) when loaded.
-    const ual = assets?.cloneAnimatedCharacter(team);
+    // Optional Quaternius CC0 skeletal path when explicitly requested.
+    const ual = preferSkeletal ? assets?.cloneAnimatedCharacter(team) : null;
     if (ual) {
-      this.isSkeletal = true;
-      const charRoot = ual.scene;
-      charRoot.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(charRoot);
-      const size = new THREE.Vector3();
-      box.getSize(size);
-      const scale = 1.82 / Math.max(0.1, size.y);
-      const invScale = 1 / scale;
-      charRoot.scale.setScalar(scale);
-      charRoot.position.y = -box.min.y * scale;
-      // Quaternius UAL faces +Z by default; rotate 180° so front aligns with -Z.
-      charRoot.rotation.y = Math.PI;
-      this.root.add(charRoot);
-
-      let headBone: THREE.Object3D | null = null;
-      let spineBone: THREE.Object3D | null = null;
-      let handBone: THREE.Object3D | null = null;
-
-      charRoot.traverse((o) => {
-        const mesh = o as THREE.Mesh;
-        if (mesh.isMesh && mesh.material && !Array.isArray(mesh.material)) {
-          const mat = mesh.material as THREE.MeshStandardMaterial;
-          if (!this.flashMaterials.some((entry) => entry.mat === mat)) {
-            this.flashMaterials.push({
-              mat,
-              baseEmissiveHex: mat.emissive ? mat.emissive.getHex() : 0x000000,
-              baseEmissiveIntensity: mat.emissiveIntensity ?? 0,
-            });
-          }
-        }
-        if (!headBone && /DEF-head$|\bhead\b/i.test(o.name)) {
-          headBone = o;
-        }
-        if (!spineBone && /DEF-spine\.003$|chest|upperchest/i.test(o.name)) {
-          spineBone = o;
-        }
-        if (!handBone && /hand[._-]?r$|right.*hand/i.test(o.name)) {
-          handBone = o;
-        }
-      });
-
-      this.attachSkeletalArmor(headBone, spineBone, invScale, palette);
-
-      this.mixer = new THREE.AnimationMixer(charRoot);
-      for (const clip of ual.animations) {
-        const act = this.mixer.clipAction(clip);
-        this.actions.set(clip.name, act);
-      }
-      this.playLoopClip(1.0, 'Pistol_Idle_Loop', 'Idle_Loop');
-
-      this.weaponMount.scale.setScalar(invScale);
-      this.weaponMount.add(this.weaponRecoilGroup);
-      if (handBone) {
-        this.weaponMount.rotation.set(Math.PI * 0.5, Math.PI, 0);
-        (handBone as THREE.Object3D).add(this.weaponMount);
-      } else {
-        this.weaponMount.position.set(0.32, 1.15, -0.35);
-        this.root.add(this.weaponMount);
-      }
-      this.buildAndMountWeapon(weaponId, brickBuilder);
+      this.buildSkeletalTrooper(ual, weaponId, brickBuilder, palette);
       return;
     }
 
-    // Procedural blocky tactical trooper (desaturated Golden Hour Art Direction).
-    const primaryColor: PlasticColorName = team === 'red' ? 'adConcreteDark' : 'adGraphite';
-    const accentColor: PlasticColorName = team === 'red' ? 'adAmber' : 'adConcrete';
-    const trimColor: PlasticColorName = 'adSand';
-    this.visorBaseEmissive = team === 'red' ? 0.72 : 0.78;
-    this.visorMat.emissiveIntensity = this.visorBaseEmissive;
+    this.buildModularBrickTrooper(weaponId, brickBuilder);
+  }
 
-    const armorMat = palette.get(primaryColor).clone();
-    const accentMat = palette.get(accentColor).clone();
-    const jointsMat = palette.get('adConcreteDark');
-    const undersuitMat = palette.get('adGraphite');
-    const trimMat = palette.get(trimColor);
-    const visorMat = this.visorMat;
+  private buildSkeletalTrooper(
+    ual: { scene: THREE.Object3D; animations: THREE.AnimationClip[] },
+    weaponId: WeaponId,
+    brickBuilder: BrickBuilder,
+    palette: PlasticPalette,
+  ): void {
+    this.isSkeletal = true;
+    const charRoot = ual.scene;
+    charRoot.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(charRoot);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const scale = 1.82 / Math.max(0.1, size.y);
+    const invScale = 1 / scale;
+    charRoot.scale.setScalar(scale);
+    charRoot.position.y = -box.min.y * scale;
+    charRoot.rotation.y = Math.PI;
+    this.root.add(charRoot);
 
+    let headBone: THREE.Object3D | null = null;
+    let spineBone: THREE.Object3D | null = null;
+    let handBone: THREE.Object3D | null = null;
+
+    charRoot.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh && mesh.material && !Array.isArray(mesh.material)) {
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        if (!this.flashMaterials.some((entry) => entry.mat === mat)) {
+          this.flashMaterials.push({
+            mat,
+            baseEmissiveHex: mat.emissive ? mat.emissive.getHex() : 0x000000,
+            baseEmissiveIntensity: mat.emissiveIntensity ?? 0,
+          });
+        }
+      }
+      if (!headBone && /DEF-head$|\bhead\b/i.test(o.name)) {
+        headBone = o;
+      }
+      if (!spineBone && /DEF-spine\.003$|chest|upperchest/i.test(o.name)) {
+        spineBone = o;
+      }
+      if (!handBone && /hand[._-]?r$|right.*hand/i.test(o.name)) {
+        handBone = o;
+      }
+    });
+
+    this.attachSkeletalArmor(headBone, spineBone, invScale, palette);
+
+    this.mixer = new THREE.AnimationMixer(charRoot);
+    for (const clip of ual.animations) {
+      const act = this.mixer.clipAction(clip);
+      this.actions.set(clip.name, act);
+    }
+    this.playLoopClip(1.0, 'Pistol_Idle_Loop', 'Idle_Loop');
+
+    this.weaponMount.scale.setScalar(invScale);
+    this.weaponMount.add(this.weaponRecoilGroup);
+    if (handBone) {
+      this.weaponMount.rotation.set(Math.PI * 0.5, Math.PI, 0);
+      (handBone as THREE.Object3D).add(this.weaponMount);
+    } else {
+      this.weaponMount.position.set(0.32, 1.15, -0.35);
+      this.root.add(this.weaponMount);
+    }
+    this.buildAndMountWeapon(weaponId, brickBuilder);
+  }
+
+  private buildModularBrickTrooper(weaponId: WeaponId, brickBuilder: BrickBuilder): void {
+    const cfg = TEAM_ARMOR_COLORS[this.team];
+
+    const armorMat = new THREE.MeshPhysicalNodeMaterial({
+      color: cfg.armor,
+      roughness: 0.28,
+      metalness: 0.14,
+      clearcoat: 0.62,
+      clearcoatRoughness: 0.16,
+    });
+    const trimMat = new THREE.MeshPhysicalNodeMaterial({
+      color: cfg.trim,
+      roughness: 0.36,
+      metalness: 0.18,
+      clearcoat: 0.42,
+      clearcoatRoughness: 0.22,
+    });
+    const undersuitMat = new THREE.MeshPhysicalNodeMaterial({
+      color: 0x1a1f28,
+      roughness: 0.78,
+      metalness: 0.08,
+    });
+    const harnessMat = new THREE.MeshPhysicalNodeMaterial({
+      color: 0x252c38,
+      roughness: 0.65,
+      metalness: 0.16,
+    });
+    const buckleMat = new THREE.MeshPhysicalNodeMaterial({
+      color: 0x7b8698,
+      roughness: 0.32,
+      metalness: 0.78,
+    });
+    const skinMat = new THREE.MeshPhysicalNodeMaterial({
+      color: 0xd6a584,
+      roughness: 0.62,
+      metalness: 0.02,
+    });
+
+    this.ownedMaterials.push(armorMat, trimMat, undersuitMat, harnessMat, buckleMat, skinMat);
     this.flashMaterials.push(
       {
         mat: armorMat as unknown as THREE.MeshStandardMaterial,
@@ -202,159 +396,189 @@ export class BlockCharacterMesh {
         baseEmissiveIntensity: armorMat.emissiveIntensity,
       },
       {
-        mat: accentMat as unknown as THREE.MeshStandardMaterial,
-        baseEmissiveHex: accentMat.emissive.getHex(),
-        baseEmissiveIntensity: accentMat.emissiveIntensity,
+        mat: trimMat as unknown as THREE.MeshStandardMaterial,
+        baseEmissiveHex: trimMat.emissive.getHex(),
+        baseEmissiveIntensity: trimMat.emissiveIntensity,
       },
     );
 
-    // --- Legs (pivoted at hip y = 0.72) ---
-    this.buildLeg(this.leftLeg, -0.17, undersuitMat, armorMat, jointsMat);
-    this.buildLeg(this.rightLeg, 0.17, undersuitMat, armorMat, jointsMat);
+    const addBox = (
+      parent: THREE.Object3D,
+      w: number,
+      h: number,
+      d: number,
+      mat: THREE.Material,
+      x: number,
+      y: number,
+      z: number,
+      rx = 0,
+      ry = 0,
+      rz = 0,
+      castShadow = true,
+    ): THREE.Mesh => {
+      const m = new THREE.Mesh(sharedRoundedBox(w, h, d), mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.castShadow = castShadow;
+      m.receiveShadow = true;
+      parent.add(m);
+      return m;
+    };
 
-    // --- Pelvis & Waist Undersuit ---
-    const pelvis = new THREE.Mesh(sharedRoundedBox(0.54, 0.16, 0.34), undersuitMat);
-    pelvis.position.y = 0.72;
+    // ==================== LEGS (Hip pivot y = 0.78) ====================
+    const buildLeg = (pivot: THREE.Group, hipX: number, hasHolster: boolean): void => {
+      pivot.position.set(hipX, 0.78, 0);
+      const studs = new StudCollector();
 
-    const belt = new THREE.Mesh(sharedRoundedBox(0.58, 0.08, 0.38), jointsMat);
-    belt.position.y = 0.80;
+      // Charcoal tactical thigh & shin
+      addBox(pivot, 0.24, 0.38, 0.25, undersuitMat, 0, -0.19, 0);
+      addBox(pivot, 0.22, 0.34, 0.23, undersuitMat, 0, -0.5, 0);
 
-    // --- Layered Tactical Torso ---
-    const torsoCore = new THREE.Mesh(sharedRoundedBox(0.58, 0.56, 0.34), undersuitMat);
-    torsoCore.position.y = 1.08;
+      // Thigh side utility pouch or holster + straps
+      if (hasHolster) {
+        addBox(pivot, 0.08, 0.2, 0.14, trimMat, -0.14, -0.18, 0.01);
+        addBox(pivot, 0.26, 0.04, 0.27, harnessMat, 0, -0.13, 0, 0, 0, 0, false);
+        addBox(pivot, 0.26, 0.04, 0.27, harnessMat, 0, -0.24, 0, 0, 0, 0, false);
+      } else {
+        addBox(pivot, 0.06, 0.15, 0.15, harnessMat, 0.13, -0.21, 0);
+      }
 
-    const chestArmor = new THREE.Mesh(sharedRoundedBox(0.66, 0.44, 0.42), armorMat);
-    chestArmor.position.y = 1.14;
-    chestArmor.castShadow = true;
-    chestArmor.receiveShadow = true;
+      // Studded team-color knee pad (2x2 front studs!)
+      addBox(pivot, 0.21, 0.16, 0.09, armorMat, 0, -0.37, -0.13);
+      addBox(pivot, 0.23, 0.045, 0.08, trimMat, 0, -0.37, -0.115, 0, 0, 0, false);
+      studs.addGridFront(armorMat, 0, -0.37, -0.175, 2, 2, 0.08, 0.075, 0.85);
 
-    const sternumPlate = new THREE.Mesh(sharedRoundedBox(0.42, 0.24, 0.08), jointsMat);
-    sternumPlate.position.set(0, 1.18, -0.22);
+      // Shin guard plate
+      addBox(pivot, 0.2, 0.2, 0.06, armorMat, 0, -0.55, -0.115);
 
-    const corePip = new THREE.Mesh(sharedRoundedBox(0.14, 0.06, 0.04), visorMat);
-    corePip.position.set(0, 1.21, -0.27);
+      // Chunky combat boot (ankle + sole + toe cap)
+      addBox(pivot, 0.23, 0.16, 0.26, harnessMat, 0, -0.68, -0.01);
+      addBox(pivot, 0.22, 0.11, 0.15, trimMat, 0, -0.71, -0.14);
+      addBox(pivot, 0.245, 0.06, 0.38, undersuitMat, 0, -0.75, -0.05);
 
-    const pouchGeom = sharedRoundedBox(0.13, 0.14, 0.08);
-    const pouchL = new THREE.Mesh(pouchGeom, accentMat);
-    pouchL.position.set(-0.18, 0.94, -0.20);
-    const pouchR = new THREE.Mesh(pouchGeom, accentMat);
-    pouchR.position.set(0.18, 0.94, -0.20);
+      this.studCount += studs.flushInto(pivot);
+    };
+    buildLeg(this.leftLeg, -0.165, false);
+    buildLeg(this.rightLeg, 0.165, true);
 
-    // Back tactical pack.
-    const pack = new THREE.Mesh(sharedRoundedBox(0.40, 0.40, 0.16), jointsMat);
-    pack.position.set(0, 1.14, 0.24);
-    const packLed = new THREE.Mesh(sharedRoundedBox(0.08, 0.22, 0.04), visorMat);
-    packLed.position.set(0, 1.14, 0.33);
+    // ==================== PELVIS & TORSO ====================
+    this.torsoGroup.position.set(0, 0.78, 0);
+    const torsoStuds = new StudCollector();
 
-    // Angular layered shoulder pauldrons.
-    const pauldronGeom = sharedRoundedBox(0.24, 0.22, 0.42);
-    const leftPauldron = new THREE.Mesh(pauldronGeom, accentMat);
-    leftPauldron.position.set(-0.45, 1.32, 0);
-    leftPauldron.rotation.z = 0.18;
+    // Pelvis + waist undersuit
+    addBox(this.torsoGroup, 0.56, 0.16, 0.32, undersuitMat, 0, 0.0, 0);
+    // Tactical belt + metallic buckle + side hip ammo pouches
+    addBox(this.torsoGroup, 0.61, 0.085, 0.37, harnessMat, 0, 0.09, 0);
+    addBox(this.torsoGroup, 0.11, 0.07, 0.05, buckleMat, 0, 0.09, -0.195, 0, 0, 0, false);
+    addBox(this.torsoGroup, 0.11, 0.13, 0.09, armorMat, -0.22, 0.09, -0.195);
+    addBox(this.torsoGroup, 0.11, 0.13, 0.09, armorMat, 0.22, 0.09, -0.195);
+    addBox(this.torsoGroup, 0.09, 0.13, 0.12, trimMat, -0.31, 0.09, 0);
+    addBox(this.torsoGroup, 0.09, 0.13, 0.12, trimMat, 0.31, 0.09, 0);
 
-    const rightPauldron = new THREE.Mesh(pauldronGeom, accentMat);
-    rightPauldron.position.set(0.45, 1.32, 0);
-    rightPauldron.rotation.z = -0.18;
+    // Undersuit torso core + collar
+    addBox(this.torsoGroup, 0.56, 0.52, 0.31, undersuitMat, 0, 0.34, 0);
+    addBox(this.torsoGroup, 0.28, 0.12, 0.28, undersuitMat, 0, 0.62, 0, 0, 0, 0, false);
 
-    const trimGeom = sharedRoundedBox(0.26, 0.04, 0.44);
-    const leftTrim = new THREE.Mesh(trimGeom, trimMat);
-    leftTrim.position.set(-0.45, 1.39, 0);
-    leftTrim.rotation.z = 0.18;
-    const rightTrim = new THREE.Mesh(trimGeom, trimMat);
-    rightTrim.position.set(0.45, 1.39, 0);
-    rightTrim.rotation.z = -0.18;
+    // Layered modular team chest vest
+    addBox(this.torsoGroup, 0.62, 0.44, 0.39, armorMat, 0, 0.37, 0);
+    // Upper chest sternum plate + shoulder straps
+    addBox(this.torsoGroup, 0.42, 0.19, 0.08, trimMat, 0, 0.48, -0.2);
+    addBox(this.torsoGroup, 0.12, 0.09, 0.42, trimMat, -0.19, 0.59, 0, 0, 0, 0, false);
+    addBox(this.torsoGroup, 0.12, 0.09, 0.42, trimMat, 0.19, 0.59, 0, 0, 0, 0, false);
+    // Subtle glowing team indicator bar on chest
+    addBox(this.torsoGroup, 0.14, 0.032, 0.03, this.visorMat, 0, 0.51, -0.245, 0, 0, 0, false);
 
-    // --- Articulated Tactical Arms ---
-    const lUpper = new THREE.Mesh(sharedRoundedBox(0.20, 0.28, 0.22), undersuitMat);
-    lUpper.position.y = -0.12;
-    const lBracer = new THREE.Mesh(sharedRoundedBox(0.22, 0.26, 0.24), armorMat);
-    lBracer.position.y = -0.38;
-    const lGlove = new THREE.Mesh(sharedRoundedBox(0.18, 0.14, 0.20), jointsMat);
-    lGlove.position.y = -0.54;
-    this.leftArm.position.set(-0.46, 1.24, 0);
-    this.leftArm.rotation.x = Math.PI * 0.28;
-    this.leftArm.rotation.z = 0.12;
-    this.leftArm.add(lUpper, lBracer, lGlove);
+    // 3 modular studded front ammo pouches
+    for (const px of [-0.175, 0, 0.175]) {
+      addBox(this.torsoGroup, 0.145, 0.17, 0.095, armorMat, px, 0.27, -0.215);
+      addBox(this.torsoGroup, 0.145, 0.05, 0.1, trimMat, px, 0.34, -0.22, 0, 0, 0, false);
+      torsoStuds.addGridFront(armorMat, px, 0.245, -0.265, 2, 1, 0.068, 0.06, 0.72);
+    }
+    // Chest top-front studs
+    torsoStuds.addGridFront(armorMat, 0, 0.44, -0.245, 2, 1, 0.24, 0.06, 0.75);
 
-    const rUpper = new THREE.Mesh(sharedRoundedBox(0.20, 0.28, 0.22), undersuitMat);
-    rUpper.position.y = -0.12;
-    const rBracer = new THREE.Mesh(sharedRoundedBox(0.22, 0.26, 0.24), armorMat);
-    rBracer.position.y = -0.36;
-    const rGlove = new THREE.Mesh(sharedRoundedBox(0.18, 0.14, 0.20), jointsMat);
-    rGlove.position.y = -0.50;
-    this.rightArm.position.set(0.46, 1.24, 0);
-    this.rightArm.rotation.x = Math.PI * 0.44;
-    this.rightArm.add(rUpper, rBracer, rGlove);
+    // Studded modular backpack + glowing vertical team bar
+    addBox(this.torsoGroup, 0.42, 0.38, 0.17, armorMat, 0, 0.38, 0.25);
+    addBox(this.torsoGroup, 0.34, 0.08, 0.08, trimMat, 0, 0.53, 0.31);
+    addBox(this.torsoGroup, 0.075, 0.22, 0.03, this.visorMat, 0, 0.37, 0.34, 0, 0, 0, false);
+    torsoStuds.add(armorMat, -0.11, 0.43, 0.335, Math.PI * 0.5, 0, 0, 0.85);
+    torsoStuds.add(armorMat, 0.11, 0.43, 0.335, Math.PI * 0.5, 0, 0, 0.85);
+    torsoStuds.add(armorMat, -0.11, 0.31, 0.335, Math.PI * 0.5, 0, 0, 0.85);
+    torsoStuds.add(armorMat, 0.11, 0.31, 0.335, Math.PI * 0.5, 0, 0, 0.85);
+
+    this.studCount += torsoStuds.flushInto(this.torsoGroup);
+
+    // ==================== HEAD & STUDDED HELMET ====================
+    this.headGroup.position.set(0, 0.65, 0);
+    const headStuds = new StudCollector();
+
+    // Stylized warm skin face/jaw peek beneath visor (matches Refs 3 & 4!)
+    addBox(this.headGroup, 0.29, 0.24, 0.26, skinMat, 0, 0.14, -0.02);
+    // Dark neck balaclava / chin strap
+    addBox(this.headGroup, 0.32, 0.09, 0.29, harnessMat, 0, 0.04, 0.0);
+
+    // Multi-plate tactical brick helmet shell (team color)
+    addBox(this.headGroup, 0.4, 0.2, 0.4, armorMat, 0, 0.25, 0.02);
+    addBox(this.headGroup, 0.38, 0.22, 0.14, armorMat, 0, 0.15, 0.15);
+    addBox(this.headGroup, 0.42, 0.075, 0.42, trimMat, 0, 0.27, 0.02);
+    // Brow rim above visor
+    addBox(this.headGroup, 0.36, 0.055, 0.08, trimMat, 0, 0.22, -0.185);
+    // Helmet comms side ears
+    addBox(this.headGroup, 0.085, 0.16, 0.19, trimMat, -0.22, 0.18, 0.02);
+    addBox(this.headGroup, 0.085, 0.16, 0.19, trimMat, 0.22, 0.18, 0.02);
+    // 2x2 top studs on helmet crown!
+    headStuds.addGridTop(armorMat, 0, 0.355, 0.02, 2, 2, 0.13, 0.13, 0.95);
+
+    // Bright glowing visor bar across eyes (team color)
+    addBox(this.headGroup, 0.32, 0.095, 0.07, this.visorMat, 0, 0.165, -0.165, 0, 0, 0, false);
+
+    // Small rear-right tactical antenna
+    addBox(this.headGroup, 0.028, 0.18, 0.028, harnessMat, 0.19, 0.33, 0.14, 0, 0, 0, false);
+    addBox(this.headGroup, 0.044, 0.044, 0.044, this.visorMat, 0.19, 0.425, 0.14, 0, 0, 0, false);
+
+    this.studCount += headStuds.flushInto(this.headGroup);
+    this.torsoGroup.add(this.headGroup);
+
+    // ==================== ARMS & STUDDED PAULDRONS ====================
+    const buildArm = (pivot: THREE.Group, side: -1 | 1): void => {
+      pivot.position.set(side * 0.4, 0.52, 0);
+      const studs = new StudCollector();
+
+      // Angled studded shoulder pauldron (2x2 studs on outer face!)
+      const pauldronTilt = -side * 0.22;
+      addBox(pivot, 0.22, 0.24, 0.31, armorMat, side * 0.04, -0.02, 0, 0, 0, pauldronTilt);
+      addBox(pivot, 0.23, 0.055, 0.32, trimMat, side * 0.04, 0.07, 0, 0, 0, pauldronTilt, false);
+      studs.addGridSide(armorMat, side * 0.155, -0.025, 0, 2, 2, 0.11, 0.095, side, 0.85);
+
+      // Charcoal upper sleeve + elbow joint
+      addBox(pivot, 0.18, 0.25, 0.19, undersuitMat, side * 0.03, -0.16, 0);
+      addBox(pivot, 0.17, 0.09, 0.18, harnessMat, side * 0.03, -0.29, 0);
+
+      // Studded team-color forearm bracer
+      addBox(pivot, 0.2, 0.22, 0.21, armorMat, side * 0.03, -0.4, 0);
+      studs.addGridSide(armorMat, side * 0.135, -0.4, 0, 1, 2, 0.08, 0.085, side, 0.72);
+
+      // Armored matte-black tactical glove
+      addBox(pivot, 0.16, 0.13, 0.18, harnessMat, side * 0.03, -0.54, 0);
+      addBox(pivot, 0.168, 0.04, 0.09, armorMat, side * 0.03, -0.53, -0.06, 0, 0, 0, false);
+
+      this.studCount += studs.flushInto(pivot);
+    };
+
+    buildArm(this.leftArm, -1);
+    buildArm(this.rightArm, 1);
 
     // Weapon anchor attached to right tactical glove with recoil group.
-    this.weaponAnchor.position.set(-0.04, -0.44, 0.04);
-    this.weaponAnchor.rotation.x = -Math.PI * 0.44;
+    this.weaponAnchor.position.set(-0.02, -0.52, -0.05);
+    this.weaponAnchor.rotation.set(-Math.PI * 0.44, 0, 0);
     this.weaponAnchor.add(this.weaponMount);
     this.weaponMount.add(this.weaponRecoilGroup);
     this.rightArm.add(this.weaponAnchor);
     this.buildAndMountWeapon(weaponId, brickBuilder);
 
-    // --- Tactical Armored Helmet + Horizontal Visor Bar (Head center ~y 1.60) ---
-    const neck = new THREE.Mesh(sharedRoundedBox(0.26, 0.14, 0.26), undersuitMat);
-    neck.position.y = 1.40;
-
-    const headCore = new THREE.Mesh(sharedRoundedBox(0.40, 0.38, 0.40), undersuitMat);
-    headCore.position.y = 1.60;
-
-    const helmetTop = new THREE.Mesh(sharedRoundedBox(0.48, 0.22, 0.48), armorMat);
-    helmetTop.position.y = 1.72;
-    helmetTop.castShadow = true;
-
-    const helmetCrest = new THREE.Mesh(sharedRoundedBox(0.18, 0.08, 0.44), accentMat);
-    helmetCrest.position.set(0, 1.85, 0.02);
-
-    const commsEarGeom = sharedRoundedBox(0.08, 0.18, 0.22);
-    const earL = new THREE.Mesh(commsEarGeom, jointsMat);
-    earL.position.set(-0.26, 1.60, 0);
-    const earR = new THREE.Mesh(commsEarGeom, jointsMat);
-    earR.position.set(0.26, 1.60, 0);
-
-    const mandible = new THREE.Mesh(sharedRoundedBox(0.42, 0.14, 0.18), jointsMat);
-    mandible.position.set(0, 1.47, -0.16);
-
-    const visor = new THREE.Mesh(sharedRoundedBox(0.39, 0.095, 0.06), visorMat);
-    visor.position.set(0, 1.61, -0.22);
-
-    const antenna = new THREE.Mesh(sharedRoundedBox(0.03, 0.24, 0.03), jointsMat);
-    antenna.position.set(0.22, 1.86, 0.16);
-    const antTip = new THREE.Mesh(sharedRoundedBox(0.05, 0.05, 0.05), visorMat);
-    antTip.position.set(0.22, 1.98, 0.16);
-
-    this.root.add(
-      this.leftLeg,
-      this.rightLeg,
-      pelvis,
-      belt,
-      torsoCore,
-      chestArmor,
-      sternumPlate,
-      corePip,
-      pouchL,
-      pouchR,
-      pack,
-      packLed,
-      leftPauldron,
-      rightPauldron,
-      leftTrim,
-      rightTrim,
-      this.leftArm,
-      this.rightArm,
-      neck,
-      headCore,
-      helmetTop,
-      helmetCrest,
-      earL,
-      earR,
-      mandible,
-      visor,
-      antenna,
-      antTip,
-    );
+    this.torsoGroup.add(this.leftArm, this.rightArm);
+    this.bodyGroup.add(this.leftLeg, this.rightLeg, this.torsoGroup);
+    this.root.add(this.bodyGroup);
   }
 
   private attachSkeletalArmor(
@@ -363,59 +587,36 @@ export class BlockCharacterMesh {
     invScale: number,
     palette: PlasticPalette,
   ): void {
-    const graphite = palette.get('adGraphite');
-    const concreteDark = palette.get('adConcreteDark');
-    const pauldronMat = palette.get(this.team === 'red' ? 'adAmber' : 'adConcrete');
-    const crestMat = palette.get(this.team === 'red' ? 'adAmber' : 'adSand');
+    const cfg = TEAM_ARMOR_COLORS[this.team];
+    const armorMat = new THREE.MeshPhysicalNodeMaterial({
+      color: cfg.armor,
+      roughness: 0.28,
+      metalness: 0.14,
+      clearcoat: 0.62,
+    });
+    const trimMat = palette.get('adConcreteDark');
+    this.ownedMaterials.push(armorMat);
 
     if (headBone) {
       const helm = new THREE.Group();
       helm.scale.setScalar(invScale);
-
-      const helmetTop = new THREE.Mesh(sharedRoundedBox(0.26, 0.14, 0.27), graphite);
+      const helmetTop = new THREE.Mesh(sharedRoundedBox(0.26, 0.14, 0.27), armorMat);
       helmetTop.position.set(0, 0.15, 0);
       helmetTop.castShadow = true;
-
-      const helmetCrest = new THREE.Mesh(sharedRoundedBox(0.08, 0.045, 0.24), crestMat);
-      helmetCrest.position.set(0, 0.23, -0.01);
-
-      const cheekGeom = sharedRoundedBox(0.055, 0.12, 0.17);
-      const cheekL = new THREE.Mesh(cheekGeom, concreteDark);
-      cheekL.position.set(-0.115, 0.075, 0.01);
-      const cheekR = new THREE.Mesh(cheekGeom, concreteDark);
-      cheekR.position.set(0.115, 0.075, 0.01);
-
       const visorBar = new THREE.Mesh(sharedRoundedBox(0.21, 0.055, 0.045), this.visorMat);
       visorBar.position.set(0, 0.105, 0.13);
-
-      helm.add(helmetTop, helmetCrest, cheekL, cheekR, visorBar);
+      helm.add(helmetTop, visorBar);
       headBone.add(helm);
     }
 
     if (spineBone) {
       const rig = new THREE.Group();
       rig.scale.setScalar(invScale);
-
-      const chestPlate = new THREE.Mesh(sharedRoundedBox(0.30, 0.22, 0.10), graphite);
+      const chestPlate = new THREE.Mesh(sharedRoundedBox(0.3, 0.22, 0.1), armorMat);
       chestPlate.position.set(0, 0.05, 0.12);
-      chestPlate.castShadow = true;
-
-      const chestAccent = new THREE.Mesh(sharedRoundedBox(0.09, 0.032, 0.03), this.visorMat);
-      chestAccent.position.set(0, 0.08, 0.175);
-
-      const backPack = new THREE.Mesh(sharedRoundedBox(0.24, 0.24, 0.11), concreteDark);
+      const backPack = new THREE.Mesh(sharedRoundedBox(0.24, 0.24, 0.11), trimMat);
       backPack.position.set(0, 0.04, -0.14);
-      backPack.castShadow = true;
-
-      const pauldronGeom = sharedRoundedBox(0.13, 0.11, 0.20);
-      const pauldronL = new THREE.Mesh(pauldronGeom, pauldronMat);
-      pauldronL.position.set(-0.22, 0.08, 0);
-      pauldronL.rotation.z = 0.22;
-      const pauldronR = new THREE.Mesh(pauldronGeom, pauldronMat);
-      pauldronR.position.set(0.22, 0.08, 0);
-      pauldronR.rotation.z = -0.22;
-
-      rig.add(chestPlate, chestAccent, backPack, pauldronL, pauldronR);
+      rig.add(chestPlate, backPack);
       spineBone.add(rig);
     }
   }
@@ -442,90 +643,77 @@ export class BlockCharacterMesh {
     this.buildAndMountWeapon(weaponId, brickBuilder);
   }
 
-  private buildLeg(
-    pivot: THREE.Group,
-    offsetX: number,
-    undersuit: THREE.MeshPhysicalNodeMaterial,
-    armor: THREE.MeshPhysicalNodeMaterial,
-    joints: THREE.MeshPhysicalNodeMaterial,
-  ): void {
-    pivot.position.set(offsetX, 0.72, 0);
-    const thigh = new THREE.Mesh(sharedRoundedBox(0.24, 0.34, 0.26), undersuit);
-    thigh.position.y = -0.17;
-
-    const kneePad = new THREE.Mesh(sharedRoundedBox(0.22, 0.12, 0.12), joints);
-    kneePad.position.set(0, -0.34, -0.13);
-
-    const shin = new THREE.Mesh(sharedRoundedBox(0.26, 0.28, 0.28), armor);
-    shin.position.y = -0.48;
-    shin.castShadow = true;
-
-    const boot = new THREE.Mesh(sharedRoundedBox(0.27, 0.14, 0.36), joints);
-    boot.position.set(0, -0.65, -0.04);
-
-    pivot.add(thigh, kneePad, shin, boot);
+  setWeaponVisible(visible: boolean): void {
+    this.weaponMount.visible = visible;
   }
 
-  private playLoopClip(timeScale: number, ...preferred: string[]): void {
-    if (!this.mixer || this.isDead) return;
-    let targetName = '';
-    for (const name of preferred) {
-      if (this.actions.has(name)) {
-        targetName = name;
-        break;
-      }
+  setShowcasePose(pose: CharacterShowcasePose): void {
+    this.showcasePose = pose;
+    if (pose === 'team') {
+      this.weaponMount.visible = false;
+    } else {
+      this.weaponMount.visible = true;
     }
-    if (!targetName) return;
-    const next = this.actions.get(targetName)!;
-    next.setEffectiveTimeScale(timeScale);
-    if (targetName === this.currentClipName) return;
-    const prev = this.currentClipName ? this.actions.get(this.currentClipName) : undefined;
-    next.reset().setLoop(THREE.LoopRepeat, Infinity).setEffectiveWeight(1).fadeIn(0.14).play();
-    if (prev && prev !== next) prev.fadeOut(0.14);
-    this.currentClipName = targetName;
   }
 
-  private playOneShotClip(preferred: string, durationClamp: number): void {
-    if (!this.mixer || this.isDead) return;
-    const act = this.actions.get(preferred);
+  getTeam(): TeamId {
+    return this.team;
+  }
+
+  getStudCount(): number {
+    return this.studCount;
+  }
+
+  private playLoopClip(timeScale = 1.0, ...candidates: string[]): void {
+    if (!this.mixer) return;
+    for (const name of candidates) {
+      const act = this.actions.get(name);
+      if (!act) continue;
+      if (this.currentClipName === name) {
+        act.setEffectiveTimeScale(timeScale);
+        return;
+      }
+      const prev = this.actions.get(this.currentClipName);
+      if (prev) prev.fadeOut(0.14);
+      act.reset().setLoop(THREE.LoopRepeat, Infinity).setEffectiveTimeScale(timeScale).fadeIn(0.14).play();
+      this.currentClipName = name;
+      return;
+    }
+  }
+
+  private playOneShotClip(name: string, duration = 0.25): void {
+    if (!this.mixer) return;
+    const act = this.actions.get(name);
     if (!act) return;
-    if (this.activeOverlay && this.activeOverlay.action !== act) {
-      this.activeOverlay.action.fadeOut(0.06);
+    if (this.activeOverlay) {
+      this.activeOverlay.action.fadeOut(0.08);
     }
     act.reset().setLoop(THREE.LoopOnce, 1);
     act.clampWhenFinished = false;
-    act.setEffectiveWeight(1);
-    act.setEffectiveTimeScale(Math.max(0.8, act.getClip().duration / durationClamp));
     act.fadeIn(0.05).play();
-    this.activeOverlay = { action: act, remaining: durationClamp };
+    this.activeOverlay = { action: act, remaining: duration };
   }
 
   triggerShoot(): void {
-    if (this.isDead) return;
     this.shootKick = 1.0;
-    if (this.isSkeletal) {
-      this.playOneShotClip('Pistol_Shoot', 0.2);
+    if (!this.isDead && this.isSkeletal) {
+      this.playOneShotClip('Pistol_Shoot', 0.16);
     }
   }
 
   triggerDeath(): void {
     if (this.isDead) return;
     this.isDead = true;
-    this.animState = 'dead';
     this.deathProgress = 0;
-    this.shootKick = 0;
-    this.activeOverlay = null;
-    this.visorMat.emissiveIntensity = 0.05;
-
+    this.animState = 'dead';
     if (this.isSkeletal && this.mixer) {
-      const death = this.actions.get('Death01');
-      if (death) {
-        this.mixer.stopAllAction();
-        death.reset().setLoop(THREE.LoopOnce, 1);
-        death.clampWhenFinished = true;
-        death.setEffectiveWeight(1);
-        death.setEffectiveTimeScale(1.0);
-        death.fadeIn(0.08).play();
+      const prev = this.actions.get(this.currentClipName);
+      if (prev) prev.fadeOut(0.1);
+      const d = this.actions.get('Death01');
+      if (d) {
+        d.reset().setLoop(THREE.LoopOnce, 1);
+        d.clampWhenFinished = true;
+        d.fadeIn(0.08).play();
         this.currentClipName = 'Death01';
       }
     }
@@ -533,35 +721,30 @@ export class BlockCharacterMesh {
 
   resetAlive(): void {
     this.isDead = false;
-    this.animState = 'idle';
     this.deathProgress = 0;
-    this.shootKick = 0;
+    this.animState = 'idle';
     this.flinchPitch = 0;
     this.flinchRoll = 0;
+    this.shootKick = 0;
     this.landDip = 0;
-    this.wasGrounded = true;
-    this.activeOverlay = null;
-    this.visorMat.emissiveIntensity = this.visorBaseEmissive;
-
-    this.weaponRecoilGroup.position.set(0, 0, 0);
-    this.weaponRecoilGroup.rotation.set(0, 0, 0);
-    this.leftArm.rotation.set(Math.PI * 0.28, 0, 0.12);
-    this.rightArm.rotation.set(Math.PI * 0.44, 0, 0);
+    this.root.rotation.set(0, 0, 0);
     this.leftLeg.rotation.set(0, 0, 0);
     this.rightLeg.rotation.set(0, 0, 0);
-
-    if (this.isSkeletal) {
-      this.mixer?.stopAllAction();
+    this.leftArm.rotation.set(0, 0, 0);
+    this.rightArm.rotation.set(0, 0, 0);
+    this.weaponRecoilGroup.position.set(0, 0, 0);
+    this.weaponRecoilGroup.rotation.set(0, 0, 0);
+    if (this.isSkeletal && this.mixer) {
       this.currentClipName = '';
       this.playLoopClip(1.0, 'Pistol_Idle_Loop', 'Idle_Loop');
     }
   }
 
   triggerHitFlash(headshot = false): void {
-    this.hitFlashTimer = 0.11;
-    this.flinchPitch = headshot ? -0.30 : -0.17;
-    this.flinchRoll = this.flinchDir * (headshot ? 0.17 : 0.10);
+    this.hitFlashTimer = 0.095;
     this.flinchDir = -this.flinchDir;
+    this.flinchPitch = headshot ? -0.26 : -0.13;
+    this.flinchRoll = this.flinchDir * (headshot ? 0.14 : 0.07);
     if (this.isSkeletal && !this.isDead) {
       this.playOneShotClip(headshot ? 'Hit_Head' : 'Hit_Chest', 0.3);
     }
@@ -603,6 +786,7 @@ export class BlockCharacterMesh {
     motion?: CharacterMotionState,
   ): void {
     const dt = Math.min(0.05, Math.max(0, rawDt));
+    this.idleTime += dt;
 
     const decay = Math.exp(-dt * 18);
     this.flinchPitch *= decay;
@@ -616,9 +800,41 @@ export class BlockCharacterMesh {
     this.landDip *= Math.exp(-dt * 14);
     if (this.landDip < 1e-4) this.landDip = 0;
 
-    // Weapon brick kickback works on both skeletal and procedural rigs.
     this.weaponRecoilGroup.position.set(0, 0, this.shootKick * 0.08);
     this.weaponRecoilGroup.rotation.set(this.shootKick * 0.24, 0, 0);
+
+    // Showcase poses (Menu JUGAR lobby & EQUIPO turntable)
+    if (!this.isSkeletal && this.showcasePose !== 'combat') {
+      const breath = Math.sin(this.idleTime * 1.9);
+      this.animState = 'idle';
+      this.root.position.set(pos.x, pos.y, pos.z);
+      this.root.rotation.set(0, yaw, 0);
+      this.torsoGroup.position.set(0, 0.78 + breath * 0.008, 0);
+      this.headGroup.rotation.set(breath * 0.015, Math.sin(this.idleTime * 0.7) * 0.04, 0);
+      this.leftLeg.rotation.set(0.03, 0, 0.045);
+      this.rightLeg.rotation.set(-0.03, 0, -0.045);
+
+      if (this.showcasePose === 'team') {
+        // Heroic athletic stance, weapon hidden (matches Ref Image 3).
+        this.leftArm.rotation.set(0.06, 0, 0.14 + breath * 0.014);
+        this.rightArm.rotation.set(0.06, 0, -0.14 - breath * 0.014);
+        this.weaponMount.visible = false;
+      } else {
+        // Lobby ready pose: weapon held diagonally across chest (matches Ref Image 4).
+        this.weaponMount.visible = true;
+        this.rightArm.rotation.set(0.68, -0.32, -0.08);
+        this.leftArm.rotation.set(0.84, 0.56, 0.16);
+        this.weaponAnchor.position.set(-0.08, -0.5, -0.05);
+        this.weaponAnchor.rotation.set(-0.34, 0.92, -0.22);
+      }
+      return;
+    }
+
+    // Restore combat weapon grip if returning from showcase pose.
+    if (!this.isSkeletal && this.showcasePose === 'combat') {
+      this.weaponAnchor.position.set(-0.02, -0.52, -0.05);
+      this.weaponAnchor.rotation.set(-Math.PI * 0.44, 0, 0);
+    }
 
     const grounded = motion?.grounded ?? true;
     const crouching = motion?.crouching ?? false;
@@ -688,7 +904,6 @@ export class BlockCharacterMesh {
 
       this.mixer.update(dt);
     } else {
-      // Procedural articulated fallback animation.
       if (this.isDead) {
         const eased = 1 - Math.pow(1 - this.deathProgress, 3);
         this.root.position.set(pos.x, pos.y + eased * 0.22, pos.z);
@@ -698,6 +913,8 @@ export class BlockCharacterMesh {
         this.leftArm.rotation.z = 0.12 + eased * 0.95;
         this.rightArm.rotation.z = -eased * 0.85;
       } else {
+        this.torsoGroup.position.set(0, 0.78, 0);
+        this.headGroup.rotation.set(0, 0, 0);
         if (!grounded) {
           this.root.position.set(pos.x, pos.y - this.landDip, pos.z);
           this.root.rotation.x = this.flinchPitch;
@@ -764,9 +981,9 @@ export class BlockCharacterMesh {
     this.mixer = null;
     this.actions.clear();
     this.activeOverlay = null;
-    for (const entry of this.flashMaterials) entry.mat.dispose();
     this.flashMaterials.length = 0;
-    this.visorMat.dispose();
+    for (const m of this.ownedMaterials) m.dispose();
+    this.ownedMaterials.length = 0;
   }
 }
 
