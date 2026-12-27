@@ -91,19 +91,19 @@ export class HudController {
           <div class="scope-studs-top"><i></i><i></i><i></i><i></i></div>
           <div class="scope-window">
             <svg viewBox="0 0 260 260" class="scope-reticle-svg" aria-hidden="true">
-              <circle cx="130" cy="130" r="68" fill="none" stroke="#00f2fe" stroke-width="2" opacity="0.82"/>
-              <circle cx="130" cy="130" r="24" fill="none" stroke="#00f2fe" stroke-width="1.6" opacity="0.9"/>
-              <line x1="18" y1="130" x2="104" y2="130" stroke="#00f2fe" stroke-width="1.8"/>
-              <line x1="156" y1="130" x2="242" y2="130" stroke="#00f2fe" stroke-width="1.8"/>
-              <line x1="130" y1="18" x2="130" y2="104" stroke="#00f2fe" stroke-width="1.8"/>
-              <line x1="130" y1="156" x2="130" y2="242" stroke="#00f2fe" stroke-width="1.8"/>
-              <line x1="118" y1="168" x2="142" y2="168" stroke="#00f2fe" stroke-width="1.4" opacity="0.75"/>
-              <line x1="122" y1="186" x2="138" y2="186" stroke="#00f2fe" stroke-width="1.2" opacity="0.6"/>
-              <line x1="118" y1="92" x2="142" y2="92" stroke="#00f2fe" stroke-width="1.4" opacity="0.75"/>
-              <line x1="92" y1="118" x2="92" y2="142" stroke="#00f2fe" stroke-width="1.4" opacity="0.75"/>
-              <line x1="168" y1="118" x2="168" y2="142" stroke="#00f2fe" stroke-width="1.4" opacity="0.75"/>
-              <path d="M26 52 L26 26 L52 26 M208 26 L234 26 L234 52 M26 208 L26 234 L52 234 M208 234 L234 234 L234 208" fill="none" stroke="#00f2fe" stroke-width="2.4" opacity="0.85"/>
-              <circle cx="130" cy="130" r="2.8" fill="#00f2fe"/>
+              <circle cx="130" cy="130" r="68" fill="none" stroke="#6baec0" stroke-width="1.3" opacity="0.76"/>
+              <circle cx="130" cy="130" r="24" fill="none" stroke="#6baec0" stroke-width="1.1" opacity="0.86"/>
+              <line x1="18" y1="130" x2="104" y2="130" stroke="#6baec0" stroke-width="1.2"/>
+              <line x1="156" y1="130" x2="242" y2="130" stroke="#6baec0" stroke-width="1.2"/>
+              <line x1="130" y1="18" x2="130" y2="104" stroke="#6baec0" stroke-width="1.2"/>
+              <line x1="130" y1="156" x2="130" y2="242" stroke="#6baec0" stroke-width="1.2"/>
+              <line x1="118" y1="168" x2="142" y2="168" stroke="#6baec0" stroke-width="1.1" opacity="0.7"/>
+              <line x1="122" y1="186" x2="138" y2="186" stroke="#6baec0" stroke-width="1.0" opacity="0.55"/>
+              <line x1="118" y1="92" x2="142" y2="92" stroke="#6baec0" stroke-width="1.1" opacity="0.7"/>
+              <line x1="92" y1="118" x2="92" y2="142" stroke="#6baec0" stroke-width="1.1" opacity="0.7"/>
+              <line x1="168" y1="118" x2="168" y2="142" stroke="#6baec0" stroke-width="1.1" opacity="0.7"/>
+              <path d="M26 52 L26 26 L52 26 M208 26 L234 26 L234 52 M26 208 L26 234 L52 234 M208 234 L234 234 L234 208" fill="none" stroke="#6baec0" stroke-width="1.8" opacity="0.8"/>
+              <circle cx="130" cy="130" r="2.2" fill="#6baec0"/>
             </svg>
           </div>
           <div class="scope-studs-bot"><i></i><i></i></div>
@@ -127,7 +127,7 @@ export class HudController {
           <span class="radar-corner rc-tr"></span>
           <span class="radar-corner rc-bl"></span>
           <span class="radar-corner rc-br"></span>
-          <canvas id="hud-radar" width="132" height="132"></canvas>
+          <canvas id="hud-radar" width="116" height="116"></canvas>
         </div>
         <div class="hud-kd" id="hud-kd">B 0 · M 0</div>
       </div>
@@ -135,7 +135,7 @@ export class HudController {
       <div class="hud-top-right">
         <div class="hud-top-right-row">
           <div class="hud-perf-badge">
-            <span id="hud-online-badge" style="display:none;color:#00f2fe"></span>
+            <span id="hud-online-badge" style="display:none;color:var(--cyan)"></span>
             <span id="hud-fps">60 FPS</span>
             <span class="backend-chip" id="hud-backend">WebGPU</span>
           </div>
@@ -488,7 +488,7 @@ export class HudController {
 
     ctx.clearRect(0, 0, size, size);
 
-    ctx.strokeStyle = 'rgba(0, 242, 254, 0.14)';
+    ctx.strokeStyle = 'rgba(212, 202, 186, 0.14)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(cx, 6); ctx.lineTo(cx, size - 6);
@@ -501,8 +501,8 @@ export class HudController {
     ctx.stroke();
 
     const fovGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, size * 0.44);
-    fovGrad.addColorStop(0, 'rgba(0, 242, 254, 0.24)');
-    fovGrad.addColorStop(1, 'rgba(0, 242, 254, 0.02)');
+    fovGrad.addColorStop(0, 'rgba(92, 162, 180, 0.18)');
+    fovGrad.addColorStop(1, 'rgba(92, 162, 180, 0.01)');
     ctx.fillStyle = fovGrad;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
@@ -522,17 +522,17 @@ export class HudController {
       const py = cy + Math.max(-size * 0.44, Math.min(size * 0.44, rz * scale));
 
       if (blip.isCube) {
-        ctx.fillStyle = '#f5b816';
-        ctx.fillRect(px - 2.5, py - 2.5, 5, 5);
+        ctx.fillStyle = '#d4a259';
+        ctx.fillRect(px - 2, py - 2, 4, 4);
       } else {
-        ctx.fillStyle = blip.team === s.playerTeam ? '#00f2fe' : '#ff4757';
+        ctx.fillStyle = blip.team === s.playerTeam ? '#6baec0' : '#cf5d56';
         ctx.beginPath();
-        ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+        ctx.arc(px, py, 3.2, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = '#ece8e0';
     ctx.beginPath();
     ctx.moveTo(cx, cy - 6);
     ctx.lineTo(cx - 4.5, cy + 5);
