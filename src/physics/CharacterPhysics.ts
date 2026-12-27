@@ -17,6 +17,10 @@ export const SPRINT_SPEED = 9.4;
 export const CROUCH_SPEED = 3.4;
 export const SLIDE_INITIAL_SPEED = 12.8;
 export const SLIDE_DURATION = 0.68;
+export const SLIDE_CANCEL_COOLDOWN = 0.55;
+export const SLIDE_CANCEL_BOOST_DURATION = 0.34;
+export const SLIDE_CANCEL_JUMP_LOCK = 0.14;
+export const SLIDE_CANCEL_SPRINT_GRACE = 0.22;
 export const JUMP_VELOCITY = 8.4;
 export const GRAVITY = -24.0;
 
@@ -30,6 +34,12 @@ export interface CharacterState {
   sprinting: boolean;
   sliding: boolean;
   slideTimer: number;
+  slideCooldownTimer: number;
+  slideCancelBoostTimer: number;
+  slideCancelJumpLock: number;
+  slideCancelSprintGrace: number;
+  prevJumpInput: boolean;
+  justSlideCanceled: boolean;
   slideDirX: number;
   slideDirZ: number;
   eyeHeight: number;
@@ -69,6 +79,12 @@ export function createCharacterState(spawn: Vec3, yaw = 0): CharacterState {
     sprinting: false,
     sliding: false,
     slideTimer: 0,
+    slideCooldownTimer: 0,
+    slideCancelBoostTimer: 0,
+    slideCancelJumpLock: 0,
+    slideCancelSprintGrace: 0,
+    prevJumpInput: false,
+    justSlideCanceled: false,
     slideDirX: 0,
     slideDirZ: -1,
     eyeHeight: EYE_HEIGHT_STAND,
@@ -99,7 +115,12 @@ export function stepCharacterPhysics(
 ): void {
   const dt = Math.min(0.05, Math.max(0.001, Number.isFinite(rawDt) ? rawDt : 1 / 60));
   state.lastLandingSpeed = 0;
+  state.justSlideCanceled = false;
   state.hitStunTimer = Math.max(0, state.hitStunTimer - dt);
+  state.slideCooldownTimer = Math.max(0, state.slideCooldownTimer - dt);
+  state.slideCancelBoostTimer = Math.max(0, state.slideCancelBoostTimer - dt);
+  state.slideCancelJumpLock = Math.max(0, state.slideCancelJumpLock - dt);
+  state.slideCancelSprintGrace = Math.max(0, state.slideCancelSprintGrace - dt);
   state.stepVisualOffset *= Math.exp(-dt * 18);
   if (Math.abs(state.stepVisualOffset) < 0.001) state.stepVisualOffset = 0;
 
@@ -132,7 +153,10 @@ export function stepCharacterPhysics(
   // MTV depenetration pass so the player can never get permanently wedged inside a block.
   depenetrate(state, world);
 
-  if (input.jump) {
+  const jumpEdge = input.jump && !state.prevJumpInput;
+  state.prevJumpInput = input.jump;
+
+  if (input.jump && state.slideCancelJumpLock <= 0 && !state.sliding) {
     state.jumpBufferTimer = 0.12;
   } else {
     state.jumpBufferTimer = Math.max(0, state.jumpBufferTimer - dt);
@@ -160,11 +184,12 @@ export function stepCharacterPhysics(
     wishZ /= wishLen;
   }
 
-  // Initiate Slide when pressing crouch while sprinting on ground.
+  // Initiate Slide when pressing crouch while sprinting on ground (gated by short cooldown).
   const canStartSlide =
     state.grounded &&
     input.crouch &&
     !state.sliding &&
+    state.slideCooldownTimer <= 0 &&
     (state.sprinting || Math.hypot(state.vel.x, state.vel.z) > 7.4) &&
     wishLen > 0.1;
 
@@ -175,6 +200,47 @@ export function stepCharacterPhysics(
     state.slideDirZ = wishZ;
     state.vel.x = wishX * SLIDE_INITIAL_SPEED * Math.min(1.15, input.moveSpeedMult);
     state.vel.z = wishZ * SLIDE_INITIAL_SPEED * Math.min(1.15, input.moveSpeedMult);
+  }
+
+  // Slide Cancel: pressing Jump during slide cuts slide, restores sprint instantly & carries momentum.
+  if (state.sliding && jumpEdge) {
+    state.sliding = false;
+    state.slideTimer = 0;
+    state.jumpBufferTimer = 0;
+    state.slideCooldownTimer = SLIDE_CANCEL_COOLDOWN;
+    state.slideCancelJumpLock = SLIDE_CANCEL_JUMP_LOCK;
+
+    const r = PLAYER_RADIUS;
+    const blockedAbove = world.intersects(
+      state.pos.x - r + SKIN,
+      state.pos.y + state.height,
+      state.pos.z - r + SKIN,
+      state.pos.x + r - SKIN,
+      state.pos.y + PLAYER_HEIGHT_STAND,
+      state.pos.z + r - SKIN,
+    );
+
+    if (!blockedAbove) {
+      state.crouching = false;
+      state.slideCancelSprintGrace = SLIDE_CANCEL_SPRINT_GRACE;
+      state.sprinting = !input.adsHeld && (input.forward > 0.15 || wishLen > 0.1);
+      const slideSpeed = Math.hypot(state.vel.x, state.vel.z);
+      const dirX = wishLen > 0.1 ? wishX : state.slideDirX;
+      const dirZ = wishLen > 0.1 ? wishZ : state.slideDirZ;
+      const carrySpeed =
+        Math.min(
+          SLIDE_INITIAL_SPEED * 0.94,
+          Math.max(SPRINT_SPEED * 1.08, slideSpeed * 0.88),
+        ) * Math.min(1.12, input.moveSpeedMult);
+      state.vel.x = dirX * carrySpeed;
+      state.vel.z = dirZ * carrySpeed;
+      state.slideCancelBoostTimer = SLIDE_CANCEL_BOOST_DURATION;
+      state.justSlideCanceled = true;
+    } else {
+      state.crouching = true;
+      state.sprinting = false;
+      state.slideCancelSprintGrace = 0;
+    }
   }
 
   if (state.sliding) {
@@ -198,11 +264,15 @@ export function stepCharacterPhysics(
       state.sliding = false;
     }
   } else {
-    state.crouching = input.crouch;
+    if (input.adsHeld || input.forward <= 0.15) {
+      state.slideCancelSprintGrace = 0;
+    }
+    const effectiveCrouch = state.slideCancelSprintGrace > 0 ? false : input.crouch;
+    state.crouching = effectiveCrouch;
     state.sprinting =
       !state.crouching &&
       !input.adsHeld &&
-      input.sprint &&
+      (input.sprint || state.slideCancelSprintGrace > 0) &&
       input.forward > 0.15;
 
     let maxSpeed = WALK_SPEED * input.moveSpeedMult * stunMult;
@@ -210,11 +280,23 @@ export function stepCharacterPhysics(
     else if (state.sprinting) maxSpeed = SPRINT_SPEED * input.moveSpeedMult * stunMult;
     else if (input.adsHeld) maxSpeed *= 0.72;
 
+    if (state.slideCancelBoostTimer > 0 && state.grounded && wishLen > 0.05) {
+      const boostFraction = state.slideCancelBoostTimer / SLIDE_CANCEL_BOOST_DURATION;
+      const boostCap = SPRINT_SPEED * input.moveSpeedMult * (1 + 0.18 * boostFraction);
+      if (boostCap > maxSpeed) maxSpeed = boostCap;
+    }
+
     const targetVx = wishX * maxSpeed;
     const targetVz = wishZ * maxSpeed;
 
     if (state.grounded) {
-      const accel = wishLen > 0.05 ? 18.0 : 14.5;
+      const curSpd = Math.hypot(state.vel.x, state.vel.z);
+      const accel =
+        state.slideCancelBoostTimer > 0 && curSpd > maxSpeed
+          ? 8.5
+          : wishLen > 0.05
+            ? 18.0
+            : 14.5;
       const t = Math.min(1, accel * dt);
       state.vel.x += (targetVx - state.vel.x) * t;
       state.vel.z += (targetVz - state.vel.z) * t;
@@ -240,15 +322,17 @@ export function stepCharacterPhysics(
     );
     if (blockedAbove) {
       state.crouching = true;
+      state.sprinting = false;
       targetH = PLAYER_HEIGHT_CROUCH;
       targetEye = EYE_HEIGHT_CROUCH;
     }
   }
-  state.height += (targetH - state.height) * Math.min(1, dt * 16);
-  state.eyeHeight += (targetEye - state.eyeHeight) * Math.min(1, dt * 16);
+  const heightRate = state.slideCancelBoostTimer > 0 ? 22 : 16;
+  state.height += (targetH - state.height) * Math.min(1, dt * heightRate);
+  state.eyeHeight += (targetEye - state.eyeHeight) * Math.min(1, dt * heightRate);
 
-  // Jump (preserves Slide-Jump momentum carry).
-  if (state.jumpBufferTimer > 0 && state.coyoteTimer > 0) {
+  // Jump (preserves horizontal momentum on airborne jump; blocked briefly after Slide Cancel).
+  if (state.jumpBufferTimer > 0 && state.coyoteTimer > 0 && state.slideCancelJumpLock <= 0) {
     state.vel.y = JUMP_VELOCITY;
     state.grounded = false;
     state.coyoteTimer = 0;

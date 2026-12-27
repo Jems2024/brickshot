@@ -23,6 +23,7 @@ export interface GameEvents {
   brickBounce: { intensity: number };
   playerDamage: { amount: number; fromPos: Vec3 };
   footstep: { sprint: boolean; slide: boolean };
+  slideCancel: { speed: number };
   matchEnd: { winnerTeam: TeamId | 'draw'; playerWon: boolean };
 }
 

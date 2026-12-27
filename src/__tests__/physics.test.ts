@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   createCharacterState,
   EYE_HEIGHT_STAND,
+  SLIDE_CANCEL_COOLDOWN,
   SLIDE_INITIAL_SPEED,
+  SPRINT_SPEED,
   stepCharacterPhysics,
 } from '../physics/CharacterPhysics.ts';
 import { WorldCollider } from '../physics/WorldCollider.ts';
@@ -76,7 +78,7 @@ describe('Character Physics & World Collider', () => {
     expect(hitAfter).toBeNull();
   });
 
-  it('preserves momentum on Slide-Jump and auto-mantles ledges up to 1.48m', () => {
+  it('cancels slide on jump into instant sprint with momentum carry, jump lock, cooldown, and safe ledge mantle', () => {
     const world = new WorldCollider();
     const state = createCharacterState({ x: 0, y: 0, z: 0 }, 0);
 
@@ -97,7 +99,51 @@ describe('Character Physics & World Collider', () => {
     );
     expect(state.sliding).toBe(true);
 
-    // Slide-Jump should preserve high horizontal boost!
+    // Jump during slide -> Slide Cancel! Stays grounded, restores sprint immediately & carries momentum.
+    stepCharacterPhysics(
+      state,
+      { forward: 1, right: 0, jump: true, sprint: true, crouch: false, moveSpeedMult: 1, adsHeld: false },
+      world,
+      1 / 60,
+    );
+    expect(state.justSlideCanceled).toBe(true);
+    expect(state.sliding).toBe(false);
+    expect(state.crouching).toBe(false);
+    expect(state.sprinting).toBe(true);
+    expect(state.grounded).toBe(true);
+    expect(Math.hypot(state.vel.x, state.vel.z)).toBeGreaterThan(SPRINT_SPEED);
+    expect(state.slideCooldownTimer).toBeCloseTo(SLIDE_CANCEL_COOLDOWN, 2);
+
+    // Holding jump for 5 ticks must NOT accidentally launch an airborne hop.
+    for (let i = 0; i < 5; i++) {
+      stepCharacterPhysics(
+        state,
+        { forward: 1, right: 0, jump: true, sprint: true, crouch: false, moveSpeedMult: 1, adsHeld: false },
+        world,
+        1 / 60,
+      );
+      expect(state.grounded).toBe(true);
+    }
+
+    // Immediate crouch during cooldown cannot re-initiate slide spam.
+    stepCharacterPhysics(
+      state,
+      { forward: 1, right: 0, jump: false, sprint: true, crouch: true, moveSpeedMult: 1, adsHeld: false },
+      world,
+      1 / 60,
+    );
+    expect(state.sliding).toBe(false);
+
+    // After cooldown & jump lock expire, a fresh jump launches cleanly while keeping high speed.
+    for (let i = 0; i < 36; i++) {
+      stepCharacterPhysics(
+        state,
+        { forward: 1, right: 0, jump: false, sprint: true, crouch: false, moveSpeedMult: 1, adsHeld: false },
+        world,
+        1 / 60,
+      );
+    }
+    expect(state.slideCooldownTimer).toBe(0);
     stepCharacterPhysics(
       state,
       { forward: 1, right: 0, jump: true, sprint: true, crouch: false, moveSpeedMult: 1, adsHeld: false },
@@ -105,7 +151,24 @@ describe('Character Physics & World Collider', () => {
       1 / 60,
     );
     expect(state.grounded).toBe(false);
-    expect(Math.hypot(state.vel.x, state.vel.z)).toBeGreaterThan(10.0);
+    expect(Math.hypot(state.vel.x, state.vel.z)).toBeGreaterThan(SPRINT_SPEED * 0.9);
+
+    // Wait on ground and confirm sliding works again after cooldown.
+    for (let i = 0; i < 50; i++) {
+      stepCharacterPhysics(
+        state,
+        { forward: 1, right: 0, jump: false, sprint: true, crouch: false, moveSpeedMult: 1, adsHeld: false },
+        world,
+        1 / 60,
+      );
+    }
+    stepCharacterPhysics(
+      state,
+      { forward: 1, right: 0, jump: false, sprint: true, crouch: true, moveSpeedMult: 1, adsHeld: false },
+      world,
+      1 / 60,
+    );
+    expect(state.sliding).toBe(true);
 
     // Contextual safe jump-mantle onto a 1.15m crate (requires jump and completes cleanly on top).
     const crateWorld = new WorldCollider();
@@ -130,6 +193,30 @@ describe('Character Physics & World Collider', () => {
     expect(climber.mantling).toBe(false);
     expect(climber.pos.y).toBeGreaterThanOrEqual(1.14);
     expect(climber.grounded).toBe(true);
+  });
+
+  it('slide-cancels safely into crouch under low ceilings without standing into the block', () => {
+    const world = new WorldCollider();
+    world.addStaticBox({ minX: -4, minY: 1.38, minZ: -4, maxX: 4, maxY: 2.2, maxZ: 4 });
+    const state = createCharacterState({ x: 0, y: 0, z: 0 }, 0);
+    state.grounded = true;
+    state.sliding = true;
+    state.slideTimer = 0.5;
+    state.crouching = true;
+    state.height = 1.12;
+    state.eyeHeight = 0.88;
+    state.vel.z = -11.5;
+
+    stepCharacterPhysics(
+      state,
+      { forward: 1, right: 0, jump: true, sprint: true, crouch: false, moveSpeedMult: 1, adsHeld: false },
+      world,
+      1 / 60,
+    );
+    expect(state.sliding).toBe(false);
+    expect(state.crouching).toBe(true);
+    expect(state.sprinting).toBe(false);
+    expect(state.height).toBeLessThanOrEqual(1.17);
   });
 
   it('depenetrates embedded players cleanly via MTV without getting stuck', () => {

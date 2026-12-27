@@ -59,6 +59,12 @@ export class ClientPrediction {
       localState.vel.z = 0;
       localState.mantleTimer = 0;
       localState.mantling = false;
+      localState.slideCooldownTimer = 0;
+      localState.slideCancelBoostTimer = 0;
+      localState.slideCancelJumpLock = 0;
+      localState.slideCancelSprintGrace = 0;
+      localState.prevJumpInput = false;
+      localState.justSlideCanceled = false;
       if (visualErrorOut) {
         visualErrorOut.x = 0;
         visualErrorOut.y = 0;
@@ -84,6 +90,12 @@ export class ClientPrediction {
       height: auth.height,
       crouching: localState.crouching,
       slideTimer: localState.slideTimer,
+      slideCooldownTimer: localState.slideCooldownTimer,
+      slideCancelBoostTimer: localState.slideCancelBoostTimer,
+      slideCancelJumpLock: localState.slideCancelJumpLock,
+      slideCancelSprintGrace: localState.slideCancelSprintGrace,
+      prevJumpInput: localState.prevJumpInput,
+      justSlideCanceled: false,
       slideDirX: localState.slideDirX,
       slideDirZ: localState.slideDirZ,
       coyoteTimer: localState.coyoteTimer,

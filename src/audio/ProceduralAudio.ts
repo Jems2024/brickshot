@@ -71,6 +71,7 @@ export class ProceduralAudio {
       if (slide) this.playSlideWhoosh();
       else this.playPlasticClack(sprint ? 0.14 : 0.08, sprint ? 360 : 280);
     });
+    bus.on('slideCancel', () => this.playSlideCancel());
   }
 
   private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -337,5 +338,39 @@ export class ProceduralAudio {
     src.connect(filter).connect(g).connect(this.masterGain);
     src.start(t);
     src.stop(t + 0.28);
+  }
+
+  private playSlideCancel(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime;
+
+    // Upward air/cloth snap cutting the slide momentum.
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(320, t);
+    filter.frequency.exponentialRampToValueAtTime(1450, t + 0.11);
+    filter.Q.value = 1.6;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.16, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+    src.connect(filter).connect(ng).connect(this.masterGain);
+    src.start(t);
+    src.stop(t + 0.13);
+
+    // Grounded sprint-plant thump.
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(210, t);
+    osc.frequency.exponentialRampToValueAtTime(95, t + 0.065);
+    const og = this.ctx.createGain();
+    og.gain.setValueAtTime(0.14, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
+    osc.connect(og).connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.08);
+
+    this.playPlasticClackAt(0.18, 540, 0.02);
   }
 }

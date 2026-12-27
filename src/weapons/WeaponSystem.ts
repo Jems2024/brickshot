@@ -306,6 +306,10 @@ export class WeaponSystem {
     this.animator.addLandingDip(speed);
   }
 
+  addSlideCancelPop(): void {
+    this.animator.addSlideCancelPop();
+  }
+
   startInspect(): void {
     if (this.reload.phase !== 'idle') return;
     this.inspectActive = true;

@@ -126,6 +126,13 @@ export class SpringAnimator {
     this.kickRotSpring.vel.x -= Math.min(1.6, strength * 0.36);
   }
 
+  addSlideCancelPop(): void {
+    this.kickPosSpring.vel.y += 0.24;
+    this.kickPosSpring.vel.z -= 0.18;
+    this.kickRotSpring.vel.x -= 0.42;
+    this.kickRotSpring.vel.z -= 0.55;
+  }
+
   addEvoPunch(): void {
     this.kickPosSpring.vel.y += 1.1;
     this.kickPosSpring.vel.z -= 0.7;

@@ -61,6 +61,7 @@ type GamePhase = 'menu' | 'playing' | 'paused' | 'ended';
 const FIXED_DT = 1 / 60;
 const BASE_FOV = 78;
 const SPRINT_FOV = 85;
+const SLIDE_FOV = 88;
 const VM_HIP_FOV = 58;
 
 interface WorldDamagePopup {
@@ -158,6 +159,9 @@ export class GameEngine {
   private evoBannerText = '';
   private stepDistAccum = 0;
   private wasSliding = false;
+  private slideCameraRoll = 0;
+  private slideCancelFovBoost = 0;
+  private slideCancelPitchKick = 0;
   private fpsSmoothed = 60;
   private dmgPopups: WorldDamagePopup[] = [];
   private nextDmgId = 1;
@@ -550,6 +554,9 @@ export class GameEngine {
         this.pendingSendCmds.length = 0;
         this.recentSentCmds.length = 0;
         this.visualCorrectionOffset = { x: 0, y: 0, z: 0 };
+        this.slideCameraRoll = 0;
+        this.slideCancelFovBoost = 0;
+        this.slideCancelPitchKick = 0;
         this.recoil.reset();
         this.weapons.resetForNewMatch(pkt.loadout);
         this.dmgPopups.length = 0;
@@ -768,6 +775,9 @@ export class GameEngine {
     this.damageFlash = 0;
     this.killBannerTimer = 0;
     this.evoBannerTimer = 0;
+    this.slideCameraRoll = 0;
+    this.slideCancelFovBoost = 0;
+    this.slideCancelPitchKick = 0;
     this.autoFireLockAccum = 0;
     this.autoFireHoldTimer = 0;
     this.autoFireLocked = false;
@@ -789,6 +799,9 @@ export class GameEngine {
     this.autoFireLockAccum = 0;
     this.autoFireHoldTimer = 0;
     this.autoFireLocked = false;
+    this.slideCameraRoll = 0;
+    this.slideCancelFovBoost = 0;
+    this.slideCancelPitchKick = 0;
     this.mobileControls?.setVisible(false);
     this.hud.setVisible(false);
     this.weapons.viewModelRoot.visible = false;
@@ -809,6 +822,9 @@ export class GameEngine {
     this.autoFireLockAccum = 0;
     this.autoFireHoldTimer = 0;
     this.autoFireLocked = false;
+    this.slideCameraRoll = 0;
+    this.slideCancelFovBoost = 0;
+    this.slideCancelPitchKick = 0;
     this.mobileControls?.setVisible(false);
     this.menu.showPauseMenu(this.isOnline ? this.roomCode : null);
   }
@@ -831,6 +847,9 @@ export class GameEngine {
     this.autoFireLockAccum = 0;
     this.autoFireHoldTimer = 0;
     this.autoFireLocked = false;
+    this.slideCameraRoll = 0;
+    this.slideCancelFovBoost = 0;
+    this.slideCancelPitchKick = 0;
     this.mobileControls?.setVisible(false);
     this.hud.setVisible(false);
     this.weapons.viewModelRoot.visible = false;
@@ -947,11 +966,13 @@ export class GameEngine {
       const ry = this.prevPlayerPos.y + (p.state.pos.y - this.prevPlayerPos.y) * alpha + this.visualCorrectionOffset.y;
       const rz = this.prevPlayerPos.z + (p.state.pos.z - this.prevPlayerPos.z) * alpha + this.visualCorrectionOffset.z;
       const rEye = this.prevEyeHeight + (p.state.eyeHeight - this.prevEyeHeight) * alpha + p.state.stepVisualOffset;
+      const targetRoll = p.state.sliding ? 0.052 : 0;
+      this.slideCameraRoll += (targetRoll - this.slideCameraRoll) * (1 - Math.exp(-rawDt * 14));
       this.camera.position.set(rx, ry + rEye, rz);
       this.camera.rotation.order = 'YXZ';
       this.camera.rotation.y = p.state.yaw;
-      this.camera.rotation.x = p.state.pitch;
-      this.camera.rotation.z = (p.state.sliding ? 0.045 : 0) + this.recoil.cameraRoll;
+      this.camera.rotation.x = p.state.pitch + this.slideCancelPitchKick;
+      this.camera.rotation.z = this.slideCameraRoll + this.recoil.cameraRoll;
 
       this.hud.update(this.buildHudState());
     } else if (this.phase === 'menu' || this.phase === 'ended') {
@@ -1074,6 +1095,18 @@ export class GameEngine {
         }
       }
 
+      if (p.state.justSlideCanceled) {
+        this.slideCancelFovBoost = 4.5;
+        this.slideCancelPitchKick = 0.022;
+        this.slideCameraRoll -= 0.032;
+        this.weapons.addSlideCancelPop();
+        this.bus.emit('slideCancel', { speed: Math.hypot(p.state.vel.x, p.state.vel.z) });
+      }
+      this.slideCancelFovBoost *= Math.exp(-dt * 7.5);
+      if (this.slideCancelFovBoost < 0.02) this.slideCancelFovBoost = 0;
+      this.slideCancelPitchKick *= Math.exp(-dt * 12);
+      if (Math.abs(this.slideCancelPitchKick) < 1e-4) this.slideCancelPitchKick = 0;
+
       if (p.state.lastLandingSpeed > 3.5) {
         this.weapons.addLandingDip(p.state.lastLandingSpeed);
         this.bus.emit('footstep', { sprint: true, slide: false });
@@ -1097,12 +1130,12 @@ export class GameEngine {
       this.entities.updatePlayerVitals(dt, this.world);
     }
 
-    // Sync camera to player eye + tactile recoil roll punch.
+    // Sync camera to player eye + smooth slide roll & tactile recoil roll punch.
     this.camera.position.set(p.state.pos.x, p.state.pos.y + p.state.eyeHeight, p.state.pos.z);
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.y = p.state.yaw;
-    this.camera.rotation.x = p.state.pitch;
-    this.camera.rotation.z = (p.state.sliding ? 0.045 : 0) + this.recoil.cameraRoll;
+    this.camera.rotation.x = p.state.pitch + this.slideCancelPitchKick;
+    this.camera.rotation.z = this.slideCameraRoll + this.recoil.cameraRoll;
 
     // Mobile auto-fire: wall-occluded raycast + ergonomic touch cone hysteresis.
     if (this.input.isTouchAutoFireEnabled() && p.alive) {
@@ -1145,13 +1178,14 @@ export class GameEngine {
 
     const adsBlend = this.weapons.getAdsBlend();
     const wStats = WEAPON_STATS[this.weapons.getActiveId()];
+    const hipFov = p.state.sliding ? SLIDE_FOV : p.state.sprinting ? SPRINT_FOV : BASE_FOV;
     const targetFov = THREE.MathUtils.lerp(
-      p.state.sprinting || p.state.sliding ? SPRINT_FOV : BASE_FOV,
+      hipFov + this.slideCancelFovBoost,
       wStats.adsWorldFov,
       adsBlend,
     );
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 14));
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 15));
       this.camera.updateProjectionMatrix();
     }
     const targetVmFov = THREE.MathUtils.lerp(VM_HIP_FOV, wStats.adsVmFov, adsBlend);
