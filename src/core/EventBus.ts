@@ -24,6 +24,7 @@ export interface GameEvents {
   playerDamage: { amount: number; fromPos: Vec3 };
   footstep: { sprint: boolean; slide: boolean };
   slideCancel: { speed: number };
+  adsChange: { active: boolean; weaponId: WeaponId };
   matchEnd: { winnerTeam: TeamId | 'draw'; playerWon: boolean };
 }
 

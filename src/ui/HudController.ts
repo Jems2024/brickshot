@@ -56,6 +56,8 @@ export class HudController {
   private lastFeedKey = '';
   private lastSlotsKey = '';
   private lastBoardKey = '';
+  private lastHitmarkerTimer = 0;
+  private hitmarkerPeakDuration = 0.17;
 
   constructor(
     root: HTMLElement,
@@ -343,9 +345,26 @@ export class HudController {
     this.els.sniperScope.classList.toggle('visible', s.sniperScopeActive);
     this.els.sniperScope.classList.toggle('scope-olive', s.sniperScopeTint === 'olive');
     this.els.sniperScope.classList.toggle('scope-gray', s.sniperScopeTint !== 'olive');
-    this.els.hitmarker.classList.toggle('visible', s.hitmarkerTimer > 0);
+    const hmActive = s.hitmarkerTimer > 0;
+    this.els.hitmarker.classList.toggle('visible', hmActive);
     this.els.hitmarker.classList.toggle('head', s.hitmarkerKind === 'head');
     this.els.hitmarker.classList.toggle('kill', s.hitmarkerKind === 'kill');
+    if (hmActive) {
+      if (s.hitmarkerTimer > this.lastHitmarkerTimer + 0.01) {
+        this.hitmarkerPeakDuration = Math.max(0.14, s.hitmarkerTimer);
+      }
+      const p = 1 - Math.min(1, s.hitmarkerTimer / this.hitmarkerPeakDuration);
+      const easeOut = 1 - Math.pow(1 - p, 3);
+      const peakScale = s.hitmarkerKind === 'kill' ? 1.34 : s.hitmarkerKind === 'head' ? 1.22 : 1.12;
+      const scale = peakScale + (0.94 - peakScale) * easeOut;
+      const opacity = p > 0.55 ? (1 - p) / 0.45 : 1;
+      this.els.hitmarker.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
+      this.els.hitmarker.style.opacity = opacity.toFixed(2);
+    } else {
+      this.els.hitmarker.style.opacity = '0';
+      this.hitmarkerPeakDuration = 0.17;
+    }
+    this.lastHitmarkerTimer = s.hitmarkerTimer;
 
     // Floating Damage Numbers (pooled DOM nodes updated via transform/textContent).
     const vw = window.innerWidth;

@@ -72,6 +72,7 @@ export class ProceduralAudio {
       else this.playPlasticClack(sprint ? 0.14 : 0.08, sprint ? 360 : 280);
     });
     bus.on('slideCancel', () => this.playSlideCancel());
+    bus.on('adsChange', ({ active }) => this.playAdsTransition(active));
   }
 
   private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -234,29 +235,104 @@ export class ProceduralAudio {
   private playHitmarker(headshot: boolean, kill: boolean): void {
     if (!this.ctx || !this.masterGain) return;
     const t = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    osc.type = headshot ? 'sine' : 'triangle';
-    osc.frequency.setValueAtTime(headshot ? 1950 : 1280, t);
-    osc.frequency.exponentialRampToValueAtTime(headshot ? 2450 : 720, t + 0.055);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(headshot ? 0.28 : 0.2, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
-    osc.connect(g).connect(this.masterGain);
-    osc.start(t);
-    osc.stop(t + 0.07);
+
+    if (this.noiseBuffer) {
+      const tick = this.ctx.createBufferSource();
+      tick.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = headshot ? 3800 : 2400;
+      bp.Q.value = headshot ? 2.8 : 2.0;
+      const tg = this.ctx.createGain();
+      tg.gain.setValueAtTime(headshot ? 0.2 : 0.16, t);
+      tg.gain.exponentialRampToValueAtTime(0.001, t + 0.032);
+      tick.connect(bp).connect(tg).connect(this.masterGain);
+      tick.start(t);
+      tick.stop(t + 0.038);
+    }
+
+    if (headshot) {
+      // Bright metallic-polymer double harmonic ping.
+      [1980, 2970].forEach((freq, idx) => {
+        const osc = this.ctx!.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.12, t + 0.085);
+        const g = this.ctx!.createGain();
+        g.gain.setValueAtTime(idx === 0 ? 0.22 : 0.13, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+        osc.connect(g).connect(this.masterGain!);
+        osc.start(t);
+        osc.stop(t + 0.1);
+      });
+    } else {
+      // Punchy tactile body snap.
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(980, t);
+      osc.frequency.exponentialRampToValueAtTime(420, t + 0.048);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.2, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.06);
+    }
 
     if (kill) {
-      const kOsc = this.ctx.createOscillator();
-      kOsc.type = 'sine';
-      kOsc.frequency.setValueAtTime(523, t + 0.03);
-      kOsc.frequency.exponentialRampToValueAtTime(1046, t + 0.14);
-      const kg = this.ctx.createGain();
-      kg.gain.setValueAtTime(0.24, t + 0.03);
-      kg.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
-      kOsc.connect(kg).connect(this.masterGain);
-      kOsc.start(t + 0.03);
-      kOsc.stop(t + 0.2);
+      // Low sub-punch.
+      const sub = this.ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(155, t);
+      sub.frequency.exponentialRampToValueAtTime(58, t + 0.11);
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime(0.28, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      sub.connect(sg).connect(this.masterGain);
+      sub.start(t);
+      sub.stop(t + 0.13);
+
+      // Two-step ascending kill confirmation chime.
+      const k1 = this.ctx.createOscillator();
+      k1.type = 'sine';
+      k1.frequency.setValueAtTime(587, t + 0.025);
+      k1.frequency.exponentialRampToValueAtTime(880, t + 0.11);
+      const kg1 = this.ctx.createGain();
+      kg1.gain.setValueAtTime(0.2, t + 0.025);
+      kg1.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+      k1.connect(kg1).connect(this.masterGain);
+      k1.start(t + 0.025);
+      k1.stop(t + 0.16);
+
+      const k2 = this.ctx.createOscillator();
+      k2.type = 'triangle';
+      k2.frequency.setValueAtTime(1174, t + 0.065);
+      const kg2 = this.ctx.createGain();
+      kg2.gain.setValueAtTime(0.14, t + 0.065);
+      kg2.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      k2.connect(kg2).connect(this.masterGain);
+      k2.start(t + 0.065);
+      k2.stop(t + 0.23);
     }
+  }
+
+  private playAdsTransition(entering: boolean): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime;
+    const dur = entering ? 0.06 : 0.05;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(entering ? 650 : 950, t);
+    filter.frequency.exponentialRampToValueAtTime(entering ? 1100 : 520, t + dur);
+    filter.Q.value = 1.8;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(entering ? 0.042 : 0.03, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.008);
+    src.connect(filter).connect(g).connect(this.masterGain);
+    src.start(t);
+    src.stop(t + dur + 0.012);
   }
 
   private playArmorCrack(): void {

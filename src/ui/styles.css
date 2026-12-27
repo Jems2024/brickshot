@@ -347,7 +347,7 @@ body,
 }
 
 .hud-hitmarker.head .hm-seg { background: var(--amber-bright); }
-.hud-hitmarker.kill .hm-seg { background: #d45d56; width: 10px; }
+.hud-hitmarker.kill .hm-seg { background: #d45d56; width: 10px; height: 2px; }
 
 .hm-tl { top: 4.5px; left: 2px; transform: rotate(45deg); }
 .hm-tr { top: 4.5px; right: 2px; transform: rotate(-45deg); }
@@ -1889,15 +1889,19 @@ body,
   position: fixed;
   inset: 0;
   pointer-events: none;
-  display: none;
+  display: flex;
+  opacity: 0;
+  visibility: hidden;
   align-items: center;
   justify-content: center;
   background: radial-gradient(circle at center, transparent 22%, rgba(10, 13, 18, 0.86) 54%, rgba(8, 10, 14, 0.96) 100%);
+  transition: opacity 0.09s ease, visibility 0.09s ease;
   z-index: 8;
 }
 
 .hud-sniper-scope.visible {
-  display: flex;
+  opacity: 1;
+  visibility: visible;
 }
 
 .scope-frame {

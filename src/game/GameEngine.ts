@@ -7,6 +7,7 @@ import { ProceduralAudio } from '../audio/ProceduralAudio.ts';
 import { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
+import { CameraShake } from '../core/CameraShake.ts';
 import { EventBus } from '../core/EventBus.ts';
 import { InputManager } from '../core/InputManager.ts';
 import { isTouchDevice } from '../core/isMobile.ts';
@@ -106,6 +107,7 @@ export class GameEngine {
   private isTouch = false;
   private isMobileRenderer = false;
   private recoil = new RecoilController();
+  private shake = new CameraShake();
 
   // Phase 2 Multiplayer State
   private net = new NetworkClient();
@@ -426,8 +428,10 @@ export class GameEngine {
     this.audio.attachBus(this.bus);
 
     this.bus.on('hit', ({ headshot, kill, cracked, amount, point }) => {
-      this.hitmarkerTimer = kill ? 0.34 : 0.16;
+      this.hitmarkerTimer = kill ? 0.36 : headshot ? 0.24 : 0.17;
       this.hitmarkerKind = kill ? 'kill' : headshot ? 'head' : 'body';
+      if (kill) this.shake.addTrauma(0.12);
+      else if (headshot) this.shake.addTrauma(0.08);
       if (point && amount && amount > 0) {
         this.spawnDamageNumber(point, amount, headshot, Boolean(cracked), kill);
       }
@@ -455,6 +459,7 @@ export class GameEngine {
 
     this.bus.on('playerDamage', ({ amount, fromPos }) => {
       this.damageFlash = Math.min(0.9, this.damageFlash + amount / 55);
+      this.shake.addTrauma(Math.min(0.46, 0.18 + amount / 110));
       const dx = fromPos.x - this.entities.player.state.pos.x;
       const dz = fromPos.z - this.entities.player.state.pos.z;
       this.damageAngleRad = Math.atan2(dx, dz);
@@ -558,6 +563,7 @@ export class GameEngine {
         this.slideCancelFovBoost = 0;
         this.slideCancelPitchKick = 0;
         this.recoil.reset();
+        this.shake.reset();
         this.weapons.resetForNewMatch(pkt.loadout);
         this.dmgPopups.length = 0;
         this.netKillFeed.length = 0;
@@ -760,6 +766,7 @@ export class GameEngine {
     this.debris.clear();
     this.vfx.clear();
     this.recoil.reset();
+    this.shake.reset();
     this.weapons.resetForNewMatch(cfg.loadout);
     this.entities.setupMatch(cfg.mode, cfg.difficulty, cfg.playerTeam, this.world);
     if (new URLSearchParams(window.location.search).get('corner') === '1') {
@@ -802,6 +809,7 @@ export class GameEngine {
     this.slideCameraRoll = 0;
     this.slideCancelFovBoost = 0;
     this.slideCancelPitchKick = 0;
+    this.shake.reset();
     this.mobileControls?.setVisible(false);
     this.hud.setVisible(false);
     this.weapons.viewModelRoot.visible = false;
@@ -825,6 +833,7 @@ export class GameEngine {
     this.slideCameraRoll = 0;
     this.slideCancelFovBoost = 0;
     this.slideCancelPitchKick = 0;
+    this.shake.reset();
     this.mobileControls?.setVisible(false);
     this.menu.showPauseMenu(this.isOnline ? this.roomCode : null);
   }
@@ -850,6 +859,7 @@ export class GameEngine {
     this.slideCameraRoll = 0;
     this.slideCancelFovBoost = 0;
     this.slideCancelPitchKick = 0;
+    this.shake.reset();
     this.mobileControls?.setVisible(false);
     this.hud.setVisible(false);
     this.weapons.viewModelRoot.visible = false;
@@ -968,11 +978,40 @@ export class GameEngine {
       const rEye = this.prevEyeHeight + (p.state.eyeHeight - this.prevEyeHeight) * alpha + p.state.stepVisualOffset;
       const targetRoll = p.state.sliding ? 0.052 : 0;
       this.slideCameraRoll += (targetRoll - this.slideCameraRoll) * (1 - Math.exp(-rawDt * 14));
+
+      // Render-rate smooth ADS/sprint/slide FOV + uniform FOV-proportional aim sensitivity.
+      const adsBlendNow = this.weapons.getAdsBlend();
+      const wStatsNow = WEAPON_STATS[this.weapons.getActiveId()];
+      const hipFovNow = p.state.sliding ? SLIDE_FOV : p.state.sprinting ? SPRINT_FOV : BASE_FOV;
+      const targetWorldFov = THREE.MathUtils.lerp(
+        hipFovNow + this.slideCancelFovBoost,
+        wStatsNow.adsWorldFov,
+        adsBlendNow,
+      );
+      const fovLerp = 1 - Math.exp(-rawDt * 18);
+      if (Math.abs(this.camera.fov - targetWorldFov) > 0.03) {
+        this.camera.fov += (targetWorldFov - this.camera.fov) * fovLerp;
+        this.camera.updateProjectionMatrix();
+      }
+      const targetVmFovNow = THREE.MathUtils.lerp(VM_HIP_FOV, wStatsNow.adsVmFov, adsBlendNow);
+      if (Math.abs(this.vmCamera.fov - targetVmFovNow) > 0.03) {
+        this.vmCamera.fov += (targetVmFovNow - this.vmCamera.fov) * fovLerp;
+        this.vmCamera.updateProjectionMatrix();
+      }
+      const baseTan = Math.tan(THREE.MathUtils.degToRad(BASE_FOV * 0.5));
+      const curTan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
+      this.input.setAdsSensitivityScale(THREE.MathUtils.clamp(curTan / baseTan, 0.3, 1.0));
+
+      this.shake.update(rawDt, adsBlendNow);
       this.camera.position.set(rx, ry + rEye, rz);
       this.camera.rotation.order = 'YXZ';
-      this.camera.rotation.y = p.state.yaw;
-      this.camera.rotation.x = p.state.pitch + this.slideCancelPitchKick;
-      this.camera.rotation.z = this.slideCameraRoll + this.recoil.cameraRoll;
+      this.camera.rotation.y = p.state.yaw + this.shake.yaw;
+      this.camera.rotation.x = THREE.MathUtils.clamp(
+        p.state.pitch + this.slideCancelPitchKick + this.shake.pitch,
+        -Math.PI * 0.49,
+        Math.PI * 0.49,
+      );
+      this.camera.rotation.z = this.slideCameraRoll + this.recoil.cameraRoll + this.shake.roll;
 
       this.hud.update(this.buildHudState());
     } else if (this.phase === 'menu' || this.phase === 'ended') {
@@ -1109,6 +1148,9 @@ export class GameEngine {
 
       if (p.state.lastLandingSpeed > 3.5) {
         this.weapons.addLandingDip(p.state.lastLandingSpeed);
+        if (p.state.lastLandingSpeed > 5.0) {
+          this.shake.addTrauma(Math.min(0.28, (p.state.lastLandingSpeed - 4.2) * 0.032));
+        }
         this.bus.emit('footstep', { sprint: true, slide: false });
       }
       if (p.state.sliding && !this.wasSliding) {
@@ -1177,22 +1219,6 @@ export class GameEngine {
     });
 
     const adsBlend = this.weapons.getAdsBlend();
-    const wStats = WEAPON_STATS[this.weapons.getActiveId()];
-    const hipFov = p.state.sliding ? SLIDE_FOV : p.state.sprinting ? SPRINT_FOV : BASE_FOV;
-    const targetFov = THREE.MathUtils.lerp(
-      hipFov + this.slideCancelFovBoost,
-      wStats.adsWorldFov,
-      adsBlend,
-    );
-    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 15));
-      this.camera.updateProjectionMatrix();
-    }
-    const targetVmFov = THREE.MathUtils.lerp(VM_HIP_FOV, wStats.adsVmFov, adsBlend);
-    if (Math.abs(this.vmCamera.fov - targetVmFov) > 0.05) {
-      this.vmCamera.fov = THREE.MathUtils.lerp(this.vmCamera.fov, targetVmFov, Math.min(1, dt * 16));
-      this.vmCamera.updateProjectionMatrix();
-    }
     this.weapons.viewModelRoot.visible = this.phase === 'playing' && !this.weapons.isSniperScopeActive();
 
     const eject = this.weapons.consumeEjectEvent();
@@ -1222,6 +1248,9 @@ export class GameEngine {
 
       const fireSeq = this.nextFireSeq++;
       const vfxProfile = getWeaponVfxProfile(fireRes.weaponId);
+      const fireTrauma =
+        vfxProfile.flashSize === 'heavy' ? 0.36 : vfxProfile.flashSize === 'standard' ? 0.2 : 0.13;
+      this.shake.addTrauma(fireTrauma);
       const scoped = this.weapons.isSniperScopeActive();
       const muzzleWorld = this.vmLocalToWorldAligned(fireRes.muzzleLocalVm, this.tmpMuzzleAligned);
       const eyeOrigin = this.tmpEye.copy(this.camera.position);

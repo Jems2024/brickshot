@@ -15,6 +15,7 @@ export class InputManager {
   private locked = false;
   private lastUnlockTime = 0;
   private sensitivity = 1.0;
+  private adsSensScale = 1.0;
   private activeWeaponGetter: () => WeaponId;
   private loadoutGetter: () => LoadoutPair;
   private lockListeners = new Set<(locked: boolean) => void>();
@@ -56,6 +57,10 @@ export class InputManager {
     this.sensitivity = Math.max(0.2, Math.min(3.5, value));
   }
 
+  setAdsSensitivityScale(scale: number): void {
+    this.adsSensScale = Math.max(0.25, Math.min(1.0, Number.isFinite(scale) ? scale : 1.0));
+  }
+
   setAllowPointerLock(allow: boolean): void {
     this.allowLock = allow;
     if (!allow && typeof document !== 'undefined' && document.pointerLockElement === this.canvas) {
@@ -88,7 +93,7 @@ export class InputManager {
   }
 
   addTouchLookDelta(dx: number, dy: number): void {
-    const scale = 0.0044 * this.sensitivity;
+    const scale = 0.0044 * this.sensitivity * this.adsSensScale;
     this.yawDelta -= dx * scale;
     this.pitchDelta -= dy * scale;
   }
@@ -231,6 +236,7 @@ export class InputManager {
     this.pendingInspect = false;
     this.pendingJump = false;
     this.pendingSwitch = null;
+    this.adsSensScale = 1.0;
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -265,7 +271,7 @@ export class InputManager {
 
   private onMouseMove = (e: MouseEvent): void => {
     if (!this.locked) return;
-    const scale = 0.0021 * this.sensitivity;
+    const scale = 0.0021 * this.sensitivity * this.adsSensScale;
     this.yawDelta -= e.movementX * scale;
     this.pitchDelta -= e.movementY * scale;
   };

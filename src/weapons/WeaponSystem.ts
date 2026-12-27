@@ -85,7 +85,9 @@ export class WeaponSystem {
   private cycleTimer = 0;
   private cycleDuration = 0;
   private switchDip = 0;
+  private adsProgress = 0;
   private adsBlend = 0;
+  private lastWantAds = false;
   private inspectActive = false;
   private inspectElapsed = 0;
   private lastFireHeld = false;
@@ -219,7 +221,9 @@ export class WeaponSystem {
     this.cycleDuration = 0;
     this.cycleShellEjected = false;
     this.pendingCycleShell = null;
+    this.adsProgress = 0;
     this.adsBlend = 0;
+    this.lastWantAds = false;
     this.inspectActive = false;
     this.switchDip = 0.6;
     this.reload = { phase: 'idle', elapsed: 0, duration: 1.55 };
@@ -271,6 +275,7 @@ export class WeaponSystem {
     this.cycleDuration = 0;
     this.cycleShellEjected = false;
     this.pendingCycleShell = null;
+    this.lastWantAds = false;
     this.inspectActive = false;
     this.reload.phase = 'idle';
     this.reload.elapsed = 0;
@@ -473,10 +478,15 @@ export class WeaponSystem {
 
     const boltEasingOut = base.cycleAction === 'bolt' && this.cycleTimer > 0.12;
     const wantAds = opts.alive && opts.adsHeld && this.reload.phase === 'idle' && !boltEasingOut;
+    if (wantAds !== this.lastWantAds) {
+      this.lastWantAds = wantAds;
+      this.bus.emit('adsChange', { active: wantAds, weaponId: this.activeId });
+    }
     const adsStep = dt / base.adsTimeSec;
-    this.adsBlend = wantAds
-      ? Math.min(1, this.adsBlend + adsStep)
-      : Math.max(0, this.adsBlend - adsStep * 1.2);
+    this.adsProgress = wantAds
+      ? Math.min(1, this.adsProgress + adsStep)
+      : Math.max(0, this.adsProgress - adsStep * 1.15);
+    this.adsBlend = this.adsProgress * this.adsProgress * (3 - 2 * this.adsProgress);
 
     let result: FireResult | null = null;
     if (
