@@ -6,6 +6,7 @@ export class HudController {
   private radarCtx!: CanvasRenderingContext2D | null;
   private onRelockClick: () => void;
   private onWeaponSelect?: (id: WeaponId) => void;
+  private onWeaponCycle?: () => void;
   private onPauseClick?: () => void;
   private touchMode = false;
 
@@ -61,12 +62,14 @@ export class HudController {
     onRelockClick: () => void,
     callbacks?: {
       onWeaponSelect?: (id: WeaponId) => void;
+      onWeaponCycle?: () => void;
       onPauseClick?: () => void;
     },
   ) {
     this.root = root;
     this.onRelockClick = onRelockClick;
     this.onWeaponSelect = callbacks?.onWeaponSelect;
+    this.onWeaponCycle = callbacks?.onWeaponCycle;
     this.onPauseClick = callbacks?.onPauseClick;
     this.renderShell();
   }
@@ -295,6 +298,13 @@ export class HudController {
       e.stopPropagation();
       this.onWeaponSelect?.(target.dataset.weaponId as WeaponId);
     });
+    const weaponPanel = this.root.querySelector('.weapon-panel');
+    weaponPanel?.addEventListener('pointerdown', (e) => {
+      if (!this.touchMode) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.onWeaponCycle?.();
+    });
     this.setVisible(false);
   }
 
@@ -438,8 +448,8 @@ export class HudController {
     this.els.ammoCur.classList.toggle('low', s.ammo <= Math.ceil(s.maxAmmo * 0.25));
     this.els.ammoMax.textContent = `/ ${s.maxAmmo}`;
 
-    // Weapon slots
-    const slotsKey = `${s.activeWeapon}|${s.slots.map((x) => `${x.id}:${x.ammo}`).join(',')}`;
+    // Weapon slots (rebuild only on active weapon or loadout change, never on ammo tick)
+    const slotsKey = `${s.activeWeapon}|${s.slots.map((x) => `${x.id}:${x.slot}`).join(',')}`;
     if (slotsKey !== this.lastSlotsKey) {
       this.lastSlotsKey = slotsKey;
       this.els.slots.innerHTML = s.slots

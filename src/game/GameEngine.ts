@@ -214,6 +214,16 @@ export class GameEngine {
         onWeaponSelect: (id) => {
           this.audio.unlock();
           this.input.triggerWeaponSwitch(id);
+          this.input.setTouchAds(false);
+          this.mobileControls?.syncAdsState(false);
+        },
+        onWeaponCycle: () => {
+          this.audio.unlock();
+          const pair = this.weapons.getLoadout();
+          const next = this.weapons.getActiveId() === pair[0] ? pair[1] : pair[0];
+          this.input.triggerWeaponSwitch(next);
+          this.input.setTouchAds(false);
+          this.mobileControls?.syncAdsState(false);
         },
         onPauseClick: () => {
           this.pauseMatch();

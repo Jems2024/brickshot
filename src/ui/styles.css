@@ -47,7 +47,7 @@ body,
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 10;
+  z-index: 20;
 }
 
 #hud-root.hidden {
@@ -1094,7 +1094,7 @@ body,
 #mobile-controls-root {
   position: fixed;
   inset: 0;
-  z-index: 15;
+  z-index: 12;
   pointer-events: none;
   touch-action: none;
 }
@@ -1597,6 +1597,15 @@ body,
   min-width: 72px;
   padding: 3px 8px;
   text-align: center;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+#hud-root.touch-mode .w-slot {
+  min-height: 36px;
+  padding: 6px 11px;
+  touch-action: manipulation;
 }
 
 #hud-root.touch-mode .weapon-name-row {
