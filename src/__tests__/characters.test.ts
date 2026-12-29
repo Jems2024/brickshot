@@ -331,7 +331,7 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
     expect(bodyHit.headshot).toBe(false);
   });
 
-  it('ships valid red & blue Meshy+Mixamo GLBs with 34 joints and 11 animations', () => {
+  it('ships valid red & blue Meshy+Mixamo GLBs with 34 joints and 15 animations', () => {
     const expectedClips = [
       'idle',
       'walk',
@@ -344,6 +344,10 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
       'strafe_left',
       'death',
       'slide',
+      'crouch_idle',
+      'crouch_walk',
+      'crouch_to_stand',
+      'stand_to_crouch',
     ];
     for (const file of ['soldier_red.glb', 'soldier_blue.glb']) {
       const fullPath = path.resolve(process.cwd(), 'public/assets/characters/meshy', file);
@@ -397,6 +401,10 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
         'strafe_right',
         'slide',
         'death',
+        'crouch_idle',
+        'crouch_walk',
+        'crouch_to_stand',
+        'stand_to_crouch',
       ].map(
         (name) =>
           new THREE.AnimationClip(name, 0.6, [
@@ -442,6 +450,15 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
 
     trooper.updateVisual(0.02, pos, 0, 9.0, { grounded: true, sliding: true });
     expect(trooper.getActiveClipName()).toBe('slide');
+
+    trooper.updateVisual(0.02, pos, 0, 0, { grounded: true, crouching: true });
+    expect(trooper.getActiveClipName()).toBe('crouch_idle');
+
+    trooper.updateVisual(0.02, pos, 0, 2.8, { grounded: true, crouching: true, localFwd: 2.8, localRight: 0 });
+    expect(trooper.getActiveClipName()).toBe('crouch_walk');
+
+    trooper.updateVisual(0.02, pos, 0, 0, { grounded: true, crouching: false });
+    expect(trooper.getActiveClipName()).toBe('idle');
 
     trooper.updateVisual(0.02, pos, 0, 3.0, { grounded: false, velY: 4.0 });
     expect(trooper.getActiveClipName()).toBe('jump');

@@ -3553,6 +3553,566 @@ body,
   margin-top: 6px;
 }
 
+/* ==================== MATCH SUMMARY MODAL (VICTORIA / DERROTA / EMPATE) ==================== */
+.ms-scrim {
+  background: rgba(6, 10, 17, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  padding: 20px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.ms-scrim-tag {
+  position: fixed;
+  top: max(18px, env(safe-area-inset-top, 18px));
+  left: max(22px, env(safe-area-inset-left, 22px));
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  color: rgba(215, 228, 240, 0.72);
+  text-transform: uppercase;
+  pointer-events: none;
+  z-index: 52;
+}
+
+.ms-card {
+  --ms-accent: #00f0ff;
+  --ms-accent-rgb: 0, 240, 255;
+  --ms-accent-text: #06131a;
+  --ms-title-tint: #dffbff;
+  position: relative;
+  max-width: 780px;
+  width: 92%;
+  padding: 26px 32px 24px;
+  border-radius: 14px;
+  background:
+    radial-gradient(65% 42% at 50% 0%, rgba(var(--ms-accent-rgb), 0.16), transparent 72%),
+    radial-gradient(75% 45% at 50% 100%, rgba(var(--ms-accent-rgb), 0.08), transparent 75%),
+    linear-gradient(180deg, rgba(13, 21, 32, 0.86) 0%, rgba(8, 13, 21, 0.9) 100%);
+  border: 1px solid rgba(var(--ms-accent-rgb), 0.28);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 0 36px rgba(var(--ms-accent-rgb), 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ms-card.ms-loss {
+  --ms-accent: #ff3b4e;
+  --ms-accent-rgb: 255, 59, 78;
+  --ms-accent-text: #fff5f6;
+  --ms-title-tint: #ffe3e6;
+}
+
+.ms-card.ms-draw {
+  --ms-accent: #f5a623;
+  --ms-accent-rgb: 245, 166, 35;
+  --ms-accent-text: #1c1204;
+  --ms-title-tint: #fff1d6;
+}
+
+/* 4 Luminous Corner Brackets */
+.ms-corner {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-color: var(--ms-accent);
+  border-style: solid;
+  pointer-events: none;
+  filter: drop-shadow(0 0 8px rgba(var(--ms-accent-rgb), 0.75));
+}
+
+.ms-corner-tl {
+  top: -1px;
+  left: -1px;
+  border-width: 3px 0 0 3px;
+  border-top-left-radius: 14px;
+}
+
+.ms-corner-tr {
+  top: -1px;
+  right: -1px;
+  border-width: 3px 3px 0 0;
+  border-top-right-radius: 14px;
+}
+
+.ms-corner-bl {
+  bottom: -1px;
+  left: -1px;
+  border-width: 0 0 3px 3px;
+  border-bottom-left-radius: 14px;
+}
+
+.ms-corner-br {
+  bottom: -1px;
+  right: -1px;
+  border-width: 0 3px 3px 0;
+  border-bottom-right-radius: 14px;
+}
+
+/* Clean Centered Header */
+.ms-header {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.ms-title {
+  margin: 0;
+  font-size: clamp(34px, 5vw, 50px);
+  font-weight: 900;
+  letter-spacing: 2.2px;
+  line-height: 1.02;
+  color: var(--ms-title-tint);
+  text-shadow:
+    0 0 22px rgba(var(--ms-accent-rgb), 0.48),
+    0 4px 16px rgba(0, 0, 0, 0.55);
+}
+
+.ms-subtitle {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: rgba(205, 220, 236, 0.76);
+  text-transform: uppercase;
+}
+
+/* 3-Block Team Scoreboard Bar */
+.ms-teams-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.ms-team-box {
+  position: relative;
+  min-height: 54px;
+  padding: 0 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  border-radius: 8px;
+  transition: transform 0.2s ease;
+}
+
+.ms-team-red {
+  background: linear-gradient(90deg, rgba(168, 28, 38, 0.42) 0%, rgba(110, 22, 32, 0.22) 100%);
+  border: 1px solid rgba(255, 68, 86, 0.55);
+  border-left: 4px solid #ff3b4e;
+  box-shadow: inset 0 0 18px rgba(255, 59, 78, 0.14);
+}
+
+.ms-team-red.is-winner {
+  background: linear-gradient(90deg, rgba(210, 32, 46, 0.58) 0%, rgba(130, 24, 36, 0.34) 100%);
+  border-color: rgba(255, 76, 94, 0.92);
+  box-shadow:
+    0 0 22px rgba(255, 59, 78, 0.34),
+    inset 0 0 24px rgba(255, 59, 78, 0.22);
+}
+
+.ms-team-blue {
+  background: linear-gradient(270deg, rgba(12, 130, 178, 0.42) 0%, rgba(12, 68, 98, 0.22) 100%);
+  border: 1px solid rgba(0, 240, 255, 0.5);
+  border-right: 4px solid #00f0ff;
+  box-shadow: inset 0 0 18px rgba(0, 240, 255, 0.12);
+}
+
+.ms-team-blue.is-winner {
+  background: linear-gradient(270deg, rgba(0, 165, 205, 0.56) 0%, rgba(12, 82, 118, 0.34) 100%);
+  border-color: rgba(0, 240, 255, 0.94);
+  box-shadow:
+    0 0 22px rgba(0, 240, 255, 0.32),
+    inset 0 0 24px rgba(0, 240, 255, 0.2);
+}
+
+.ms-winner-pill {
+  position: absolute;
+  top: -12px;
+  padding: 2px 10px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  line-height: 1.4;
+}
+
+.ms-winner-red {
+  left: 12px;
+  background: #ff3b4e;
+  color: #fff;
+  box-shadow: 0 0 12px rgba(255, 59, 78, 0.6);
+}
+
+.ms-winner-blue {
+  right: 12px;
+  background: #00f0ff;
+  color: #061820;
+  box-shadow: 0 0 12px rgba(0, 240, 255, 0.6);
+}
+
+.ms-team-name {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+  white-space: nowrap;
+}
+
+.ms-team-red .ms-team-name {
+  color: #ff6977;
+}
+
+.ms-team-blue .ms-team-name {
+  color: #4cefff;
+}
+
+.ms-team-score {
+  font-size: 26px;
+  font-weight: 900;
+  color: #f4f8fc;
+  letter-spacing: 1px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ms-bracket {
+  opacity: 0.78;
+  font-weight: 700;
+}
+
+.ms-vs {
+  font-size: 17px;
+  font-weight: 900;
+  letter-spacing: 1.6px;
+  color: #d6e4f2;
+  padding: 0 2px;
+}
+
+/* 4 Personal Stat Cards */
+.ms-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.ms-stat-card {
+  padding: 14px 10px 12px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(28, 40, 56, 0.56) 0%, rgba(16, 24, 36, 0.68) 100%);
+  border: 1px solid rgba(185, 210, 232, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.ms-stat-icon {
+  width: 28px;
+  height: 28px;
+  color: rgba(215, 229, 242, 0.88);
+  margin-bottom: 2px;
+}
+
+.ms-stat-num {
+  font-size: clamp(26px, 3.4vw, 34px);
+  font-weight: 900;
+  color: #f6fbff;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+
+.ms-stat-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: rgba(190, 208, 226, 0.72);
+  text-transform: uppercase;
+}
+
+/* Compact Scoreboard */
+.ms-board {
+  border-radius: 9px;
+  background: rgba(10, 17, 27, 0.68);
+  border: 1px solid rgba(180, 206, 228, 0.18);
+  overflow: hidden;
+}
+
+.ms-board-title {
+  text-align: center;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1.8px;
+  color: rgba(210, 226, 242, 0.82);
+  border-bottom: 1px solid rgba(180, 206, 228, 0.12);
+  background: rgba(22, 33, 48, 0.45);
+}
+
+.ms-board-list {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  gap: 4px;
+}
+
+.ms-board-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: rgba(212, 224, 236, 0.82);
+  font-variant-numeric: tabular-nums;
+}
+
+.ms-board-row.is-top {
+  background: linear-gradient(90deg, rgba(var(--ms-accent-rgb), 0.24) 0%, rgba(var(--ms-accent-rgb), 0.08) 65%, rgba(var(--ms-accent-rgb), 0.14) 100%);
+  border-color: rgba(var(--ms-accent-rgb), 0.72);
+  border-left: 4px solid var(--ms-accent);
+  color: #f6fbff;
+  box-shadow: inset 0 0 18px rgba(var(--ms-accent-rgb), 0.14);
+}
+
+.ms-board-row.is-local:not(.is-top) {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(210, 228, 245, 0.22);
+  color: #edf4fa;
+}
+
+.ms-board-player {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-board-rank {
+  opacity: 0.75;
+  min-width: 16px;
+}
+
+.ms-board-row.is-top .ms-board-name,
+.ms-board-row.is-top .ms-board-pts {
+  color: var(--ms-accent);
+}
+
+.ms-you {
+  color: inherit;
+  opacity: 0.9;
+  font-weight: 800;
+}
+
+.ms-board-kd {
+  text-align: center;
+  letter-spacing: 0.6px;
+  white-space: nowrap;
+}
+
+.ms-board-score {
+  text-align: right;
+  white-space: nowrap;
+  letter-spacing: 0.5px;
+}
+
+.ms-board-dot {
+  margin: 0 5px;
+  opacity: 0.5;
+}
+
+/* Symmetric Footer Buttons */
+.ms-actions {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+  margin-top: 2px;
+}
+
+.ms-btn {
+  min-width: 190px;
+  flex: 0 1 215px;
+  height: 46px;
+  border-radius: 7px;
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+
+.ms-btn:active {
+  transform: translateY(1px) scale(0.99);
+}
+
+.ms-btn-secondary {
+  background: rgba(20, 30, 44, 0.78);
+  color: #e6eff8;
+  border: 1px solid rgba(190, 214, 236, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.ms-btn-secondary:hover {
+  background: rgba(34, 48, 68, 0.88);
+  border-color: rgba(220, 235, 248, 0.65);
+}
+
+.ms-btn-primary {
+  background: linear-gradient(180deg, rgba(var(--ms-accent-rgb), 0.96) 0%, rgba(var(--ms-accent-rgb), 0.78) 100%);
+  color: var(--ms-accent-text);
+  border: 1px solid var(--ms-accent);
+  box-shadow:
+    0 0 22px rgba(var(--ms-accent-rgb), 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.ms-btn-primary:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 0 30px rgba(var(--ms-accent-rgb), 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+/* Responsive Match Summary */
+@media (max-height: 760px) {
+  .ms-card {
+    padding: 18px 26px 18px;
+    gap: 12px;
+  }
+
+  .ms-title {
+    font-size: clamp(30px, 4.4vw, 42px);
+  }
+
+  .ms-team-box {
+    min-height: 46px;
+  }
+
+  .ms-stat-card {
+    padding: 10px 8px;
+  }
+
+  .ms-board-row {
+    padding: 6px 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  .ms-scrim-tag {
+    display: none;
+  }
+
+  .ms-card {
+    width: 96%;
+    padding: 18px 14px 16px;
+    gap: 12px;
+  }
+
+  .ms-subtitle {
+    font-size: 10.5px;
+    letter-spacing: 1.2px;
+  }
+
+  .ms-teams-bar {
+    grid-template-columns: 1fr auto 1fr;
+    gap: 6px;
+  }
+
+  .ms-team-box {
+    padding: 8px 8px;
+    min-height: 58px;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .ms-team-blue {
+    flex-direction: column-reverse;
+  }
+
+  .ms-team-name {
+    font-size: 10px;
+    letter-spacing: 0.8px;
+  }
+
+  .ms-team-score {
+    font-size: 19px;
+  }
+
+  .ms-vs {
+    font-size: 12px;
+  }
+
+  .ms-stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .ms-board-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 10.5px;
+    padding: 7px 9px;
+  }
+
+  .ms-board-player {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 5px;
+  }
+
+  .ms-board-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ms-board-score {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    letter-spacing: 0.2px;
+  }
+
+  .ms-board-dot {
+    margin: 0 3px;
+  }
+
+  .ms-board-kd {
+    display: none;
+  }
+
+  .ms-actions {
+    gap: 10px;
+  }
+
+  .ms-btn {
+    min-width: 0;
+    flex: 1 1 0;
+    height: 44px;
+    font-size: 12.5px;
+    letter-spacing: 1px;
+  }
+}
+
 /* ==================== RESPONSIVE MENU ==================== */
 @media (max-width: 1024px) and (min-height: 541px) {
   .cm-page-arsenal {

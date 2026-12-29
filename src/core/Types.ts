@@ -269,6 +269,7 @@ export interface HudState {
 
 export interface MatchSummary {
   winnerText: string;
+  winnerTeam: TeamId | 'draw';
   won: boolean;
   redScore: number;
   blueScore: number;
@@ -279,6 +280,8 @@ export interface MatchSummary {
   mode: GameMode;
   difficulty: Difficulty;
   playerTeam: TeamId;
+  mapName?: string;
+  scoreboard?: ScoreboardRow[];
 }
 
 export interface CombatantRecord {

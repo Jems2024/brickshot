@@ -10,6 +10,7 @@ import type {
   MatchSummary,
   MenuPageId,
   RendererPreference,
+  ScoreboardRow,
   TeamId,
   WeaponCategory,
   WeaponId,
@@ -130,6 +131,32 @@ export interface MenuCallbacks {
   onStageZoom?: (delta: number) => void;
   onStageRotateKey?: (deltaYaw: number) => void;
   onUiClick?: (accent?: boolean) => void;
+}
+
+export interface SummaryLeaderboardRow extends ScoreboardRow {
+  points: number;
+}
+
+export function computeSummaryPoints(kills: number, cubes: number): number {
+  return Math.max(0, Math.round(kills + Math.floor(Math.max(0, cubes) / 8)));
+}
+
+export function buildSummaryLeaderboard(
+  rows: ScoreboardRow[],
+  limit = 5,
+): SummaryLeaderboardRow[] {
+  return rows
+    .map((r) => ({ ...r, points: computeSummaryPoints(r.kills, r.cubes) }))
+    .sort((a, b) => b.points - a.points || b.kills - a.kills || a.deaths - b.deaths)
+    .slice(0, Math.max(1, limit));
+}
+
+function escapeSummaryHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 export class MenuController {
@@ -1296,28 +1323,134 @@ export class MenuController {
   showMatchSummary(summary: MatchSummary): void {
     this.menuVisible = false;
     this.root.classList.remove('hidden');
-    this.root.innerHTML = `
-      <div class="cm-modal-scrim">
-        <div class="cm-glass cm-corners cm-summary-card">
-          <div class="cm-pause-head">
-            <div>
-              <div class="cm-brand-text" style="font-size:32px">${summary.winnerText}</div>
-              <div class="cm-arsenal-sub">ROJO ${summary.redScore} — ${summary.blueScore} AZUL</div>
+
+    const isDraw = summary.winnerTeam === 'draw';
+    const isWin = !isDraw && summary.won;
+    const outcomeClass = isDraw ? 'ms-draw' : isWin ? 'ms-win' : 'ms-loss';
+    const redWon = !isDraw && (summary.winnerTeam === 'red' || summary.redScore > summary.blueScore);
+    const blueWon = !isDraw && (summary.winnerTeam === 'blue' || summary.blueScore > summary.redScore);
+    const mapLabel = (summary.mapName ?? 'NEON BLOCKS').toUpperCase();
+
+    const fallbackRows: ScoreboardRow[] = [
+      {
+        id: 'local',
+        name: this.settings.nickname?.trim() || 'JUGADOR_01',
+        team: summary.playerTeam,
+        kills: summary.kills,
+        deaths: summary.deaths,
+        cubes: summary.cubesCollected,
+        pingMs: 0,
+        isBot: false,
+        isLocal: true,
+      },
+    ];
+    const leaderboard = buildSummaryLeaderboard(
+      summary.scoreboard && summary.scoreboard.length > 0 ? summary.scoreboard : fallbackRows,
+      5,
+    );
+
+    const rowsHtml = leaderboard
+      .map((row, idx) => {
+        const cleanName = row.name.trim() || 'JUGADOR';
+        const showYou = row.isLocal && !cleanName.includes('(TÚ)');
+        const rowClass = [
+          'ms-board-row',
+          idx === 0 ? 'is-top' : '',
+          row.isLocal ? 'is-local' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        return `
+          <div class="${rowClass}">
+            <div class="ms-board-player">
+              <span class="ms-board-rank">${idx + 1}.</span>
+              <span class="ms-board-name">${escapeSummaryHtml(cleanName)}${showYou ? ' <span class="ms-you">(TÚ)</span>' : ''}</span>
             </div>
-            <span class="cm-tag">${summary.won ? '¡VICTORIA!' : 'REVANCHA'}</span>
+            <div class="ms-board-kd">${row.kills} BAJAS / ${row.deaths} MUERTES</div>
+            <div class="ms-board-score">
+              <span class="ms-board-cubes">${row.cubes} CUBOS</span>
+              <span class="ms-board-dot">•</span>
+              <span class="ms-board-pts">${row.points} PTS</span>
+            </div>
           </div>
+        `;
+      })
+      .join('');
 
-          <div class="summary-stats">
-            <div class="stat-box"><div class="stat-num">${summary.kills}</div><div class="stat-lbl">BAJAS</div></div>
-            <div class="stat-box"><div class="stat-num">${summary.deaths}</div><div class="stat-lbl">MUERTES</div></div>
-            <div class="stat-box"><div class="stat-num">${summary.cubesCollected}</div><div class="stat-lbl">CUBOS</div></div>
-            <div class="stat-box"><div class="stat-num">${summary.maxStreak}</div><div class="stat-lbl">RACHA MÁX</div></div>
-          </div>
+    this.root.innerHTML = `
+      <div class="cm-modal-scrim ms-scrim">
+        <div class="ms-scrim-tag">BRICKSHOT // RESUMEN DE PARTIDA</div>
+        <div class="ms-card ${outcomeClass}" role="dialog" aria-modal="true" aria-label="${escapeSummaryHtml(summary.winnerText)}">
+          <span class="ms-corner ms-corner-tl" aria-hidden="true"></span>
+          <span class="ms-corner ms-corner-tr" aria-hidden="true"></span>
+          <span class="ms-corner ms-corner-bl" aria-hidden="true"></span>
+          <span class="ms-corner ms-corner-br" aria-hidden="true"></span>
 
-          <div class="cm-pause-actions">
-            <button type="button" class="cm-btn-cta cm-btn-sm" id="btn-rematch">¡OTRA PARTIDA!</button>
-            <button type="button" class="cm-btn-ghost" id="btn-home">MENÚ</button>
-          </div>
+          <header class="ms-header">
+            <h1 class="ms-title">${escapeSummaryHtml(summary.winnerText)}</h1>
+            <div class="ms-subtitle">PARTIDA FINALIZADA • ${escapeSummaryHtml(mapLabel)}</div>
+          </header>
+
+          <section class="ms-teams-bar" aria-label="Marcador de equipos">
+            <div class="ms-team-box ms-team-red${redWon ? ' is-winner' : ''}">
+              ${redWon ? '<span class="ms-winner-pill ms-winner-red">GANADOR</span>' : ''}
+              <span class="ms-team-name">EQUIPO ROJO</span>
+              <span class="ms-team-score"><span class="ms-bracket">[</span> ${summary.redScore} <span class="ms-bracket">]</span></span>
+            </div>
+            <div class="ms-vs" aria-hidden="true">VS</div>
+            <div class="ms-team-box ms-team-blue${blueWon ? ' is-winner' : ''}">
+              ${blueWon ? '<span class="ms-winner-pill ms-winner-blue">GANADOR</span>' : ''}
+              <span class="ms-team-score"><span class="ms-bracket">[</span> ${summary.blueScore} <span class="ms-bracket">]</span></span>
+              <span class="ms-team-name">EQUIPO AZUL</span>
+            </div>
+          </section>
+
+          <section class="ms-stats-grid" aria-label="Estadísticas personales">
+            <div class="ms-stat-card">
+              <svg class="ms-stat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <circle cx="12" cy="12" r="7.5" />
+                <circle cx="12" cy="12" r="2.2" />
+                <path d="M12 2.2v4M12 17.8v4M2.2 12h4M17.8 12h4" />
+              </svg>
+              <div class="ms-stat-num">${summary.kills}</div>
+              <div class="ms-stat-lbl">BAJAS</div>
+            </div>
+            <div class="ms-stat-card">
+              <svg class="ms-stat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M12 3a7 7 0 0 0-7 7c0 2.7 1.5 4.4 2.8 5.2V18a1.5 1.5 0 0 0 1.5 1.5h5.4A1.5 1.5 0 0 0 16.2 18v-2.8C17.5 14.4 19 12.7 19 10a7 7 0 0 0-7-7Z" />
+                <circle cx="9.2" cy="10.8" r="1.4" fill="currentColor" stroke="none" />
+                <circle cx="14.8" cy="10.8" r="1.4" fill="currentColor" stroke="none" />
+                <path d="M10.5 16v2M13.5 16v2" />
+              </svg>
+              <div class="ms-stat-num">${summary.deaths}</div>
+              <div class="ms-stat-lbl">MUERTES</div>
+            </div>
+            <div class="ms-stat-card">
+              <svg class="ms-stat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M12 3 4.2 7.5v9L12 21l7.8-4.5v-9L12 3Z" fill="currentColor" fill-opacity="0.22" />
+                <path d="M12 12 4.2 7.5M12 12l7.8-4.5M12 12v9" />
+              </svg>
+              <div class="ms-stat-num">${summary.cubesCollected}</div>
+              <div class="ms-stat-lbl">CUBOS</div>
+            </div>
+            <div class="ms-stat-card">
+              <svg class="ms-stat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M12.6 2.8c.4 3.4-2.1 5.2-3.4 6.9a5.8 5.8 0 1 0 9.6 4.4c0-2.5-1.5-5.1-3.3-6.4-.3 1.4-1.1 2.2-2.1 2.4.7-2.2.8-5.1-.8-7.3Z" fill="currentColor" fill-opacity="0.28" />
+              </svg>
+              <div class="ms-stat-num">${summary.maxStreak}</div>
+              <div class="ms-stat-lbl">RACHA MÁX</div>
+            </div>
+          </section>
+
+          <section class="ms-board" aria-label="Marcador final">
+            <div class="ms-board-title">MARCADOR</div>
+            <div class="ms-board-list">${rowsHtml}</div>
+          </section>
+
+          <footer class="ms-actions">
+            <button type="button" class="ms-btn ms-btn-secondary" id="btn-home">MENÚ</button>
+            <button type="button" class="ms-btn ms-btn-primary" id="btn-rematch">¡OTRA PARTIDA!</button>
+          </footer>
         </div>
       </div>
     `;

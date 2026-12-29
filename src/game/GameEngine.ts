@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import {
   createArenaBlueprint,
+  getMapMeta,
   type ArenaBlueprint,
 } from '../arena/ArenaBlueprint.ts';
 import { ArenaBuilder } from '../arena/ArenaBuilder.ts';
@@ -467,7 +468,39 @@ export class GameEngine {
     this.remotes.root.visible = false;
     this.menuStage.setVisible(true);
     this.menuStage.snapCamera(this.camera);
-    this.menu.showStartMenu();
+    const previewSummary = new URLSearchParams(window.location.search).get('previewSummary');
+    if (previewSummary === 'win' || previewSummary === 'loss' || previewSummary === 'draw') {
+      const isWin = previewSummary === 'win';
+      const isDraw = previewSummary === 'draw';
+      this.menu.showMatchSummary({
+        winnerText: isDraw ? '¡EMPATE!' : isWin ? '¡VICTORIA!' : '¡DERROTA!',
+        winnerTeam: isDraw ? 'draw' : isWin ? 'blue' : 'red',
+        won: isWin,
+        redScore: isDraw ? 42 : isWin ? 33 : 58,
+        blueScore: isDraw ? 42 : isWin ? 58 : 33,
+        kills: isWin ? 41 : 18,
+        deaths: isWin ? 7 : 14,
+        maxStreak: isWin ? 13 : 5,
+        cubesCollected: isWin ? 133 : 64,
+        mode: 'tdm',
+        difficulty: 'normal',
+        playerTeam: 'blue',
+        mapName: 'NEON BLOCKS',
+        scoreboard: isWin
+          ? [
+              { id: 'p', name: 'JUGADOR_01', team: 'blue', kills: 41, deaths: 7, cubes: 133, pingMs: 0, isBot: false, isLocal: true },
+              { id: 'b1', name: 'BOT_BLUE_02', team: 'blue', kills: 35, deaths: 9, cubes: 92, pingMs: null, isBot: true, isLocal: false },
+              { id: 'r1', name: 'BOT_RED_01', team: 'red', kills: 28, deaths: 11, cubes: 74, pingMs: null, isBot: true, isLocal: false },
+            ]
+          : [
+              { id: 'r1', name: 'BOT_RED_01', team: 'red', kills: 38, deaths: 11, cubes: 112, pingMs: null, isBot: true, isLocal: false },
+              { id: 'p', name: 'JUGADOR_01', team: 'blue', kills: 18, deaths: 14, cubes: 64, pingMs: 0, isBot: false, isLocal: true },
+              { id: 'b1', name: 'BOT_BLUE_02', team: 'blue', kills: 15, deaths: 12, cubes: 52, pingMs: null, isBot: true, isLocal: false },
+            ],
+      });
+    } else {
+      this.menu.showStartMenu();
+    }
     this.lastTimeMs = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
 
@@ -837,7 +870,12 @@ export class GameEngine {
           this.entities.player.kills = me.kills;
           this.entities.player.deaths = me.deaths;
           this.entities.player.streak = me.streak;
-          this.entities.player.cubesCollected = me.cubes;
+          if (me.streak > this.entities.player.maxStreak) {
+            this.entities.player.maxStreak = me.streak;
+          }
+          if (me.cubes > this.entities.player.cubesCollected) {
+            this.entities.player.cubesCollected = me.cubes;
+          }
           if (me.cubes > this.weapons.getCubes()) {
             this.weapons.addCubes(me.cubes - this.weapons.getCubes());
           } else if (me.cubes < this.weapons.getCubes()) {
@@ -1158,13 +1196,16 @@ export class GameEngine {
     const r = this.isOnline ? this.netRedScore : this.entities.redScore;
     const b = this.isOnline ? this.netBlueScore : this.entities.blueScore;
     const pTeam = this.config.playerTeam;
-    const winnerTeam = forcedWinner ?? (r > b ? 'red' : b > r ? 'blue' : 'draw');
+    const winnerTeam: TeamId | 'draw' = forcedWinner ?? (r > b ? 'red' : b > r ? 'blue' : 'draw');
     const won = winnerTeam === pTeam;
-    const winnerText = winnerTeam === 'draw' ? 'EMPATE' : won ? '¡VICTORIA!' : 'DERROTA';
+    const winnerText = winnerTeam === 'draw' ? '¡EMPATE!' : won ? '¡VICTORIA!' : '¡DERROTA!';
+    const mapName = getMapMeta(this.config.mapId ?? 'neonBlocks').name;
+    const scoreboard = this.buildCurrentScoreboard();
 
     this.bus.emit('matchEnd', { winnerTeam, playerWon: won });
     this.menu.showMatchSummary({
       winnerText,
+      winnerTeam,
       won,
       redScore: r,
       blueScore: b,
@@ -1175,7 +1216,58 @@ export class GameEngine {
       mode: this.config.mode,
       difficulty: this.config.difficulty,
       playerTeam: pTeam,
+      mapName,
+      scoreboard,
     });
+  }
+
+  private buildCurrentScoreboard(): ScoreboardRow[] {
+    const p = this.entities.player;
+    const localDisplayName = this.config.nickname?.trim() || (p.name === 'TÚ' ? 'JUGADOR_01' : p.name);
+    const rows: ScoreboardRow[] = [
+      {
+        id: this.isOnline ? (this.localNetId ?? p.id) : p.id,
+        name: localDisplayName,
+        team: p.team,
+        kills: p.kills,
+        deaths: p.deaths,
+        cubes: p.cubesCollected,
+        pingMs: this.isOnline ? this.net.pingMs : 0,
+        isBot: false,
+        isLocal: true,
+      },
+    ];
+    if (this.isOnline) {
+      for (const entry of this.remotes.getAll()) {
+        const st = entry.latest;
+        rows.push({
+          id: st.id,
+          name: st.name,
+          team: st.team,
+          kills: st.kills,
+          deaths: st.deaths,
+          cubes: st.cubes,
+          pingMs: st.isBot ? null : st.pingMs,
+          isBot: st.isBot,
+          isLocal: false,
+        });
+      }
+    } else {
+      for (const bot of this.entities.bots) {
+        rows.push({
+          id: bot.id,
+          name: bot.name,
+          team: bot.team,
+          kills: bot.kills,
+          deaths: bot.deaths,
+          cubes: bot.cubes,
+          pingMs: null,
+          isBot: true,
+          isLocal: false,
+        });
+      }
+    }
+    return rows;
   }
 
   private vmLocalToWorldAligned(localVm: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {

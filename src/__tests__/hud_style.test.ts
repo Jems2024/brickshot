@@ -5,6 +5,11 @@ import {
   computeLowHealthState,
   computeRelativeDamageAngleRad,
 } from '../ui/HudController.ts';
+import {
+  buildSummaryLeaderboard,
+  computeSummaryPoints,
+  MenuController,
+} from '../ui/MenuController.ts';
 
 const rootDir = resolve(__dirname, '../..');
 const css = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
@@ -123,5 +128,133 @@ describe('Paso 3.6 Minimalist Golden Hour HUD & Mobile Layout Integrity', () => 
     const scrimMatch = css.match(/\/\* Pause & Summary Modals \*\/[\s\S]*?\.cm-modal-scrim\s*\{([^}]*)\}/);
     expect(scrimMatch, 'styles.css must define .cm-modal-scrim').not.toBeNull();
     expect(scrimMatch![1]).toContain('pointer-events: auto');
+  });
+
+  it('sorts match-summary leaderboard accurately and renders clean Victoria/Derrota/Empate markup', () => {
+    expect(computeSummaryPoints(38, 112)).toBe(52);
+    expect(computeSummaryPoints(41, 133)).toBe(57);
+
+    const ranked = buildSummaryLeaderboard([
+      { id: 'b', name: 'BOT_BLUE_02', team: 'blue', kills: 15, deaths: 12, cubes: 52, pingMs: null, isBot: true, isLocal: false },
+      { id: 'r', name: 'BOT_RED_01', team: 'red', kills: 38, deaths: 11, cubes: 112, pingMs: null, isBot: true, isLocal: false },
+      { id: 'p', name: 'JUGADOR_01', team: 'blue', kills: 18, deaths: 14, cubes: 64, pingMs: 0, isBot: false, isLocal: true },
+    ]);
+    expect(ranked.map((r) => r.id)).toEqual(['r', 'p', 'b']);
+
+    // Verify required CSS selectors for the redesigned summary modal.
+    for (const sel of ['.ms-card', '.ms-teams-bar', '.ms-stats-grid', '.ms-board', '.ms-actions', '.ms-win', '.ms-loss', '.ms-draw'].map((s) => (s === '.ms-win' ? '.ms-card.ms-loss' : s))) {
+      expect(css, `styles.css must include ${sel}`).toContain(sel);
+    }
+
+    // Headless DOM/window stub to assert MenuController.showMatchSummary HTML structure.
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: { search: '' },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        clearTimeout: () => {},
+      },
+    });
+    const fakeRoot = {
+      classList: { remove: () => {}, add: () => {} },
+      innerHTML: '',
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    } as unknown as HTMLElement;
+    let ctrl: MenuController | null = null;
+    try {
+      ctrl = new MenuController(
+        fakeRoot,
+        {
+          mode: 'tdm',
+          difficulty: 'normal',
+          playerTeam: 'blue',
+          loadout: ['brick8Rail', 'snap9'],
+          scoreLimit: 50,
+          timeLimitSec: 0,
+          sensitivity: 1,
+          volume: 0.7,
+        },
+        {
+          onStart: () => {},
+          onResume: () => {},
+          onSettingsChange: () => {},
+          onCreateOnlineRoom: () => {},
+          onJoinOnlineRoom: () => {},
+          onRefreshRooms: () => {},
+          onLeaveToMenu: () => {},
+        },
+      );
+
+      ctrl.showMatchSummary({
+        winnerText: '¡VICTORIA!',
+        winnerTeam: 'blue',
+        won: true,
+        redScore: 33,
+        blueScore: 58,
+        kills: 41,
+        deaths: 7,
+        maxStreak: 13,
+        cubesCollected: 133,
+        mode: 'tdm',
+        difficulty: 'normal',
+        playerTeam: 'blue',
+        mapName: 'NEON BLOCKS',
+        scoreboard: ranked,
+      });
+      expect(fakeRoot.innerHTML).toContain('ms-win');
+      expect(fakeRoot.innerHTML).toContain('EQUIPO ROJO');
+      expect(fakeRoot.innerHTML).toContain('EQUIPO AZUL');
+      expect(fakeRoot.innerHTML).toContain('GANADOR');
+      expect(fakeRoot.innerHTML).toContain('MARCADOR');
+      expect(fakeRoot.innerHTML).toContain('(TÚ)');
+      expect(fakeRoot.innerHTML).toContain('id="btn-home"');
+      expect(fakeRoot.innerHTML).toContain('id="btn-rematch"');
+      // Must not duplicate VICTORIA badge inside header.
+      expect((fakeRoot.innerHTML.match(/¡VICTORIA!/g) ?? []).length).toBe(2); // aria-label + h1 only
+
+      ctrl.showMatchSummary({
+        winnerText: '¡DERROTA!',
+        winnerTeam: 'red',
+        won: false,
+        redScore: 58,
+        blueScore: 33,
+        kills: 18,
+        deaths: 14,
+        maxStreak: 5,
+        cubesCollected: 64,
+        mode: 'tdm',
+        difficulty: 'normal',
+        playerTeam: 'blue',
+        mapName: 'NEON BLOCKS',
+        scoreboard: ranked,
+      });
+      expect(fakeRoot.innerHTML).toContain('ms-loss');
+      expect(fakeRoot.innerHTML).toContain('ms-winner-red');
+
+      ctrl.showMatchSummary({
+        winnerText: '¡EMPATE!',
+        winnerTeam: 'draw',
+        won: false,
+        redScore: 42,
+        blueScore: 42,
+        kills: 20,
+        deaths: 20,
+        maxStreak: 4,
+        cubesCollected: 50,
+        mode: 'tdm',
+        difficulty: 'normal',
+        playerTeam: 'blue',
+        mapName: 'NEON BLOCKS',
+        scoreboard: ranked,
+      });
+      expect(fakeRoot.innerHTML).toContain('ms-draw');
+      expect(fakeRoot.innerHTML).not.toContain('GANADOR');
+    } finally {
+      ctrl?.dispose();
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
+    }
   });
 });

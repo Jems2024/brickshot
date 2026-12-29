@@ -300,6 +300,7 @@ export class BlockCharacterMesh {
   private landDip = 0;
   private deathProgress = 0;
   private wasGrounded = true;
+  private wasCrouching = false;
   private animState: CharacterAnimState = 'idle';
   private studCount = 0;
 
@@ -779,14 +780,14 @@ export class BlockCharacterMesh {
     }
   }
 
-  private playOneShotClip(name: string, duration = 0.25): void {
+  private playOneShotClip(name: string, duration = 0.25, timeScale = 1.0): void {
     if (!this.mixer) return;
     const act = this.actions.get(name);
     if (!act) return;
     if (this.activeOverlay) {
       this.activeOverlay.action.fadeOut(0.08);
     }
-    act.reset().setLoop(THREE.LoopOnce, 1);
+    act.reset().setLoop(THREE.LoopOnce, 1).setEffectiveTimeScale(timeScale);
     act.clampWhenFinished = false;
     act.fadeIn(0.05).play();
     this.activeOverlay = { action: act, remaining: duration };
@@ -821,6 +822,7 @@ export class BlockCharacterMesh {
   resetAlive(): void {
     this.isDead = false;
     this.deathProgress = 0;
+    this.wasCrouching = false;
     this.animState = 'idle';
     this.flinchPitch = 0;
     this.flinchRoll = 0;
@@ -995,34 +997,44 @@ export class BlockCharacterMesh {
       if (!this.isDead) {
         if (this.isMeshy) {
           if (!grounded) {
+            this.wasCrouching = false;
             this.playLoopClip(1.0, 'jump', 'idle');
           } else {
             if (!this.wasGrounded) {
               this.landDip = 0.08;
             }
             if (sliding) {
+              this.wasCrouching = false;
               this.playLoopClip(1.0, 'slide', 'run', 'idle');
-            } else if (crouching && speed <= 0.55) {
-              this.playLoopClip(0.85, 'idle');
-            } else if (speed > 0.55) {
-              if (Math.abs(localRight) > Math.abs(localFwd) * 1.15 && Math.abs(localRight) > 0.55) {
-                const strafeClip = localRight > 0 ? 'strafe_right' : 'strafe_left';
-                this.playLoopClip(THREE.MathUtils.clamp(speed / 5.2, 0.78, 1.38), strafeClip, 'run', 'walk');
-              } else if (localFwd < -0.55) {
-                if (speed > 4.2) {
-                  this.playLoopClip(THREE.MathUtils.clamp(speed / 6.2, 0.8, 1.35), 'run_back', 'walk_back');
-                } else {
-                  this.playLoopClip(THREE.MathUtils.clamp(speed / 3.0, 0.75, 1.35), 'walk_back', 'run_back');
-                }
-              } else if (crouching) {
-                this.playLoopClip(THREE.MathUtils.clamp(speed / 3.4, 0.75, 1.35), 'walk', 'run');
-              } else if (this.animState === 'sprint' || this.animState === 'jog') {
-                this.playLoopClip(THREE.MathUtils.clamp(speed / 6.5, 0.85, 1.4), 'run', 'walk');
-              } else {
-                this.playLoopClip(THREE.MathUtils.clamp(speed / 3.0, 0.75, 1.4), 'walk', 'run');
-              }
             } else {
-              this.playLoopClip(1.0, 'idle');
+              if (!this.wasCrouching && crouching && speed <= 0.55) {
+                this.playOneShotClip('stand_to_crouch', 0.28, 2.4);
+              } else if (this.wasCrouching && !crouching) {
+                this.playOneShotClip('crouch_to_stand', 0.28, 2.4);
+              }
+              if (crouching && speed <= 0.55) {
+                this.playLoopClip(1.0, 'crouch_idle', 'idle');
+              } else if (crouching && speed > 0.55) {
+                this.playLoopClip(THREE.MathUtils.clamp(speed / 3.4, 0.78, 1.38), 'crouch_walk', 'walk', 'run');
+              } else if (speed > 0.55) {
+                if (Math.abs(localRight) > Math.abs(localFwd) * 1.15 && Math.abs(localRight) > 0.55) {
+                  const strafeClip = localRight > 0 ? 'strafe_right' : 'strafe_left';
+                  this.playLoopClip(THREE.MathUtils.clamp(speed / 5.2, 0.78, 1.38), strafeClip, 'run', 'walk');
+                } else if (localFwd < -0.55) {
+                  if (speed > 4.2) {
+                    this.playLoopClip(THREE.MathUtils.clamp(speed / 6.2, 0.8, 1.35), 'run_back', 'walk_back');
+                  } else {
+                    this.playLoopClip(THREE.MathUtils.clamp(speed / 3.0, 0.75, 1.35), 'walk_back', 'run_back');
+                  }
+                } else if (this.animState === 'sprint' || this.animState === 'jog') {
+                  this.playLoopClip(THREE.MathUtils.clamp(speed / 6.5, 0.85, 1.4), 'run', 'walk');
+                } else {
+                  this.playLoopClip(THREE.MathUtils.clamp(speed / 3.0, 0.75, 1.4), 'walk', 'run');
+                }
+              } else {
+                this.playLoopClip(1.0, 'idle');
+              }
+              this.wasCrouching = crouching;
             }
           }
           this.wasGrounded = grounded;
