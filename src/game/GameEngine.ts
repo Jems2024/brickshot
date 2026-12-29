@@ -606,8 +606,12 @@ export class GameEngine {
     if (mapId !== null) {
       this.menuStage.root.visible = false;
       this.buildWorld(mapId);
-    } else {
-      this.menuStage.root.visible = this.phase === 'menu';
+    } else if (this.phase === 'menu') {
+      if (this.arenaBlueprint.id !== 'neonBlocks') {
+        this.buildWorld('neonBlocks');
+      }
+      this.menuStage.setVisible(true);
+      this.menuStage.snapCamera(this.camera);
     }
   }
 
@@ -618,13 +622,19 @@ export class GameEngine {
       this.arenaBlueprint = createArenaBlueprint(targetId);
       this.entities.setArena(this.arenaBlueprint);
     }
-    if (this.arenaBlueprint.environment === 'nightRain') {
+    const isNightRain = this.arenaBlueprint.environment === 'nightRain';
+    if (isNightRain) {
       this.scene.fog = new THREE.FogExp2(0x0b162c, 0.0072);
       this.scene.environmentIntensity = 0.34;
     } else {
       this.scene.fog = new THREE.FogExp2(0xd6a57c, 0.0042);
       this.scene.environmentIntensity = 0.62;
     }
+    if (this.vmKeyLight) {
+      this.vmKeyLight.color.setHex(isNightRain ? 0xa4ccff : 0xffba74);
+      this.vmKeyLight.intensity = isNightRain ? 1.95 : 2.55;
+    }
+    this.audio.setRainAmbience(isNightRain);
     this.world.setBrickDestroyedHandler((brickId, center, color) => {
       this.arenaBuilder.hideDestructibleBrick(brickId);
       this.debris.spawnBrickBurst(center, 7, color, 5.2, 0.28);
@@ -1147,6 +1157,12 @@ export class GameEngine {
 
   private leaveToMenu(): void {
     this.phase = 'menu';
+    this.mapPreviewId = null;
+    if (this.arenaBlueprint.id !== 'neonBlocks') {
+      this.buildWorld('neonBlocks');
+    } else {
+      this.audio.setRainAmbience(false);
+    }
     this.input.setAllowPointerLock(false);
     this.input.exitPointerLock();
     this.input.resetState();
@@ -2083,6 +2099,7 @@ export class GameEngine {
       winnerText: '',
       isOnline: this.isOnline,
       roomCode: this.roomCode,
+      mapName: this.arenaBlueprint.name,
       pingMs: this.net.pingMs,
       damageNumbers,
       nameplates,

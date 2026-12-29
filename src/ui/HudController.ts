@@ -340,7 +340,7 @@ export class HudController {
             <span class="evo-cubes" id="hud-evo-cubes">0 / 4 CUBOS</span>
           </div>
           <div class="bar-bg"><div class="bar-fill-evo" id="hud-evo-bar" style="width:0%"></div></div>
-          <div class="streak-pill" id="hud-streak"><span id="hud-streak-lbl">RACHA: 0</span><span id="hud-streak-state">BRICKBOX</span></div>
+          <div class="streak-pill" id="hud-streak"><span id="hud-streak-lbl">RACHA: 0</span><span id="hud-streak-state">NEON BLOCKS</span></div>
         </div>
       </div>
 
@@ -722,7 +722,7 @@ export class HudController {
       this.els.evoBar.style.width = `${pct}%`;
     }
     this.els.streakLabel.textContent = `RACHA: ${s.streak}`;
-    this.els.streakState.textContent = s.isSliding ? 'SLIDE' : s.isSprinting ? 'SPRINT' : 'BRICKBOX';
+    this.els.streakState.textContent = s.isSliding ? 'SLIDE' : s.isSprinting ? 'SPRINT' : (s.mapName || 'NEON BLOCKS');
 
     // Active weapon
     this.els.weaponName.textContent = s.weaponName;

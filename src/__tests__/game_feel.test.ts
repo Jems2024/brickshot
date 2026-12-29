@@ -617,4 +617,22 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
       else delete (globalThis as { document?: unknown }).document;
     }
   });
+
+  it('toggles night-rain ambience cleanly and restores neonBlocks menu skyline in GameEngine', () => {
+    const audio = new ProceduralAudio();
+    expect(audio.isRainAmbienceActive()).toBe(false);
+    expect(() => audio.setRainAmbience(true)).not.toThrow();
+    expect(audio.isRainAmbienceActive()).toBe(true);
+    expect(() => audio.setRainAmbience(false)).not.toThrow();
+    expect(audio.isRainAmbienceActive()).toBe(false);
+
+    const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/game/GameEngine.ts'), 'utf8');
+    expect(engineSrc).toContain('this.audio.setRainAmbience(isNightRain);');
+    expect(engineSrc).toContain('mapName: this.arenaBlueprint.name,');
+    const leaveBody = engineSrc.slice(
+      engineSrc.indexOf('private leaveToMenu()'),
+      engineSrc.indexOf('private pauseMatch()'),
+    );
+    expect(leaveBody).toContain("this.buildWorld('neonBlocks');");
+  });
 });

@@ -263,6 +263,7 @@ export interface HudState {
   isOnline: boolean;
   roomCode: string | null;
   pingMs: number | null;
+  mapName?: string;
   damageNumbers: DamageNumberPopup[];
   nameplates: WorldNameplate[];
   scoreboardOpen: boolean;

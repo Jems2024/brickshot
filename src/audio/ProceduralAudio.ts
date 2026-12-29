@@ -175,6 +175,8 @@ export class ProceduralAudio {
   private ctx: AudioContext | null = null;
   private silentMediaEl: HTMLAudioElement | null = null;
   private interruptionResumeBound = false;
+  private rainDesired = false;
+  private rainNode: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
   private masterGain: GainNode | null = null;
   private sfxBus: GainNode | null = null;
   private musicBus: GainNode | null = null;
@@ -244,6 +246,78 @@ export class ProceduralAudio {
     this.sfxBus.gain.value = this.sfxMuted ? 0 : 1.0;
     if (this.reverbSend) {
       this.reverbSend.gain.value = this.sfxMuted ? 0 : 1.0;
+    }
+    this.syncRainAmbience();
+  }
+
+  /**
+   * Loops gentle filtered rain ambiance on night-rain maps (routed into sfxBus
+   * so SFX volume and mute controls automatically apply).
+   */
+  setRainAmbience(active: boolean): void {
+    this.rainDesired = active;
+    this.syncRainAmbience();
+  }
+
+  isRainAmbienceActive(): boolean {
+    return this.rainDesired;
+  }
+
+  private syncRainAmbience(): void {
+    if (!this.ctx || !this.sfxBus || !this.noiseBuffer) return;
+    if (typeof this.ctx.createBiquadFilter !== 'function') return;
+    const t = this.ctx.currentTime;
+    const targetGain = this.rainDesired && !this.sfxMuted ? 0.085 * this.effectiveSfxVolume : 0;
+
+    if (!this.rainDesired) {
+      if (this.rainNode) {
+        const old = this.rainNode;
+        this.rainNode = null;
+        try {
+          old.gain.gain.cancelScheduledValues(t);
+          old.gain.gain.setValueAtTime(old.gain.gain.value, t);
+          old.gain.gain.linearRampToValueAtTime(0.0001, t + 0.3);
+          old.source.stop(t + 0.32);
+          old.source.onended = () => {
+            try {
+              old.source.disconnect();
+              old.gain.disconnect();
+            } catch {
+              // Ignore cleanup errors.
+            }
+          };
+        } catch {
+          // Ignore already-stopped source.
+        }
+      }
+      return;
+    }
+
+    if (this.ctx.state !== undefined && this.ctx.state !== 'running') return;
+
+    if (!this.rainNode) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      src.loop = true;
+
+      const bandpass = this.ctx.createBiquadFilter();
+      bandpass.type = 'bandpass';
+      bandpass.frequency.value = 1150;
+      bandpass.Q.value = 0.65;
+
+      const lowpass = this.ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.value = 3200;
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.setTargetAtTime(targetGain, t, 0.2);
+
+      src.connect(bandpass).connect(lowpass).connect(gain).connect(this.sfxBus);
+      src.start(t);
+      this.rainNode = { source: src, gain };
+    } else {
+      this.rainNode.gain.gain.setTargetAtTime(targetGain, t, 0.15);
     }
   }
 
@@ -548,6 +622,7 @@ export class ProceduralAudio {
       if (this.ctx.state === 'running') {
         this.applyMusicTransition();
         this.syncMusicBusGain();
+        this.syncRainAmbience();
       } else if (
         (this.ctx.state as string) === 'interrupted' &&
         (typeof document === 'undefined' || !document.hidden)
@@ -573,6 +648,7 @@ export class ProceduralAudio {
             .then(() => {
               this.applyMusicTransition();
               this.syncMusicBusGain();
+              this.syncRainAmbience();
             })
             .catch(() => {});
         }
@@ -596,10 +672,12 @@ export class ProceduralAudio {
         .then(() => {
           this.applyMusicTransition();
           this.syncMusicBusGain();
+          this.syncRainAmbience();
         })
         .catch(() => {});
     } else {
       this.applyMusicTransition();
+      this.syncRainAmbience();
     }
   }
 
@@ -622,10 +700,12 @@ export class ProceduralAudio {
         .then(() => {
           this.applyMusicTransition();
           this.syncMusicBusGain();
+          this.syncRainAmbience();
         })
         .catch(() => {});
     }
     this.applyMusicTransition();
+    this.syncRainAmbience();
     void this.preloadWeaponSamples();
   }
 
