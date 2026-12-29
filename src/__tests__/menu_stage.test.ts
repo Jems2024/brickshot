@@ -184,6 +184,22 @@ describe('4-Page Cyberpunk Menu Stage 3D, SettingsStore & Mobile Optimization', 
     expect(redDone.heroDim).toBeCloseTo(0, 2);
     expect(redDone.backDim).toBeGreaterThan(0.6);
 
+    // Equipped primary weapon displays on the selected team hero and transfers on swap.
+    stage.setPrimaryWeapon('boltAwp');
+    stage.update(0.016, cam);
+    const armedRed = stage.getTeamShowcaseState();
+    expect(armedRed.heroWeaponId).toBe('boltAwp');
+    expect(armedRed.heroWeaponVisible).toBe(true);
+    expect(armedRed.backWeaponVisible).toBe(false);
+
+    stage.setSelectedTeam('blue', false);
+    stage.update(0.016, cam);
+    const armedBlue = stage.getTeamShowcaseState();
+    expect(armedBlue.selectedTeam).toBe('blue');
+    expect(armedBlue.heroWeaponId).toBe('boltAwp');
+    expect(armedBlue.heroWeaponVisible).toBe(true);
+    expect(armedBlue.backWeaponVisible).toBe(false);
+
     const yaw0 = stage.getTeamRotation();
     stage.drag(50, 0);
     expect(stage.getTeamRotation()).toBeGreaterThan(yaw0);

@@ -142,6 +142,11 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
       expect(trooper.root.getObjectByName('trooper_weapon_mount')?.visible).toBe(true);
 
       trooper.setShowcasePose('team');
+      trooper.setWeaponVisible(true);
+      trooper.updateVisual(0.016, { x: 0, y: 0, z: 0 }, 0.3, 0);
+      expect(trooper.root.getObjectByName('trooper_weapon_mount')?.visible).toBe(true);
+
+      trooper.setWeaponVisible(false);
       trooper.updateVisual(0.016, { x: 0, y: 0, z: 0 }, 0.3, 0);
       expect(trooper.root.getObjectByName('trooper_weapon_mount')?.visible).toBe(false);
 

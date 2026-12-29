@@ -310,6 +310,7 @@ export class BlockCharacterMesh {
   private visorMat: THREE.MeshStandardMaterial;
   private sharedArmor = false;
   private stageDim = 0;
+  private weaponVisiblePref = true;
   private presentationTimer = 0;
   private readonly presentationDuration = 0.95;
   private tmpEuler = new THREE.Euler();
@@ -757,17 +758,22 @@ export class BlockCharacterMesh {
     this.buildAndMountWeapon(weaponId, brickBuilder);
   }
 
+  getWeaponId(): WeaponId {
+    return this.weaponId;
+  }
+
   setWeaponVisible(visible: boolean): void {
+    this.weaponVisiblePref = visible;
     this.weaponMount.visible = visible;
+  }
+
+  isWeaponVisible(): boolean {
+    return this.weaponMount.visible;
   }
 
   setShowcasePose(pose: CharacterShowcasePose): void {
     this.showcasePose = pose;
-    if (pose === 'team') {
-      this.weaponMount.visible = false;
-    } else {
-      this.weaponMount.visible = true;
-    }
+    this.weaponMount.visible = this.weaponVisiblePref;
   }
 
   triggerPresentationPose(): void {
@@ -972,7 +978,7 @@ export class BlockCharacterMesh {
     // Showcase poses for rigged Meshy soldiers (Menu JUGAR lobby & EQUIPO spotlight)
     if (this.isMeshy && this.mixer && this.showcasePose !== 'combat') {
       this.animState = 'idle';
-      this.weaponMount.visible = this.showcasePose !== 'team';
+      this.weaponMount.visible = this.weaponVisiblePref;
       if (this.showcasePose === 'team') {
         if (this.presentationTimer > 0) {
           this.presentationTimer = Math.max(0, this.presentationTimer - dt);
@@ -1008,14 +1014,22 @@ export class BlockCharacterMesh {
         this.applyMeshyBoneDelta('mixamorigNeck', -breath * 0.01 - pEnv * 0.03, Math.sin(this.idleTime * 0.62) * 0.05, 0);
         this.applyMeshyBoneDelta('mixamorigHead', -pEnv * 0.04, Math.sin(this.idleTime * 0.62) * 0.04, 0);
 
-        // Natural relaxed arms resting by sides; right arm gives a subtle confident presentation lift on arrival.
+        // Natural relaxed arms resting by sides; right arm carries primary weapon at low-ready.
         this.applyMeshyBoneDelta('mixamorigLeftArm', 0.04, 0, -0.14 - breath * 0.01);
         this.applyMeshyBoneDelta('mixamorigLeftForeArm', 0.12, 0, 0.06);
-        this.applyMeshyBoneDelta('mixamorigRightArm', 0.04 + pEnv * 0.30, 0, 0.14 + breath * 0.01 + pEnv * 0.18);
-        this.applyMeshyBoneDelta('mixamorigRightForeArm', 0.12 + pEnv * 0.44, 0, -0.06 - pEnv * 0.12);
+        this.applyMeshyBoneDelta('mixamorigRightArm', 0.10 + pEnv * 0.24, 0, 0.18 + breath * 0.01 + pEnv * 0.16);
+        this.applyMeshyBoneDelta('mixamorigRightForeArm', 0.26 + pEnv * 0.34, -0.16, -0.08 - pEnv * 0.10);
+
+        // Angle primary weapon cleanly downward-forward along relaxed right hand without clipping thigh.
+        this.weaponMount.position.set(0.0, 7.0, 2.0);
+        this.weaponMount.rotation.set(Math.PI * 0.5, Math.PI, 0);
+        this.weaponRecoilGroup.rotation.set(0.28, -0.14, 0.06);
         return;
       }
 
+      // Restore default hand orientation for lobby idle clip.
+      this.weaponMount.position.set(0.0, 7.0, 2.0);
+      this.weaponMount.rotation.set(Math.PI * 0.5, Math.PI, 0);
       this.root.position.set(pos.x, pos.y, pos.z);
       this.root.rotation.order = 'YXZ';
       this.root.rotation.set(0, yaw, 0);
@@ -1042,10 +1056,12 @@ export class BlockCharacterMesh {
         this.headGroup.rotation.set(breath * 0.015 - pEnv * 0.06, Math.sin(this.idleTime * 0.65) * 0.05, 0);
         this.leftLeg.rotation.set(0.03, 0, 0.045);
         this.rightLeg.rotation.set(-0.03, 0, -0.045);
-        // Relaxed confident stance, weapon hidden.
+        // Relaxed confident low-ready carry displaying equipped primary weapon.
         this.leftArm.rotation.set(0.04, 0, 0.10 + breath * 0.012);
-        this.rightArm.rotation.set(0.04 - pEnv * 0.42, 0, -0.10 - breath * 0.012 - pEnv * 0.12);
-        this.weaponMount.visible = false;
+        this.rightArm.rotation.set(0.14 - pEnv * 0.34, -0.06, -0.14 - breath * 0.012 - pEnv * 0.10);
+        this.weaponAnchor.position.set(0.02, -0.52, -0.04);
+        this.weaponAnchor.rotation.set(-0.68, 0.08, -0.06);
+        this.weaponMount.visible = this.weaponVisiblePref;
       } else {
         this.torsoGroup.position.set(0, 0.78 + breath * 0.008, 0);
         this.headGroup.rotation.set(breath * 0.015, Math.sin(this.idleTime * 0.7) * 0.04, 0);

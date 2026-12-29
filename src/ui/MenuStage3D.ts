@@ -216,6 +216,9 @@ export interface TeamShowcaseState {
   backDim: number;
   heroPos: { x: number; y: number; z: number };
   backPos: { x: number; y: number; z: number };
+  heroWeaponId: WeaponId;
+  heroWeaponVisible: boolean;
+  backWeaponVisible: boolean;
 }
 
 /**
@@ -643,6 +646,10 @@ export class MenuStage3D {
     const heroSoldier = this.teamSoldiers[heroTeam];
     const backSoldier = this.teamSoldiers[backTeam];
 
+    // Equipped primary weapon displays only on the selected center hero.
+    heroSoldier.setWeaponVisible(true);
+    backSoldier.setWeaponVisible(false);
+
     if (this.swapActive && progress < 1) {
       const fromBack = this.getBackPos(this.swapToTeam);
       const toBack = this.getBackPos(this.swapFromTeam);
@@ -702,6 +709,9 @@ export class MenuStage3D {
       backDim: back.getStageDim(),
       heroPos: { x: hero.root.position.x, y: hero.root.position.y, z: hero.root.position.z },
       backPos: { x: back.root.position.x, y: back.root.position.y, z: back.root.position.z },
+      heroWeaponId: hero.getWeaponId(),
+      heroWeaponVisible: hero.isWeaponVisible(),
+      backWeaponVisible: back.isWeaponVisible(),
     };
   }
 
@@ -802,6 +812,8 @@ export class MenuStage3D {
     this.primaryWeaponId = weaponId;
     this.lobbySoldiers.red.setWeapon(weaponId, this.brickBuilder);
     this.lobbySoldiers.blue.setWeapon(weaponId, this.brickBuilder);
+    this.teamSoldiers.red.setWeapon(weaponId, this.brickBuilder);
+    this.teamSoldiers.blue.setWeapon(weaponId, this.brickBuilder);
   }
 
   setPreviewWeapon(weaponId: WeaponId): void {
