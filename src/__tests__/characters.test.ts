@@ -478,6 +478,19 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
     for (let i = 0; i < 10; i++) trooper.updateVisual(0.02, pos, 0, 0, { grounded: true });
     expect(meshMat.emissive.getHex()).toBe(0x000000);
 
+    // Night-rain enemy rim boost applies subtle team rim tint and survives hit-flash decay.
+    trooper.setNightRimBoost(true);
+    expect(trooper.isNightRimEnabled()).toBe(true);
+    expect(meshMat.emissive.getHex()).toBe(0x1e9be0);
+    expect(meshMat.emissiveIntensity).toBeCloseTo(0.045, 3);
+    trooper.triggerHitFlash(false);
+    expect(meshMat.emissive.getHex()).toBe(0xffffff);
+    for (let i = 0; i < 10; i++) trooper.updateVisual(0.02, pos, 0, 0, { grounded: true });
+    expect(meshMat.emissive.getHex()).toBe(0x1e9be0);
+    expect(meshMat.emissiveIntensity).toBeCloseTo(0.045, 3);
+    trooper.setNightRimBoost(false);
+    expect(meshMat.emissive.getHex()).toBe(0x000000);
+
     trooper.triggerDeath();
     expect(trooper.getActiveClipName()).toBe('death');
     trooper.resetAlive();

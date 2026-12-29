@@ -100,6 +100,7 @@ export class EntityManager {
   private bus: EventBus;
   private mode: GameMode = 'tdm';
   private difficulty: Difficulty = 'normal';
+  private nightVisibilityBoost = false;
   private tmpOrigin = new THREE.Vector3();
   private tmpDir = new THREE.Vector3();
   private tmpEnd = new THREE.Vector3();
@@ -151,6 +152,7 @@ export class EntityManager {
         assets,
       );
       nextMesh.setEvolutionVisual(getEvolutionLevel(bot.cubes));
+      nextMesh.setNightRimBoost(this.nightVisibilityBoost);
       nextMesh.updateVisual(0.016, bot.state.pos, bot.state.yaw, 0);
       bot.mesh = nextMesh;
       this.botRoot.add(nextMesh.root);
@@ -159,6 +161,13 @@ export class EntityManager {
 
   setArena(arena: ArenaBlueprint): void {
     this.arena = arena;
+  }
+
+  setNightVisibilityBoost(enabled: boolean): void {
+    this.nightVisibilityBoost = enabled;
+    for (const bot of this.bots) {
+      bot.mesh.setNightRimBoost(enabled);
+    }
   }
 
   setupMatch(mode: GameMode, difficulty: Difficulty, playerTeam: TeamId, world?: WorldCollider): void {
@@ -212,6 +221,7 @@ export class EntityManager {
     const spawn = this.pickSpawn(team, false, idx, world);
     const ai = new BotAI(this.difficulty, weaponId, idx * 3 + (team === 'red' ? 0 : 7));
     const mesh = new BlockCharacterMesh(team, weaponId, this.brickBuilder, this.palette, this.assets ?? undefined);
+    mesh.setNightRimBoost(this.nightVisibilityBoost);
     const yaw = team === 'red' ? 0 : Math.PI;
     const state = createCharacterState(spawn, yaw);
     mesh.updateVisual(0.016, state.pos, yaw, 0);

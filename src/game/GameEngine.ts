@@ -629,16 +629,20 @@ export class GameEngine {
     }
     const isNightRain = this.arenaBlueprint.environment === 'nightRain';
     if (isNightRain) {
-      this.scene.fog = new THREE.FogExp2(0x0b162c, 0.0072);
-      this.scene.environmentIntensity = 0.34;
+      this.scene.fog = new THREE.FogExp2(0x06101e, 0.0115);
+      this.scene.environmentIntensity = 0.14;
+      this.vmScene.environmentIntensity = 0.24;
     } else {
       this.scene.fog = new THREE.FogExp2(0xd6a57c, 0.0042);
       this.scene.environmentIntensity = 0.62;
+      this.vmScene.environmentIntensity = 0.78;
     }
     if (this.vmKeyLight) {
-      this.vmKeyLight.color.setHex(isNightRain ? 0xa4ccff : 0xffba74);
-      this.vmKeyLight.intensity = isNightRain ? 1.95 : 2.55;
+      this.vmKeyLight.color.setHex(isNightRain ? 0x88baff : 0xffba74);
+      this.vmKeyLight.intensity = isNightRain ? 1.65 : 2.55;
     }
+    this.entities.setNightVisibilityBoost(isNightRain);
+    this.remotes.setNightVisibilityBoost(isNightRain);
     this.audio.setRainAmbience(isNightRain);
     this.world.setBrickDestroyedHandler((brickId, center, color) => {
       this.arenaBuilder.hideDestructibleBrick(brickId);
@@ -1461,8 +1465,15 @@ export class GameEngine {
         -Math.PI * 0.49,
         Math.PI * 0.49,
       );
+      const shipSwellRoll = this.arenaBlueprint.isCargoShip
+        ? Math.sin(this.simTime * 0.92) * 0.014 * (1 - adsBlendNow * 0.65)
+        : 0;
       this.camera.rotation.z =
-        this.slideCameraRoll + this.recoil.cameraRoll + this.shake.roll + this.shake.flinchRoll;
+        this.slideCameraRoll +
+        this.recoil.cameraRoll +
+        this.shake.roll +
+        this.shake.flinchRoll +
+        shipSwellRoll;
       this.audio.updateListener(
         this.camera.position,
         this.camera.rotation.y,
@@ -1502,6 +1513,10 @@ export class GameEngine {
     }
 
     this.arenaBuilder.update(rawDt, this.simTime + this.menuOrbitAngle, this.camera.position);
+    const thunder = this.arenaBuilder.consumePendingThunder();
+    if (thunder) {
+      this.audio.playThunder(thunder.delaySec, thunder.intensity);
+    }
 
     if (this.renderer) {
       const showVm = this.phase === 'playing' && !this.weapons.isSniperScopeActive();

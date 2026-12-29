@@ -34,6 +34,7 @@ export class RemoteCombatants {
   private brickBuilder: BrickBuilder;
   private palette: PlasticPalette;
   private assets: AssetLibrary | null = null;
+  private nightVisibilityBoost = false;
   private scratchPos: Vec3 = { x: 0, y: 0, z: 0 };
 
   constructor(brickBuilder: BrickBuilder, palette: PlasticPalette) {
@@ -43,6 +44,13 @@ export class RemoteCombatants {
 
   setAssetLibrary(assets: AssetLibrary): void {
     this.assets = assets;
+  }
+
+  setNightVisibilityBoost(enabled: boolean): void {
+    this.nightVisibilityBoost = enabled;
+    for (const entry of this.entries.values()) {
+      entry.mesh.setNightRimBoost(enabled);
+    }
   }
 
   pushSnapshot(
@@ -61,6 +69,7 @@ export class RemoteCombatants {
       if (!entry) {
         const mesh = new BlockCharacterMesh(p.team, p.weaponId, this.brickBuilder, this.palette, this.assets ?? undefined);
         mesh.setEvolutionVisual(p.evolution);
+        mesh.setNightRimBoost(this.nightVisibilityBoost);
         this.root.add(mesh.root);
         entry = {
           id: p.id,

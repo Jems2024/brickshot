@@ -176,7 +176,11 @@ export class ProceduralAudio {
   private silentMediaEl: HTMLAudioElement | null = null;
   private interruptionResumeBound = false;
   private rainDesired = false;
-  private rainNode: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private stormNodes: {
+    rain: { source: AudioBufferSourceNode; gain: GainNode };
+    wind?: { source: AudioBufferSourceNode; lfo: OscillatorNode; gain: GainNode };
+    waves?: { source: AudioBufferSourceNode; lfo: OscillatorNode; gain: GainNode };
+  } | null = null;
   private masterGain: GainNode | null = null;
   private sfxBus: GainNode | null = null;
   private musicBus: GainNode | null = null;
@@ -251,8 +255,8 @@ export class ProceduralAudio {
   }
 
   /**
-   * Loops gentle filtered rain ambiance on night-rain maps (routed into sfxBus
-   * so SFX volume and mute controls automatically apply).
+   * Loops balanced 3-layer marine storm soundscape (rain + sea wind + ocean waves)
+   * routed into sfxBus and capped strictly under footsteps/gunshots/hitmarkers.
    */
   setRainAmbience(active: boolean): void {
     this.rainDesired = active;
@@ -263,61 +267,155 @@ export class ProceduralAudio {
     return this.rainDesired;
   }
 
+  /**
+   * Schedules a low-passed distant thunder rumble after a lightning flash.
+   */
+  playThunder(delaySec: number, intensity = 0.8): void {
+    if (!this.ctx || !this.sfxBus || !this.noiseBuffer || this.sfxMuted) return;
+    if (this.effectiveSfxVolume <= 0.01) return;
+    if (typeof this.ctx.createBiquadFilter !== 'function') return;
+    if (this.ctx.state !== undefined && this.ctx.state !== 'running') return;
+
+    const start = this.ctx.currentTime + Math.max(0, delaySec);
+    const dur = 2.6;
+    const peak = Math.max(0.02, Math.min(0.24, 0.19 * intensity * this.effectiveSfxVolume));
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(160, start);
+    lp.frequency.exponentialRampToValueAtTime(55, start + dur);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, start);
+    g.gain.linearRampToValueAtTime(peak, start + 0.18);
+    g.gain.exponentialRampToValueAtTime(peak * 0.42, start + 0.72);
+    g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+
+    src.connect(lp).connect(g).connect(this.sfxBus);
+    src.start(start);
+    src.stop(start + dur + 0.06);
+  }
+
   private syncRainAmbience(): void {
     if (!this.ctx || !this.sfxBus || !this.noiseBuffer) return;
     if (typeof this.ctx.createBiquadFilter !== 'function') return;
     const t = this.ctx.currentTime;
-    const targetGain = this.rainDesired && !this.sfxMuted ? 0.085 * this.effectiveSfxVolume : 0;
+    const activeScale = this.rainDesired && !this.sfxMuted ? this.effectiveSfxVolume : 0;
+    const rainGain = 0.062 * activeScale;
+    const windGain = 0.036 * activeScale;
+    const wavesGain = 0.048 * activeScale;
 
     if (!this.rainDesired) {
-      if (this.rainNode) {
-        const old = this.rainNode;
-        this.rainNode = null;
-        try {
-          old.gain.gain.cancelScheduledValues(t);
-          old.gain.gain.setValueAtTime(old.gain.gain.value, t);
-          old.gain.gain.linearRampToValueAtTime(0.0001, t + 0.3);
-          old.source.stop(t + 0.32);
-          old.source.onended = () => {
-            try {
-              old.source.disconnect();
-              old.gain.disconnect();
-            } catch {
-              // Ignore cleanup errors.
-            }
-          };
-        } catch {
-          // Ignore already-stopped source.
-        }
+      if (this.stormNodes) {
+        const old = this.stormNodes;
+        this.stormNodes = null;
+        const stopAndFade = (src: AudioBufferSourceNode, g: GainNode, lfo?: OscillatorNode): void => {
+          try {
+            g.gain.cancelScheduledValues(t);
+            g.gain.setValueAtTime(g.gain.value, t);
+            g.gain.linearRampToValueAtTime(0.0001, t + 0.3);
+            src.stop(t + 0.32);
+            lfo?.stop(t + 0.32);
+            src.onended = () => {
+              try {
+                src.disconnect();
+                g.disconnect();
+                lfo?.disconnect();
+              } catch {
+                // Ignore cleanup errors.
+              }
+            };
+          } catch {
+            // Ignore already-stopped nodes.
+          }
+        };
+        stopAndFade(old.rain.source, old.rain.gain);
+        if (old.wind) stopAndFade(old.wind.source, old.wind.gain, old.wind.lfo);
+        if (old.waves) stopAndFade(old.waves.source, old.waves.gain, old.waves.lfo);
       }
       return;
     }
 
     if (this.ctx.state !== undefined && this.ctx.state !== 'running') return;
 
-    if (!this.rainNode) {
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      src.loop = true;
+    if (!this.stormNodes) {
+      // Layer 1: Dense wind-driven rain bed
+      const rainSrc = this.ctx.createBufferSource();
+      rainSrc.buffer = this.noiseBuffer;
+      rainSrc.loop = true;
+      const rainBp = this.ctx.createBiquadFilter();
+      rainBp.type = 'bandpass';
+      rainBp.frequency.value = 1250;
+      rainBp.Q.value = 0.65;
+      const rainLp = this.ctx.createBiquadFilter();
+      rainLp.type = 'lowpass';
+      rainLp.frequency.value = 3400;
+      const rainG = this.ctx.createGain();
+      rainG.gain.setValueAtTime(0.0001, t);
+      rainG.gain.setTargetAtTime(rainGain, t, 0.22);
+      rainSrc.connect(rainBp).connect(rainLp).connect(rainG).connect(this.sfxBus);
+      rainSrc.start(t);
 
-      const bandpass = this.ctx.createBiquadFilter();
-      bandpass.type = 'bandpass';
-      bandpass.frequency.value = 1150;
-      bandpass.Q.value = 0.65;
+      // Layer 2: Slow LFO sea wind gusts
+      let windEntry: { source: AudioBufferSourceNode; lfo: OscillatorNode; gain: GainNode } | undefined;
+      let wavesEntry: { source: AudioBufferSourceNode; lfo: OscillatorNode; gain: GainNode } | undefined;
+      if (typeof this.ctx.createOscillator === 'function') {
+        const windSrc = this.ctx.createBufferSource();
+        windSrc.buffer = this.noiseBuffer;
+        windSrc.loop = true;
+        const windBp = this.ctx.createBiquadFilter();
+        windBp.type = 'bandpass';
+        windBp.frequency.value = 420;
+        windBp.Q.value = 1.1;
+        const windLfo = this.ctx.createOscillator();
+        windLfo.type = 'sine';
+        windLfo.frequency.value = 0.14;
+        const windLfoGain = this.ctx.createGain();
+        windLfoGain.gain.value = 180;
+        windLfo.connect(windLfoGain).connect(windBp.frequency);
+        const windG = this.ctx.createGain();
+        windG.gain.setValueAtTime(0.0001, t);
+        windG.gain.setTargetAtTime(windGain, t, 0.35);
+        windSrc.connect(windBp).connect(windG).connect(this.sfxBus);
+        windSrc.start(t);
+        windLfo.start(t);
+        windEntry = { source: windSrc, lfo: windLfo, gain: windG };
 
-      const lowpass = this.ctx.createBiquadFilter();
-      lowpass.type = 'lowpass';
-      lowpass.frequency.value = 3200;
+        // Layer 3: Rolling ocean waves
+        const waveSrc = this.ctx.createBufferSource();
+        waveSrc.buffer = this.noiseBuffer;
+        waveSrc.loop = true;
+        const waveLp = this.ctx.createBiquadFilter();
+        waveLp.type = 'lowpass';
+        waveLp.frequency.value = 220;
+        const waveLfo = this.ctx.createOscillator();
+        waveLfo.type = 'sine';
+        waveLfo.frequency.value = 0.11;
+        const waveLfoGain = this.ctx.createGain();
+        waveLfoGain.gain.value = 95;
+        waveLfo.connect(waveLfoGain).connect(waveLp.frequency);
+        const waveG = this.ctx.createGain();
+        waveG.gain.setValueAtTime(0.0001, t);
+        waveG.gain.setTargetAtTime(wavesGain, t, 0.45);
+        waveSrc.connect(waveLp).connect(waveG).connect(this.sfxBus);
+        waveSrc.start(t);
+        waveLfo.start(t);
+        wavesEntry = { source: waveSrc, lfo: waveLfo, gain: waveG };
+      }
 
-      const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.setTargetAtTime(targetGain, t, 0.2);
-
-      src.connect(bandpass).connect(lowpass).connect(gain).connect(this.sfxBus);
-      src.start(t);
-      this.rainNode = { source: src, gain };
+      this.stormNodes = {
+        rain: { source: rainSrc, gain: rainG },
+        wind: windEntry,
+        waves: wavesEntry,
+      };
     } else {
-      this.rainNode.gain.gain.setTargetAtTime(targetGain, t, 0.15);
+      this.stormNodes.rain.gain.gain.setTargetAtTime(rainGain, t, 0.15);
+      this.stormNodes.wind?.gain.gain.setTargetAtTime(windGain, t, 0.18);
+      this.stormNodes.waves?.gain.gain.setTargetAtTime(wavesGain, t, 0.18);
     }
   }
 

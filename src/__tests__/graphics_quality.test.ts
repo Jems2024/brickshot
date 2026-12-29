@@ -459,8 +459,43 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
         const palette = new PlasticPalette();
         const builder = new ArenaBuilder(geom, palette);
         builder.build(bp, world);
-        expect(builder.getRainMesh()).not.toBeNull();
+
+        // Volumetric ship floodlights, warm corridor lamps, red beacons & dynamic lights
+        const counts = builder.getStormLightCounts();
+        expect(counts.beams).toBeGreaterThanOrEqual(6);
+        expect(counts.lamps).toBeGreaterThanOrEqual(6);
+        expect(counts.beacons).toBeGreaterThanOrEqual(6);
+        expect(counts.pointLights).toBeGreaterThanOrEqual(4);
+
+        // Rain shelter occlusion under central covered catwalk vs open deck
+        expect(builder.getRainShelterCount()).toBeGreaterThanOrEqual(1);
+        expect(builder.isPointUnderRainShelter(0, 1.5, 0)).toBe(true);
+        expect(builder.isPointUnderRainShelter(0, 1.5, 16)).toBe(false);
+
+        // Quality scaling: fewer drops & splashes on mobile low quality
+        const rain = builder.getRainMesh();
+        const splashes = builder.getRainSplashMesh();
+        expect(rain).not.toBeNull();
+        expect(splashes).not.toBeNull();
         expect(builder.getOceanMesh()).not.toBeNull();
+
+        builder.setQuality('ultra');
+        expect(rain!.count).toBe(760);
+        expect(splashes!.count).toBe(140);
+        builder.setQuality('high');
+        expect(rain!.count).toBe(560);
+        expect(splashes!.count).toBe(140);
+        builder.setQuality('low');
+        expect(rain!.count).toBe(180);
+        expect(splashes!.count).toBe(40);
+
+        // Soft lightning queues a realistic delayed thunder event
+        builder.triggerLightningNow();
+        const thunder = builder.consumePendingThunder();
+        expect(thunder).not.toBeNull();
+        expect(thunder!.delaySec).toBeGreaterThanOrEqual(0.8);
+        expect(builder.consumePendingThunder()).toBeNull();
+
         builder.update(0.016, 1.0, { x: 0, y: 1.7, z: 0 });
         builder.dispose();
         palette.dispose();

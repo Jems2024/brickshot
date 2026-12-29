@@ -310,6 +310,7 @@ export class BlockCharacterMesh {
   private visorMat: THREE.MeshStandardMaterial;
   private sharedArmor = false;
   private stageDim = 0;
+  private nightRimEnabled = false;
   private weaponVisiblePref = true;
   private presentationTimer = 0;
   private readonly presentationDuration = 0.95;
@@ -785,11 +786,25 @@ export class BlockCharacterMesh {
   }
 
   setStageDim(dim: number): void {
-    const clamped = Math.max(0, Math.min(1, dim));
-    this.stageDim = clamped;
+    this.stageDim = Math.max(0, Math.min(1, dim));
     if (this.hitFlashTimer > 0) return;
-    const bright = 1 - clamped * 0.74;
-    const emBright = 1 - clamped * 0.78;
+    this.applyBaseMaterialState();
+  }
+
+  setNightRimBoost(enabled: boolean): void {
+    this.nightRimEnabled = enabled;
+    if (this.hitFlashTimer > 0) return;
+    this.applyBaseMaterialState();
+  }
+
+  isNightRimEnabled(): boolean {
+    return this.nightRimEnabled;
+  }
+
+  private applyBaseMaterialState(): void {
+    const bright = 1 - this.stageDim * 0.74;
+    const emBright = 1 - this.stageDim * 0.78;
+    const rimHex = this.team === 'red' ? 0xd93829 : 0x1e9be0;
     for (const entry of this.flashMaterials) {
       let baseCol = this.baseColors.get(entry.mat);
       if (!baseCol) {
@@ -797,7 +812,22 @@ export class BlockCharacterMesh {
         this.baseColors.set(entry.mat, baseCol);
       }
       entry.mat.color.setRGB(baseCol.r * bright, baseCol.g * bright, baseCol.b * bright);
-      entry.mat.emissiveIntensity = entry.baseEmissiveIntensity * emBright;
+      if (this.nightRimEnabled && this.stageDim === 0) {
+        if (entry.baseEmissiveHex !== 0) {
+          entry.mat.emissive.setHex(entry.baseEmissiveHex);
+          entry.mat.emissiveIntensity = Math.max(entry.baseEmissiveIntensity, 0.045);
+        } else {
+          entry.mat.emissive.setHex(rimHex);
+          entry.mat.emissiveIntensity = 0.045;
+        }
+      } else {
+        entry.mat.emissive.setHex(entry.baseEmissiveHex);
+        entry.mat.emissiveIntensity = entry.baseEmissiveIntensity * emBright;
+      }
+    }
+    if (!this.isSkeletal) {
+      const baseVisor = TEAM_ARMOR_COLORS[this.team].visorIntensity;
+      this.visorMat.emissiveIntensity = this.nightRimEnabled ? Math.max(baseVisor, 1.85) : baseVisor;
     }
   }
 
@@ -1017,13 +1047,13 @@ export class BlockCharacterMesh {
         // Natural relaxed arms resting by sides; right arm carries primary weapon at low-ready.
         this.applyMeshyBoneDelta('mixamorigLeftArm', 0.04, 0, -0.14 - breath * 0.01);
         this.applyMeshyBoneDelta('mixamorigLeftForeArm', 0.12, 0, 0.06);
-        this.applyMeshyBoneDelta('mixamorigRightArm', 0.10 + pEnv * 0.24, 0, 0.18 + breath * 0.01 + pEnv * 0.16);
-        this.applyMeshyBoneDelta('mixamorigRightForeArm', 0.26 + pEnv * 0.34, -0.16, -0.08 - pEnv * 0.10);
+        this.applyMeshyBoneDelta('mixamorigRightArm', -0.10 - pEnv * 0.22, 0, -0.06 - breath * 0.01 - pEnv * 0.10);
+        this.applyMeshyBoneDelta('mixamorigRightForeArm', -0.20 - pEnv * 0.24, 0, 0);
 
-        // Angle primary weapon cleanly downward-forward along relaxed right hand without clipping thigh.
-        this.weaponMount.position.set(0.0, 7.0, 2.0);
-        this.weaponMount.rotation.set(Math.PI * 0.5, Math.PI, 0);
-        this.weaponRecoilGroup.rotation.set(0.28, -0.14, 0.06);
+        // Angle primary weapon cleanly outward-forward-downward (exact Mixamo hand local Euler).
+        this.weaponMount.position.set(2.0, 9.5, 4.5);
+        this.weaponMount.rotation.set(1.31, 0.441, 2.857);
+        this.weaponRecoilGroup.rotation.set(0, 0, 0);
         return;
       }
 
@@ -1036,6 +1066,12 @@ export class BlockCharacterMesh {
       this.playLoopClip(1.0, 'idle');
       this.mixer.update(dt);
       return;
+    }
+
+    // Restore default Meshy combat hand orientation if returning from team showcase.
+    if (this.isMeshy && this.showcasePose === 'combat') {
+      this.weaponMount.position.set(0.0, 7.0, 2.0);
+      this.weaponMount.rotation.set(Math.PI * 0.5, Math.PI, 0);
     }
 
     // Showcase poses (Menu JUGAR lobby & EQUIPO spotlight)
@@ -1253,10 +1289,7 @@ export class BlockCharacterMesh {
     if (this.hitFlashTimer > 0) {
       this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
       if (this.hitFlashTimer === 0) {
-        for (const entry of this.flashMaterials) {
-          entry.mat.emissive.setHex(entry.baseEmissiveHex);
-          entry.mat.emissiveIntensity = entry.baseEmissiveIntensity;
-        }
+        this.applyBaseMaterialState();
       }
     }
   }

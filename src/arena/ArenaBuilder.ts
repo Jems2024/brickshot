@@ -37,29 +37,75 @@ interface PatrolDrone {
 }
 
 const MOTE_COUNT = 96;
-const RAIN_COUNT_HIGH = 320;
-const RAIN_COUNT_LOW = 140;
+const RAIN_COUNT_ULTRA = 760;
+const RAIN_COUNT_HIGH = 560;
+const RAIN_COUNT_LOW = 180;
+const SPLASH_COUNT_HIGH = 140;
+const SPLASH_COUNT_LOW = 40;
+
+export interface RainShelterBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  minY: number;
+  maxY: number;
+}
+
+interface StormBeacon {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshStandardMaterial;
+  sprite: THREE.Sprite | null;
+  phase: number;
+}
+
+export interface PendingThunderEvent {
+  delaySec: number;
+  intensity: number;
+}
 
 export class ArenaBuilder {
   readonly root = new THREE.Group();
   private destructibleMesh: THREE.InstancedMesh | null = null;
   private floorMesh: THREE.Mesh | null = null;
+  private floorLowMat: THREE.MeshStandardMaterial | null = null;
   private floorStandardMat: THREE.MeshPhysicalNodeMaterial | null = null;
   private floorUltraMat: THREE.MeshPhysicalNodeMaterial | null = null;
   private floorReflectionsEnabled = true;
   private currentQuality: GraphicsQuality = 'high';
   private sunLight: THREE.DirectionalLight | null = null;
+  private stormHemiLight: THREE.HemisphereLight | null = null;
+  private moonBaseIntensity = 1.85;
+  private hemiBaseIntensity = 0.72;
   private goldenHourSky: GoldenHourSky | null = null;
+  private stormSkyMesh: THREE.Mesh | null = null;
   private citySkyline: CitySkylineBuilder | null = null;
   private propRoot = new THREE.Group();
   private moteMesh: THREE.InstancedMesh | null = null;
   private moteOffsets = new Float32Array(MOTE_COUNT * 3);
   private moteSpeeds = new Float32Array(MOTE_COUNT);
   private isNightRain = false;
+  private isCargoShip = false;
   private rainMesh: THREE.InstancedMesh | null = null;
-  private rainOffsets = new Float32Array(RAIN_COUNT_HIGH * 3);
-  private rainSpeeds = new Float32Array(RAIN_COUNT_HIGH);
+  private rainOffsets = new Float32Array(RAIN_COUNT_ULTRA * 3);
+  private rainSpeeds = new Float32Array(RAIN_COUNT_ULTRA);
+  private rainShelterBoxes: RainShelterBox[] = [];
+  private groundObstacleFootprints: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+  private rainSplashMesh: THREE.InstancedMesh | null = null;
+  private splashPositions = new Float32Array(SPLASH_COUNT_HIGH * 2);
+  private splashPhases = new Float32Array(SPLASH_COUNT_HIGH);
+  private splashSpeeds = new Float32Array(SPLASH_COUNT_HIGH);
   private oceanMesh: THREE.Mesh | null = null;
+  private oceanBaseXZ: Float32Array | null = null;
+  private oceanFrameTick = 0;
+  private volumetricBeams: THREE.MeshBasicMaterial[] = [];
+  private shipPointLights: THREE.PointLight[] = [];
+  private warmLamps: THREE.Mesh[] = [];
+  private beacons: StormBeacon[] = [];
+  private lightningCooldown = 11.0;
+  private lightningTimer = 0;
+  private lightningDuration = 0.48;
+  private pendingThunder: PendingThunderEvent | null = null;
   private drones: PatrolDrone[] = [];
   private dummy = new THREE.Object3D();
   private geomFactory: BrickGeometryFactory;
@@ -85,12 +131,22 @@ export class ArenaBuilder {
     this.built = true;
     this.builtMapId = blueprint.id;
     this.isNightRain = blueprint.environment === 'nightRain';
+    this.isCargoShip = Boolean(blueprint.isCargoShip);
+    this.rainShelterBoxes = [];
+    this.groundObstacleFootprints = [];
+    this.volumetricBeams = [];
+    this.shipPointLights = [];
+    this.warmLamps = [];
+    this.beacons = [];
+    this.pendingThunder = null;
+    this.lightningTimer = 0;
+    this.lightningCooldown = 10.5;
     this.root.clear();
     this.drones.length = 0;
     world.clear();
 
     this.addSkyAndLighting(this.isNightRain);
-    this.addBaseplateFloor(blueprint.halfSize, this.isNightRain, Boolean(blueprint.isCargoShip));
+    this.addBaseplateFloor(blueprint.halfSize, this.isNightRain, this.isCargoShip);
 
     // Group static blocks by color using smooth beveled unit geometry.
     const buckets = new Map<PlasticColorName, ArenaBlockSpec[]>();
@@ -103,14 +159,20 @@ export class ArenaBuilder {
       arr.push(block);
 
       if (!block.decorOnly) {
-        world.addStaticBox({
-          minX: block.x - block.w * 0.5,
-          minY: block.y,
-          minZ: block.z - block.d * 0.5,
-          maxX: block.x + block.w * 0.5,
-          maxY: block.y + block.h,
-          maxZ: block.z + block.d * 0.5,
-        });
+        const minX = block.x - block.w * 0.5;
+        const maxX = block.x + block.w * 0.5;
+        const minZ = block.z - block.d * 0.5;
+        const maxZ = block.z + block.d * 0.5;
+        const minY = block.y;
+        const maxY = block.y + block.h;
+        world.addStaticBox({ minX, minY, minZ, maxX, maxY, maxZ });
+        if (this.isNightRain) {
+          if (block.y >= 2.2) {
+            this.rainShelterBoxes.push({ minX, maxX, minZ, maxZ, minY, maxY });
+          } else if (block.y < 0.8 && block.h >= 0.45) {
+            this.groundObstacleFootprints.push({ minX, maxX, minZ, maxZ });
+          }
+        }
       }
     }
 
@@ -225,8 +287,12 @@ export class ArenaBuilder {
       this.addUtilityCables(blueprint.halfSize);
       this.addDrones();
     }
+    if (this.isCargoShip) {
+      this.addShipStormLighting();
+    }
     if (this.isNightRain) {
       this.addRainSystem();
+      this.addRainSplashes(blueprint.halfSize);
     } else {
       this.addDustMotes();
     }
@@ -282,7 +348,9 @@ export class ArenaBuilder {
 
   private applyFloorMaterial(): void {
     if (!this.floorMesh) return;
-    if (this.currentQuality === 'ultra' && this.floorReflectionsEnabled && this.floorUltraMat) {
+    if (this.currentQuality === 'low' && this.floorLowMat) {
+      this.floorMesh.material = this.floorLowMat;
+    } else if (this.currentQuality === 'ultra' && this.floorReflectionsEnabled && this.floorUltraMat) {
       this.floorMesh.material = this.floorUltraMat;
     } else if (this.floorStandardMat) {
       this.floorMesh.material = this.floorStandardMat;
@@ -296,7 +364,22 @@ export class ArenaBuilder {
       this.moteMesh.visible = quality !== 'low';
     }
     if (this.rainMesh) {
-      this.rainMesh.count = quality === 'low' ? RAIN_COUNT_LOW : RAIN_COUNT_HIGH;
+      this.rainMesh.count =
+        quality === 'low'
+          ? RAIN_COUNT_LOW
+          : quality === 'ultra'
+            ? RAIN_COUNT_ULTRA
+            : RAIN_COUNT_HIGH;
+    }
+    if (this.rainSplashMesh) {
+      this.rainSplashMesh.count = quality === 'low' ? SPLASH_COUNT_LOW : SPLASH_COUNT_HIGH;
+    }
+    for (const pl of this.shipPointLights) {
+      pl.visible = quality !== 'low';
+    }
+    const beamOpacity = quality === 'low' ? 0.08 : quality === 'ultra' ? 0.15 : 0.14;
+    for (const bm of this.volumetricBeams) {
+      bm.opacity = beamOpacity;
     }
     this.goldenHourSky?.setQuality(quality);
     if (this.sunLight) {
@@ -423,13 +506,26 @@ export class ArenaBuilder {
     this.root.clear();
     this.destructibleMesh = null;
     this.floorMesh = null;
+    this.floorLowMat = null;
     this.floorStandardMat = null;
     this.floorUltraMat = null;
     this.sunLight = null;
+    this.stormHemiLight = null;
+    this.stormSkyMesh = null;
     this.moteMesh = null;
     this.rainMesh = null;
+    this.rainSplashMesh = null;
+    this.rainShelterBoxes = [];
+    this.groundObstacleFootprints = [];
+    this.volumetricBeams = [];
+    this.shipPointLights = [];
+    this.warmLamps = [];
+    this.beacons = [];
     this.oceanMesh = null;
+    this.oceanBaseXZ = null;
+    this.pendingThunder = null;
     this.isNightRain = false;
+    this.isCargoShip = false;
     this.drones.length = 0;
     this.built = false;
     this.builtMapId = null;
@@ -439,8 +535,56 @@ export class ArenaBuilder {
     return this.rainMesh;
   }
 
+  getRainSplashMesh(): THREE.InstancedMesh | null {
+    return this.rainSplashMesh;
+  }
+
   getOceanMesh(): THREE.Mesh | null {
     return this.oceanMesh;
+  }
+
+  getRainShelterCount(): number {
+    return this.rainShelterBoxes.length;
+  }
+
+  getStormLightCounts(): { beams: number; lamps: number; beacons: number; pointLights: number } {
+    return {
+      beams: this.volumetricBeams.length,
+      lamps: this.warmLamps.length,
+      beacons: this.beacons.length,
+      pointLights: this.shipPointLights.length,
+    };
+  }
+
+  isPointUnderRainShelter(x: number, y: number, z: number): boolean {
+    for (const box of this.rainShelterBoxes) {
+      if (
+        x >= box.minX - 0.15 &&
+        x <= box.maxX + 0.15 &&
+        z >= box.minZ - 0.15 &&
+        z <= box.maxZ + 0.15 &&
+        y <= box.maxY + 0.25
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  triggerLightningNow(): void {
+    if (!this.isNightRain) return;
+    this.lightningTimer = this.lightningDuration;
+    this.lightningCooldown = 9.5 + Math.random() * 7.0;
+    this.pendingThunder = {
+      delaySec: 0.9 + Math.random() * 1.5,
+      intensity: 0.65 + Math.random() * 0.35,
+    };
+  }
+
+  consumePendingThunder(): PendingThunderEvent | null {
+    const ev = this.pendingThunder;
+    this.pendingThunder = null;
+    return ev;
   }
 
   update(dt: number, time: number, focusPos?: { x: number; y: number; z: number }): void {
@@ -503,54 +647,151 @@ export class ArenaBuilder {
         const idx = i * 3;
         const speed = this.rainSpeeds[i];
         this.rainOffsets[idx + 1] -= speed * dt;
-        this.rainOffsets[idx] -= speed * 0.08 * dt;
+        this.rainOffsets[idx] -= speed * 0.22 * dt;
+        this.rainOffsets[idx + 2] -= speed * 0.11 * dt;
         if (this.rainOffsets[idx + 1] < 0) {
-          this.rainOffsets[idx + 1] = 20 + (i % 10) * 0.6;
+          this.rainOffsets[idx + 1] = 22 + (i % 12) * 0.55;
         }
         if (this.rainOffsets[idx] < -halfSpan) this.rainOffsets[idx] += halfSpan * 2;
         if (this.rainOffsets[idx] > halfSpan) this.rainOffsets[idx] -= halfSpan * 2;
-        this.dummy.position.set(
-          fx + this.rainOffsets[idx],
-          this.rainOffsets[idx + 1],
-          fz + this.rainOffsets[idx + 2],
-        );
-        this.dummy.rotation.set(0, 0, -0.08);
-        this.dummy.scale.setScalar(1);
+        if (this.rainOffsets[idx + 2] < -halfSpan) this.rainOffsets[idx + 2] += halfSpan * 2;
+        if (this.rainOffsets[idx + 2] > halfSpan) this.rainOffsets[idx + 2] -= halfSpan * 2;
+
+        const wx = fx + this.rainOffsets[idx];
+        const wy = this.rainOffsets[idx + 1];
+        const wz = fz + this.rainOffsets[idx + 2];
+        if (this.isPointUnderRainShelter(wx, wy, wz)) {
+          this.dummy.position.set(wx, -50, wz);
+          this.dummy.scale.setScalar(0);
+        } else {
+          this.dummy.position.set(wx, wy, wz);
+          this.dummy.rotation.set(0.11, 0, -0.22);
+          this.dummy.scale.setScalar(1);
+        }
         this.dummy.updateMatrix();
         this.rainMesh.setMatrixAt(i, this.dummy.matrix);
       }
       this.rainMesh.instanceMatrix.needsUpdate = true;
     }
+
+    if (this.rainSplashMesh && this.rainSplashMesh.visible) {
+      const count = this.rainSplashMesh.count;
+      for (let i = 0; i < count; i++) {
+        this.splashPhases[i] = (this.splashPhases[i] + dt * this.splashSpeeds[i]) % 1.0;
+        const p = this.splashPhases[i];
+        const s = 0.25 + p * 1.45;
+        const fade = p < 0.85 ? s : s * ((1.0 - p) / 0.15);
+        this.dummy.position.set(this.splashPositions[i * 2], 0.035, this.splashPositions[i * 2 + 1]);
+        this.dummy.rotation.set(-Math.PI * 0.5, 0, 0);
+        this.dummy.scale.setScalar(Math.max(0.001, fade));
+        this.dummy.updateMatrix();
+        this.rainSplashMesh.setMatrixAt(i, this.dummy.matrix);
+      }
+      this.rainSplashMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (this.beacons.length > 0) {
+      for (const b of this.beacons) {
+        const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(time * 2.8 + b.phase));
+        b.mat.emissiveIntensity = 1.2 + pulse * 2.8;
+        if (b.sprite) {
+          const s = 0.9 + pulse * 0.9;
+          b.sprite.scale.set(s, s, 1);
+          (b.sprite.material as THREE.SpriteMaterial).opacity = 0.35 + pulse * 0.52;
+        }
+      }
+    }
+
+    if (this.oceanMesh && this.oceanBaseXZ) {
+      this.oceanFrameTick++;
+      const shouldUpdate = this.currentQuality !== 'low' || (this.oceanFrameTick & 1) === 0;
+      if (shouldUpdate) {
+        const posAttr = this.oceanMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const arr = posAttr.array as Float32Array;
+        const vertCount = posAttr.count;
+        // PlaneGeometry rotated X by -PI/2 has local XY -> world X(-Z), local Z -> world Y
+        for (let i = 0; i < vertCount; i++) {
+          const bx = this.oceanBaseXZ[i * 2];
+          const by = this.oceanBaseXZ[i * 2 + 1];
+          const h =
+            Math.sin(bx * 0.08 + time * 1.65) * 0.58 +
+            Math.cos(by * 0.065 - time * 1.3) * 0.48 +
+            Math.sin((bx + by) * 0.045 + time * 0.95) * 0.24;
+          arr[i * 3 + 2] = h;
+        }
+        posAttr.needsUpdate = true;
+      }
+    }
+
+    if (this.isNightRain && this.sunLight) {
+      if (this.lightningTimer > 0) {
+        this.lightningTimer = Math.max(0, this.lightningTimer - dt);
+        const norm = 1 - this.lightningTimer / this.lightningDuration;
+        // Soft double-flicker sheet lightning (gentle boost, never harsh whiteout).
+        const f1 = Math.max(0, Math.sin(Math.min(1, norm / 0.35) * Math.PI)) * (norm < 0.35 ? 1 : 0);
+        const f2 =
+          norm > 0.45 && norm < 0.95
+            ? Math.max(0, Math.sin(((norm - 0.45) / 0.5) * Math.PI)) * 0.68
+            : 0;
+        const pulse = Math.max(f1, f2);
+        this.sunLight.intensity = this.moonBaseIntensity + pulse * 1.65;
+        if (this.stormHemiLight) {
+          this.stormHemiLight.intensity = this.hemiBaseIntensity + pulse * 0.55;
+        }
+        if (this.stormSkyMesh) {
+          const sm = this.stormSkyMesh.material as THREE.MeshBasicMaterial;
+          sm.color.setRGB(1 + pulse * 0.35, 1 + pulse * 0.42, 1 + pulse * 0.55);
+        }
+      } else {
+        this.sunLight.intensity = this.moonBaseIntensity;
+        if (this.stormHemiLight) {
+          this.stormHemiLight.intensity = this.hemiBaseIntensity;
+        }
+        if (this.stormSkyMesh) {
+          const sm = this.stormSkyMesh.material as THREE.MeshBasicMaterial;
+          sm.color.setRGB(1, 1, 1);
+        }
+        this.lightningCooldown -= dt;
+        if (this.lightningCooldown <= 0) {
+          this.triggerLightningNow();
+        }
+      }
+    }
   }
 
   private addRainSystem(): void {
-    const geom = new THREE.BoxGeometry(0.032, 1.05, 0.032);
+    const geom = new THREE.BoxGeometry(0.018, 1.42, 0.018);
     const mat = new THREE.MeshBasicMaterial({
-      color: 0xbfe4ff,
+      color: 0xaad4ff,
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.48,
       depthWrite: false,
     });
-    const inst = new THREE.InstancedMesh(geom, mat, RAIN_COUNT_HIGH);
+    const inst = new THREE.InstancedMesh(geom, mat, RAIN_COUNT_ULTRA);
     inst.name = 'arena_rain_streaks';
     inst.frustumCulled = false;
     inst.castShadow = false;
     inst.receiveShadow = false;
     inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    inst.count = this.currentQuality === 'low' ? RAIN_COUNT_LOW : RAIN_COUNT_HIGH;
+    inst.count =
+      this.currentQuality === 'low'
+        ? RAIN_COUNT_LOW
+        : this.currentQuality === 'ultra'
+          ? RAIN_COUNT_ULTRA
+          : RAIN_COUNT_HIGH;
 
-    for (let i = 0; i < RAIN_COUNT_HIGH; i++) {
+    for (let i = 0; i < RAIN_COUNT_ULTRA; i++) {
       const idx = i * 3;
       this.rainOffsets[idx] = (Math.random() - 0.5) * 48;
       this.rainOffsets[idx + 1] = Math.random() * 24;
       this.rainOffsets[idx + 2] = (Math.random() - 0.5) * 48;
-      this.rainSpeeds[i] = 24 + Math.random() * 9;
+      this.rainSpeeds[i] = 28 + Math.random() * 10;
       this.dummy.position.set(
         this.rainOffsets[idx],
         this.rainOffsets[idx + 1],
         this.rainOffsets[idx + 2],
       );
-      this.dummy.rotation.set(0, 0, -0.08);
+      this.dummy.rotation.set(0.11, 0, -0.22);
       this.dummy.scale.setScalar(1);
       this.dummy.updateMatrix();
       inst.setMatrixAt(i, this.dummy.matrix);
@@ -559,6 +800,261 @@ export class ArenaBuilder {
     this.ownedResources.push(geom, mat);
     this.rainMesh = inst;
     this.root.add(inst);
+  }
+
+  private addRainSplashes(halfSize: number): void {
+    const geom = new THREE.RingGeometry(0.06, 0.16, 10);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xbde0ff,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const inst = new THREE.InstancedMesh(geom, mat, SPLASH_COUNT_HIGH);
+    inst.name = 'arena_rain_splashes';
+    inst.frustumCulled = false;
+    inst.castShadow = false;
+    inst.receiveShadow = false;
+    inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    inst.count = this.currentQuality === 'low' ? SPLASH_COUNT_LOW : SPLASH_COUNT_HIGH;
+
+    const span = halfSize - 1.2;
+    let placed = 0;
+    let seed = 1337;
+    const rand = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    let attempts = 0;
+    while (placed < SPLASH_COUNT_HIGH && attempts < SPLASH_COUNT_HIGH * 24) {
+      attempts++;
+      const x = (rand() * 2 - 1) * span;
+      const z = (rand() * 2 - 1) * span;
+      if (this.isPointUnderRainShelter(x, 0.05, z)) continue;
+      let blocked = false;
+      for (const fp of this.groundObstacleFootprints) {
+        if (x >= fp.minX - 0.25 && x <= fp.maxX + 0.25 && z >= fp.minZ - 0.25 && z <= fp.maxZ + 0.25) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      this.splashPositions[placed * 2] = x;
+      this.splashPositions[placed * 2 + 1] = z;
+      this.splashPhases[placed] = rand();
+      this.splashSpeeds[placed] = 1.65 + rand() * 1.15;
+      this.dummy.position.set(x, 0.035, z);
+      this.dummy.rotation.set(-Math.PI * 0.5, 0, 0);
+      this.dummy.scale.setScalar(0.5);
+      this.dummy.updateMatrix();
+      inst.setMatrixAt(placed, this.dummy.matrix);
+      placed++;
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    this.ownedResources.push(geom, mat);
+    this.rainSplashMesh = inst;
+    this.root.add(inst);
+  }
+
+  private createSoftGlowTexture(r: number, g: number, b: number, size = 96): THREE.DataTexture {
+    const data = new Uint8Array(size * size * 4);
+    const c = (size - 1) * 0.5;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const d = Math.hypot((x - c) / c, (y - c) / c);
+        const a = Math.max(0, 1 - Math.pow(Math.min(1, d), 1.4));
+        const idx = (y * size + x) * 4;
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = Math.round(a * a * 255);
+      }
+    }
+    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    this.ownedResources.push(tex);
+    return tex;
+  }
+
+  private createBeamConeTexture(size = 96): THREE.DataTexture {
+    const data = new Uint8Array(size * size * 4);
+    for (let y = 0; y < size; y++) {
+      const v = y / (size - 1);
+      // Soft fade from narrow bright top to diffused deck bottom.
+      const fade = Math.pow(v, 0.9) * Math.min(1, (1 - v) * 5.0 + 0.14);
+      for (let x = 0; x < size; x++) {
+        const idx = (y * size + x) * 4;
+        data[idx] = 215;
+        data[idx + 1] = 236;
+        data[idx + 2] = 255;
+        data[idx + 3] = Math.round(Math.max(0, Math.min(1, fade)) * 255);
+      }
+    }
+    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    this.ownedResources.push(tex);
+    return tex;
+  }
+
+  private addShipStormLighting(): void {
+    const beamTex = this.createBeamConeTexture();
+    const warmGlowTex = this.createSoftGlowTexture(255, 190, 102);
+    const redGlowTex = this.createSoftGlowTexture(255, 52, 42);
+
+    const beamGeom = new THREE.CylinderGeometry(0.32, 3.8, 12.4, 16, 1, true);
+    const floodHousingGeom = new THREE.BoxGeometry(1.15, 0.24, 0.48);
+    const floodHousingMat = new THREE.MeshStandardMaterial({
+      color: 0xe6f3ff,
+      emissive: 0xcbe6ff,
+      emissiveIntensity: 3.1,
+      roughness: 0.2,
+    });
+    const beamOpacity = this.currentQuality === 'low' ? 0.08 : this.currentQuality === 'ultra' ? 0.15 : 0.14;
+    this.ownedResources.push(beamGeom, floodHousingGeom, floodHousingMat);
+
+    // 4 overhead gantry floodlights + 2 stern bridge deck floodlights with volumetric rain cones
+    const floodSpecs: Array<{ x: number; y: number; z: number; rx: number; lenScale: number }> = [
+      { x: -11.0, y: 12.6, z: 0, rx: 0, lenScale: 1.0 },
+      { x: -3.5, y: 12.6, z: 0, rx: 0, lenScale: 0.78 },
+      { x: 3.5, y: 12.6, z: 0, rx: 0, lenScale: 0.78 },
+      { x: 11.0, y: 12.6, z: 0, rx: 0, lenScale: 1.0 },
+      { x: -8.5, y: 11.2, z: -24.8, rx: 0.28, lenScale: 0.94 },
+      { x: 8.5, y: 11.2, z: -24.8, rx: 0.28, lenScale: 0.94 },
+    ];
+    for (const f of floodSpecs) {
+      const housing = new THREE.Mesh(floodHousingGeom, floodHousingMat);
+      housing.position.set(f.x, f.y, f.z);
+      housing.rotation.x = f.rx;
+      this.root.add(housing);
+
+      const bm = new THREE.MeshBasicMaterial({
+        map: beamTex,
+        color: 0xd0e8ff,
+        transparent: true,
+        opacity: beamOpacity,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      this.ownedResources.push(bm);
+      this.volumetricBeams.push(bm);
+
+      const cone = new THREE.Mesh(beamGeom, bm);
+      cone.name = 'ship_floodlight_beam';
+      cone.position.set(f.x, f.y - 6.2 * f.lenScale, f.z + Math.sin(f.rx) * 6.0 * f.lenScale);
+      cone.scale.set(1, f.lenScale, 1);
+      cone.rotation.x = f.rx;
+      this.root.add(cone);
+    }
+
+    // Cool-white deck PointLights (disabled on mobile low quality for locked 60 FPS)
+    const deckPlA = new THREE.PointLight(0xd9ecff, 16, 26, 1.4);
+    deckPlA.position.set(-6, 9.2, 0);
+    const deckPlB = new THREE.PointLight(0xd9ecff, 16, 26, 1.4);
+    deckPlB.position.set(6, 9.2, 0);
+    for (const pl of [deckPlA, deckPlB]) {
+      pl.visible = this.currentQuality !== 'low';
+      this.shipPointLights.push(pl);
+      this.root.add(pl);
+    }
+
+    // Warm practical doorway & covered corridor lamps
+    const lampGeom = new THREE.BoxGeometry(0.46, 0.14, 0.24);
+    const lampMat = new THREE.MeshStandardMaterial({
+      color: 0xffd089,
+      emissive: 0xffb347,
+      emissiveIntensity: 2.8,
+      roughness: 0.25,
+    });
+    const warmSpriteMat = new THREE.SpriteMaterial({
+      map: warmGlowTex,
+      color: 0xffbd66,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.ownedResources.push(lampGeom, lampMat, warmSpriteMat);
+
+    const lampCoords: Array<[number, number, number]> = [
+      [-3.12, 2.38, -2.0],
+      [-3.12, 2.38, 2.0],
+      [3.12, 2.38, -2.0],
+      [3.12, 2.38, 2.0],
+      [7.2, 2.35, 5.2],
+      [-7.2, 2.35, -5.2],
+      [-5.2, 2.6, -24.2],
+      [5.2, 2.6, -24.2],
+    ];
+    for (const [lx, ly, lz] of lampCoords) {
+      const mesh = new THREE.Mesh(lampGeom, lampMat);
+      mesh.position.set(lx, ly, lz);
+      this.root.add(mesh);
+      this.warmLamps.push(mesh);
+
+      const sprite = new THREE.Sprite(warmSpriteMat);
+      sprite.position.set(lx, ly, lz);
+      sprite.scale.set(1.5, 1.5, 1);
+      this.root.add(sprite);
+    }
+
+    const warmPlCorridor = new THREE.PointLight(0xffae52, 11, 14, 1.5);
+    warmPlCorridor.position.set(0, 2.35, 0);
+    const warmPlStern = new THREE.PointLight(0xffae52, 11, 14, 1.5);
+    warmPlStern.position.set(0, 3.2, -19.5);
+    for (const pl of [warmPlCorridor, warmPlStern]) {
+      pl.visible = this.currentQuality !== 'low';
+      this.shipPointLights.push(pl);
+      this.root.add(pl);
+    }
+
+    // Pulsing red marine warning beacons
+    const beaconGeom = new THREE.SphereGeometry(0.24, 12, 10);
+    this.ownedResources.push(beaconGeom);
+    const beaconCoords: Array<[number, number, number]> = [
+      [0, 23.9, -27.6],
+      [-23.6, 14.3, 0],
+      [23.6, 14.3, 0],
+      [0, 10.35, 35.8],
+      [-22.2, 3.25, -21.8],
+      [22.2, 3.25, -21.8],
+      [-22.2, 3.25, 21.8],
+      [22.2, 3.25, 21.8],
+    ];
+    beaconCoords.forEach(([bx, by, bz], idx) => {
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xff4040,
+        emissive: 0xff2424,
+        emissiveIntensity: 3.4,
+        roughness: 0.2,
+      });
+      const mesh = new THREE.Mesh(beaconGeom, mat);
+      mesh.position.set(bx, by, bz);
+      this.root.add(mesh);
+
+      const sMat = new THREE.SpriteMaterial({
+        map: redGlowTex,
+        color: 0xff3b30,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(sMat);
+      sprite.position.set(bx, by, bz);
+      sprite.scale.set(1.4, 1.4, 1);
+      this.root.add(sprite);
+
+      this.ownedResources.push(mat, sMat);
+      this.beacons.push({ mesh, mat, sprite, phase: idx * 0.9 });
+    });
   }
 
   hideDestructibleBrick(brickId: number): void {
@@ -836,16 +1332,26 @@ export class ArenaBuilder {
       }
       colorTex.colorSpace = THREE.SRGBColorSpace;
 
+      const lowMat = new THREE.MeshStandardMaterial({
+        map: colorTex,
+        normalMap: normalTex ?? undefined,
+        normalScale: new THREE.Vector2(0.35, 0.35),
+        roughness: nightRain ? 0.52 : 0.88,
+        metalness: nightRain ? 0.22 : 0.1,
+      });
+      this.floorLowMat = lowMat;
+      this.ownedResources.push(lowMat);
+
       stdMat = new THREE.MeshPhysicalNodeMaterial({
         map: colorTex,
         roughnessMap: roughTex,
         normalMap: normalTex ?? undefined,
         normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: nightRain ? 0.55 : 0.94,
-        metalness: nightRain ? 0.34 : 0.12,
-        clearcoat: nightRain ? 0.88 : 0.38,
-        clearcoatRoughness: nightRain ? 0.12 : 0.24,
-        envMapIntensity: 1.15,
+        roughness: nightRain ? 0.50 : 0.94,
+        metalness: nightRain ? 0.36 : 0.12,
+        clearcoat: nightRain ? 0.92 : 0.38,
+        clearcoatRoughness: nightRain ? 0.08 : 0.24,
+        envMapIntensity: nightRain ? 0.85 : 1.15,
       });
 
       // Ultra floor uses zero-extra-pass TSL HDRI Fresnel wet-puddle shading
@@ -856,11 +1362,11 @@ export class ArenaBuilder {
         roughnessMap: roughTex,
         normalMap: normalTex ?? undefined,
         normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: nightRain ? 0.48 : 0.92,
-        metalness: nightRain ? 0.38 : 0.14,
-        clearcoat: nightRain ? 0.96 : 0.92,
-        clearcoatRoughness: nightRain ? 0.05 : 0.06,
-        envMapIntensity: 1.65,
+        roughness: nightRain ? 0.42 : 0.92,
+        metalness: nightRain ? 0.40 : 0.14,
+        clearcoat: nightRain ? 0.98 : 0.92,
+        clearcoatRoughness: nightRain ? 0.04 : 0.06,
+        envMapIntensity: nightRain ? 1.15 : 1.65,
       });
       const puddleMask = smoothstep(float(0.52), float(0.12), materialRoughness);
       const fresnel = clamp(
@@ -870,15 +1376,22 @@ export class ArenaBuilder {
       );
       ultraMat.colorNode = materialColor
         .mul(float(1.0).sub(puddleMask.mul(0.28)))
-        .add((nightRain ? vec3(0.20, 0.38, 0.62) : vec3(0.52, 0.34, 0.22)).mul(puddleMask).mul(fresnel).mul(0.32));
+        .add((nightRain ? vec3(0.22, 0.42, 0.68) : vec3(0.52, 0.34, 0.22)).mul(puddleMask).mul(fresnel).mul(0.38));
     } else {
       stdMat = new THREE.MeshPhysicalNodeMaterial({
-        color: nightRain ? 0x1c283b : 0x242f3e,
+        color: nightRain ? 0x162235 : 0x242f3e,
         roughness: nightRain ? 0.2 : 0.28,
         metalness: nightRain ? 0.36 : 0.24,
         clearcoat: 0.9,
       });
       ultraMat = stdMat;
+      const lowMat = new THREE.MeshStandardMaterial({
+        color: nightRain ? 0x162235 : 0x242f3e,
+        roughness: nightRain ? 0.52 : 0.85,
+        metalness: nightRain ? 0.22 : 0.1,
+      });
+      this.floorLowMat = lowMat;
+      this.ownedResources.push(lowMat);
     }
 
     this.floorStandardMat = stdMat;
@@ -890,21 +1403,30 @@ export class ArenaBuilder {
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.floorMesh = floor;
+    this.applyFloorMaterial();
     this.root.add(floor);
 
     if (isCargoShip) {
-      // Dark reflective ocean surrounding the cargo ship at y = -1.4m.
-      const oceanGeom = new THREE.PlaneGeometry(520, 520);
+      // Agitated dark storm ocean surrounding the cargo ship at y = -1.65m.
+      const segs = 28;
+      const oceanGeom = new THREE.PlaneGeometry(460, 460, segs, segs);
+      const posAttr = oceanGeom.getAttribute('position') as THREE.BufferAttribute;
+      const baseXZ = new Float32Array(posAttr.count * 2);
+      for (let i = 0; i < posAttr.count; i++) {
+        baseXZ[i * 2] = posAttr.getX(i);
+        baseXZ[i * 2 + 1] = posAttr.getY(i);
+      }
+      this.oceanBaseXZ = baseXZ;
       const oceanMat = new THREE.MeshStandardMaterial({
-        color: 0x071529,
-        roughness: 0.16,
-        metalness: 0.58,
+        color: 0x051122,
+        roughness: 0.22,
+        metalness: 0.48,
       });
       this.ownedResources.push(oceanGeom, oceanMat);
       const ocean = new THREE.Mesh(oceanGeom, oceanMat);
       ocean.name = 'arena_ocean_surface';
       ocean.rotation.x = -Math.PI / 2;
-      ocean.position.y = -1.4;
+      ocean.position.y = -1.65;
       ocean.receiveShadow = true;
       this.oceanMesh = ocean;
       this.root.add(ocean);
@@ -964,60 +1486,55 @@ export class ArenaBuilder {
       const ctx = c.getContext('2d');
       if (ctx) {
         const grad = ctx.createLinearGradient(0, 0, 0, c.height);
-        grad.addColorStop(0.0, '#040914');
-        grad.addColorStop(0.42, '#0c1c38');
-        grad.addColorStop(0.62, '#162d52');
-        grad.addColorStop(1.0, '#060e1d');
+        grad.addColorStop(0.0, '#02050c');
+        grad.addColorStop(0.38, '#081429');
+        grad.addColorStop(0.60, '#102444');
+        grad.addColorStop(1.0, '#040915');
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, c.width, c.height);
-        // Subtle storm clouds
-        for (let i = 0; i < 28; i++) {
+        // Heavy layered storm clouds
+        for (let i = 0; i < 40; i++) {
           const cx = ((i * 73) % 512);
-          const cy = 62 + ((i * 29) % 72);
-          const rx = 40 + (i % 5) * 18;
-          const ry = 10 + (i % 3) * 6;
-          ctx.fillStyle = 'rgba(28, 48, 82, 0.28)';
+          const cy = 48 + ((i * 29) % 88);
+          const rx = 44 + (i % 5) * 20;
+          const ry = 12 + (i % 4) * 7;
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(18, 34, 62, 0.36)' : 'rgba(6, 14, 28, 0.42)';
           ctx.beginPath();
           ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
           ctx.fill();
         }
-        // Subtle moon glow above horizon
-        const mg = ctx.createRadialGradient(340, 86, 4, 340, 86, 52);
-        mg.addColorStop(0.0, 'rgba(220, 238, 255, 0.95)');
-        mg.addColorStop(0.22, 'rgba(160, 200, 255, 0.42)');
-        mg.addColorStop(1.0, 'rgba(20, 40, 75, 0)');
+        // Veiled cool moon halo peeking through storm clouds
+        const mg = ctx.createRadialGradient(340, 82, 4, 340, 82, 56);
+        mg.addColorStop(0.0, 'rgba(205, 228, 255, 0.88)');
+        mg.addColorStop(0.24, 'rgba(140, 185, 240, 0.34)');
+        mg.addColorStop(1.0, 'rgba(10, 22, 45, 0)');
         ctx.fillStyle = mg;
         ctx.beginPath();
-        ctx.arc(340, 86, 52, 0, Math.PI * 2);
+        ctx.arc(340, 82, 56, 0, Math.PI * 2);
         ctx.fill();
-        // Faint stars peaking between clouds
-        ctx.fillStyle = 'rgba(215, 235, 255, 0.48)';
-        for (let i = 0; i < 48; i++) {
-          const sx = ((i * 97 + 31) % 512);
-          const sy = ((i * 43 + 11) % 88);
-          ctx.fillRect(sx, sy, 1.5, 1.5);
-        }
       }
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
       this.ownedResources.push(tex);
       mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false });
     } else {
-      mat = new THREE.MeshBasicMaterial({ color: 0x0b162c, side: THREE.BackSide, fog: false, depthWrite: false });
+      mat = new THREE.MeshBasicMaterial({ color: 0x06101e, side: THREE.BackSide, fog: false, depthWrite: false });
     }
     this.ownedResources.push(geom, mat);
     const sky = new THREE.Mesh(geom, mat);
     sky.name = 'arena_night_storm_sky';
+    this.stormSkyMesh = sky;
     this.root.add(sky);
   }
 
   private addSkyAndLighting(nightRain = false): void {
     if (nightRain) {
       this.addNightStormSky();
-      const hemi = new THREE.HemisphereLight(0x5d82be, 0x1a263a, 1.0);
+      const hemi = new THREE.HemisphereLight(0x4b74b0, 0x0d1828, this.hemiBaseIntensity);
+      this.stormHemiLight = hemi;
       this.root.add(hemi);
 
-      const moon = new THREE.DirectionalLight(0xa4ccff, 2.35);
+      const moon = new THREE.DirectionalLight(0x88baff, this.moonBaseIntensity);
       moon.position.set(28, 38, -26);
       moon.castShadow = this.currentQuality !== 'low';
       moon.shadow.mapSize.width = 1024;
@@ -1033,11 +1550,11 @@ export class ArenaBuilder {
       this.sunLight = moon;
       this.root.add(moon);
 
-      // Warm ship deck work-light fill so colorful cargo cubes & soldiers stay super readable!
-      const deckFill = new THREE.DirectionalLight(0xffb468, 0.95);
-      deckFill.position.set(-22, 18, 24);
-      deckFill.castShadow = false;
-      this.root.add(deckFill);
+      // Cool marine fill light (zero Golden Hour orange!)
+      const marineFill = new THREE.DirectionalLight(0x3e6699, 0.45);
+      marineFill.position.set(-22, 18, 24);
+      marineFill.castShadow = false;
+      this.root.add(marineFill);
       return;
     }
 

@@ -1792,7 +1792,7 @@ label,
   }
 
   .hud-low-hp-banner {
-    top: calc(env(safe-area-inset-top, 0px) + 46px);
+    top: calc(env(safe-area-inset-top, 0px) + 76px);
     font-size: 10px;
     padding: 3px 10px;
   }

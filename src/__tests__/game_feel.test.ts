@@ -625,11 +625,15 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
     expect(audio.isRainAmbienceActive()).toBe(true);
     expect(() => audio.setRainAmbience(false)).not.toThrow();
     expect(audio.isRainAmbienceActive()).toBe(false);
+    expect(() => audio.playThunder(1.1, 0.85)).not.toThrow();
     expect(() => audio.playTeamSwitch('red')).not.toThrow();
     expect(() => audio.playTeamSwitch('blue')).not.toThrow();
 
     const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/game/GameEngine.ts'), 'utf8');
     expect(engineSrc).toContain('this.audio.setRainAmbience(isNightRain);');
+    expect(engineSrc).toContain('this.entities.setNightVisibilityBoost(isNightRain);');
+    expect(engineSrc).toContain('this.audio.playThunder(thunder.delaySec, thunder.intensity);');
+    expect(engineSrc).toContain('shipSwellRoll');
     expect(engineSrc).toContain('mapName: this.arenaBlueprint.name,');
     const leaveBody = engineSrc.slice(
       engineSrc.indexOf('private leaveToMenu()'),
