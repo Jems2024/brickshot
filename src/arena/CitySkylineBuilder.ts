@@ -13,6 +13,9 @@ import {
 } from 'three/tsl';
 import type { BuildingStyle, SkyscraperSpec } from './ArenaBlueprint.ts';
 
+type BrickColorId = 'cobalt' | 'crimson' | 'tangerine' | 'violet' | 'emerald' | 'slate';
+type NeonColorId = 'neonCyan' | 'neonMagenta' | 'neonOrange' | 'neonLime';
+
 interface BoxTransform {
   x: number;
   y: number;
@@ -28,19 +31,137 @@ interface FacadeTextureSet {
   emissiveTex: THREE.CanvasTexture;
 }
 
+interface BrickPaletteDef {
+  hex: number;
+  rgb: readonly [number, number, number];
+  seamHex: string;
+  accentPool: readonly string[];
+  windowColors: readonly string[];
+  neonColor: NeonColorId;
+}
+
+const BRICK_COLOR_IDS: readonly BrickColorId[] = [
+  'cobalt',
+  'crimson',
+  'tangerine',
+  'violet',
+  'emerald',
+  'slate',
+];
+
+const NEON_COLORS: Record<NeonColorId, number> = {
+  neonCyan: 0x00f0ff,
+  neonMagenta: 0xff2bd6,
+  neonOrange: 0xff7b1a,
+  neonLime: 0x38ff7a,
+};
+
+const BRICK_PALETTES: Record<BrickColorId, BrickPaletteDef> = {
+  cobalt: {
+    hex: 0x1d68c8,
+    rgb: [29, 104, 200],
+    seamHex: '#0c2345',
+    accentPool: ['#00c8ff', '#ff9d2e', '#facc15', '#a855f7', '#38bdf8'],
+    windowColors: ['#7ef4ff', '#ffe28a', '#00e5ff'],
+    neonColor: 'neonCyan',
+  },
+  crimson: {
+    hex: 0xc92c3e,
+    rgb: [201, 44, 62],
+    seamHex: '#420d16',
+    accentPool: ['#ff7b1a', '#facc15', '#ff4785', '#38bdf8', '#fb923c'],
+    windowColors: ['#ffe08a', '#ff70c8', '#ffb347'],
+    neonColor: 'neonMagenta',
+  },
+  tangerine: {
+    hex: 0xe36b18,
+    rgb: [227, 107, 24],
+    seamHex: '#4c1e05',
+    accentPool: ['#facc15', '#ef4444', '#22d3ee', '#fb923c', '#f59e0b'],
+    windowColors: ['#fff0a6', '#7ef4ff', '#ffa63b'],
+    neonColor: 'neonOrange',
+  },
+  violet: {
+    hex: 0x7c3aed,
+    rgb: [124, 58, 237],
+    seamHex: '#281054',
+    accentPool: ['#f472b6', '#00e5ff', '#a855f7', '#facc15', '#34d399'],
+    windowColors: ['#ff7ae0', '#7ef4ff', '#d8b4fe'],
+    neonColor: 'neonMagenta',
+  },
+  emerald: {
+    hex: 0x16a36b,
+    rgb: [22, 163, 107],
+    seamHex: '#073623',
+    accentPool: ['#4ade80', '#facc15', '#22d3ee', '#fb923c', '#10b981'],
+    windowColors: ['#8bffb0', '#7ef4ff', '#ffe28a'],
+    neonColor: 'neonLime',
+  },
+  slate: {
+    hex: 0x2c4b6e,
+    rgb: [44, 75, 110],
+    seamHex: '#101d2e',
+    accentPool: ['#00d9ff', '#ff6a1a', '#facc15', '#e879f9', '#4ade80'],
+    windowColors: ['#7ef4ff', '#ffe28a', '#ff80df'],
+    neonColor: 'neonCyan',
+  },
+};
+
 function hash2(x: number, y: number): number {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
   return n - Math.floor(n);
 }
 
+function pickPrimaryColor(index: number, style: BuildingStyle): BrickColorId {
+  const styleOffset =
+    style === 'glass'
+      ? 0
+      : style === 'brick'
+        ? 1
+        : style === 'limestone'
+          ? 2
+          : style === 'steel'
+            ? 3
+            : 4;
+  return BRICK_COLOR_IDS[(index * 5 + styleOffset) % BRICK_COLOR_IDS.length];
+}
+
+function pickSecondaryColor(primary: BrickColorId, index: number): BrickColorId {
+  const idx = BRICK_COLOR_IDS.indexOf(primary);
+  const stepOffset = 1 + (index % 3); // guaranteed different from primary
+  return BRICK_COLOR_IDS[(idx + stepOffset) % BRICK_COLOR_IDS.length];
+}
+
+function pickAccentColor(primary: BrickColorId, secondary: BrickColorId, index: number): BrickColorId {
+  const pIdx = BRICK_COLOR_IDS.indexOf(primary);
+  const sIdx = BRICK_COLOR_IDS.indexOf(secondary);
+  for (let offset = 1; offset <= BRICK_COLOR_IDS.length; offset++) {
+    const candidateIdx = (pIdx + offset + index) % BRICK_COLOR_IDS.length;
+    if (candidateIdx !== pIdx && candidateIdx !== sIdx) {
+      return BRICK_COLOR_IDS[candidateIdx];
+    }
+  }
+  return BRICK_COLOR_IDS[(pIdx + 2) % BRICK_COLOR_IDS.length];
+}
+
+function pickNeonColor(primary: BrickColorId, specNeon?: SkyscraperSpec['neonColor']): NeonColorId {
+  if (specNeon === 'neonCyan' || specNeon === 'neonMagenta' || specNeon === 'neonOrange') {
+    return specNeon;
+  }
+  return BRICK_PALETTES[primary].neonColor;
+}
+
 /**
- * Generates realistic multi-tier architectural skyscrapers with world-space
- * zero-stretch PBR facade shaders (glass curtain-walls, limestone, anodized steel,
- * and terracotta brick) plus rooftop penthouses, parapets, HVAC units, spires,
+ * Generates vibrant stacked toy-brick skyscrapers with world-space staggered
+ * ABS plastic block facades, contrasting multi-color inlaid bricks, 3D rooftop
+ * cylindrical LEGO studs, glowing neon perimeter/belt/corner rails, spires,
  * and pulsing red aviation obstruction beacons.
+ *
+ * Invariant: every direct child added to `parent` is a `THREE.InstancedMesh`.
  */
 export class CitySkylineBuilder {
   private ownedResources: { dispose: () => void }[] = [];
+  private neonMats: { mat: THREE.MeshPhysicalNodeMaterial; phase: number }[] = [];
   private beaconMat: THREE.MeshPhysicalNodeMaterial | null = null;
   private dummy = new THREE.Object3D();
 
@@ -49,125 +170,266 @@ export class CitySkylineBuilder {
     if (skyscrapers.length === 0) return;
 
     const unitBox = new THREE.BoxGeometry(1, 1, 1);
-    const spireGeom = new THREE.CylinderGeometry(0.04, 0.22, 1, 8);
-    const beaconGeom = new THREE.SphereGeometry(0.2, 8, 6);
-    this.ownedResources.push(unitBox, spireGeom, beaconGeom);
+    const studGeom = new THREE.CylinderGeometry(0.55, 0.55, 0.52, 10);
+    const spireGeom = new THREE.CylinderGeometry(0.05, 0.24, 1, 8);
+    const beaconGeom = new THREE.SphereGeometry(0.24, 8, 6);
+    this.ownedResources.push(unitBox, studGeom, spireGeom, beaconGeom);
 
-    const styleBuckets: Record<BuildingStyle, BoxTransform[]> = {
-      glass: [],
-      limestone: [],
-      steel: [],
-      brick: [],
-      silhouette: [],
+    const blockBuckets: Record<BrickColorId, BoxTransform[]> = {
+      cobalt: [],
+      crimson: [],
+      tangerine: [],
+      violet: [],
+      emerald: [],
+      slate: [],
     };
-    const roofDetails: BoxTransform[] = [];
+    const studBuckets: Record<BrickColorId, { x: number; y: number; z: number; sx: number; sy: number; sz: number }[]> = {
+      cobalt: [],
+      crimson: [],
+      tangerine: [],
+      violet: [],
+      emerald: [],
+      slate: [],
+    };
+    const neonBuckets: Record<NeonColorId, BoxTransform[]> = {
+      neonCyan: [],
+      neonMagenta: [],
+      neonOrange: [],
+      neonLime: [],
+    };
     const spires: { x: number; y: number; z: number; h: number }[] = [];
     const beacons: { x: number; y: number; z: number }[] = [];
 
-    for (let i = 0; i < skyscrapers.length; i++) {
-      const s = skyscrapers[i];
-      const bucket = styleBuckets[s.style];
-      const dist = Math.hypot(s.x, s.z);
+    const addNeonFrame = (
+      color: NeonColorId,
+      cx: number,
+      cy: number,
+      cz: number,
+      bw: number,
+      bd: number,
+      thickness: number,
+    ): void => {
+      const hw = bw * 0.5 + thickness * 0.35;
+      const hd = bd * 0.5 + thickness * 0.35;
+      neonBuckets[color].push(
+        { x: cx, y: cy, z: cz + hd, w: bw + thickness * 1.4, h: thickness, d: thickness },
+        { x: cx, y: cy, z: cz - hd, w: bw + thickness * 1.4, h: thickness, d: thickness },
+        { x: cx + hw, y: cy, z: cz, w: thickness, h: thickness, d: bd + thickness * 1.4 },
+        { x: cx - hw, y: cy, z: cz, w: thickness, h: thickness, d: bd + thickness * 1.4 },
+      );
+    };
 
-      // Grounded podium base on inner/mid-ring buildings.
-      if (s.hasPodium) {
-        const podH = Math.min(10, s.h * 0.24);
-        bucket.push({
-          x: s.x,
-          y: podH * 0.5 - 0.2,
-          z: s.z,
-          w: s.w * 1.14,
-          h: podH,
-          d: s.d * 1.14,
-        });
-      }
+    const addCornerRails = (
+      color: NeonColorId,
+      cx: number,
+      baseY: number,
+      cz: number,
+      bw: number,
+      bh: number,
+      bd: number,
+      thickness: number,
+    ): void => {
+      const hw = bw * 0.5 + thickness * 0.3;
+      const hd = bd * 0.5 + thickness * 0.3;
+      const cy = baseY + bh * 0.5;
+      neonBuckets[color].push(
+        { x: cx + hw, y: cy, z: cz + hd, w: thickness, h: bh, d: thickness },
+        { x: cx - hw, y: cy, z: cz + hd, w: thickness, h: bh, d: thickness },
+        { x: cx + hw, y: cy, z: cz - hd, w: thickness, h: bh, d: thickness },
+        { x: cx - hw, y: cy, z: cz - hd, w: thickness, h: bh, d: thickness },
+      );
+    };
 
-      // Main shaft + optional stepped upper setback tier.
-      const shaftH = s.hasSetback ? s.h * 0.76 : s.h;
-      bucket.push({
-        x: s.x,
-        y: shaftH * 0.5 - 0.2,
-        z: s.z,
-        w: s.w,
-        h: shaftH,
-        d: s.d,
-      });
-
-      const topW = s.hasSetback ? s.w * 0.72 : s.w;
-      const topD = s.hasSetback ? s.d * 0.72 : s.d;
-      const topY = s.h - 0.2;
-
-      if (s.hasSetback) {
-        const setbackBase = s.h * 0.75 - 0.2;
-        const setbackH = s.h * 0.25;
-        bucket.push({
-          x: s.x,
-          y: setbackBase + setbackH * 0.5,
-          z: s.z,
-          w: topW,
-          h: setbackH,
-          d: topD,
-        });
-      }
-
-      // Rooftop parapet rim ledges (skipped on distant Layer 3 silhouettes to stay lean).
-      if (s.layer !== 3) {
-        const pH = 0.72;
-        const pT = 0.36;
-        roofDetails.push(
-          { x: s.x, y: topY + pH * 0.5, z: s.z + (topD - pT) * 0.5, w: topW + 0.16, h: pH, d: pT },
-          { x: s.x, y: topY + pH * 0.5, z: s.z - (topD - pT) * 0.5, w: topW + 0.16, h: pH, d: pT },
-          { x: s.x + (topW - pT) * 0.5, y: topY + pH * 0.5, z: s.z, w: pT, h: pH, d: topD + 0.16 },
-          { x: s.x - (topW - pT) * 0.5, y: topY + pH * 0.5, z: s.z, w: pT, h: pH, d: topD + 0.16 },
-        );
-      }
-
-      // Rooftop mechanical elevator penthouse.
-      const phW = Math.max(2.2, topW * 0.42);
-      const phD = Math.max(2.2, topD * 0.42);
-      const phH = s.hasSetback ? 3.2 : 2.6;
-      roofDetails.push({
-        x: s.x + (hash2(i, 1.3) - 0.5) * topW * 0.16,
-        y: topY + phH * 0.5,
-        z: s.z + (hash2(i, 2.7) - 0.5) * topD * 0.16,
-        w: phW,
-        h: phH,
-        d: phD,
-      });
-
-      // Rooftop HVAC chiller units strictly on Layer 1 buildings.
-      if (dist < 62 && s.layer !== 3) {
-        const unitCount = hash2(i, 4.1) > 0.45 ? 2 : 1;
-        for (let u = 0; u < unitCount; u++) {
-          roofDetails.push({
-            x: s.x + (u === 0 ? -1 : 1) * topW * 0.27,
-            y: topY + 0.65,
-            z: s.z + (u === 0 ? 1 : -1) * topD * 0.24,
-            w: 1.45,
-            h: 1.15,
-            d: 1.1,
+    const addRoofStudGrid = (
+      color: BrickColorId,
+      cx: number,
+      topY: number,
+      cz: number,
+      bw: number,
+      bd: number,
+      scaleMul = 1.0,
+    ): void => {
+      const cols = bw >= 11 ? 3 : 2;
+      const rows = bd >= 11 ? 3 : 2;
+      const stepX = cols > 1 ? (bw * 0.62) / (cols - 1) : 0;
+      const stepZ = rows > 1 ? (bd * 0.62) / (rows - 1) : 0;
+      const sx = Math.max(0.8, Math.min(2.1, (bw / (cols + 1.2)) * 0.85)) * scaleMul;
+      const sy = 1.35 * scaleMul;
+      const sz = Math.max(0.8, Math.min(2.1, (bd / (rows + 1.2)) * 0.85)) * scaleMul;
+      const studH = 0.52 * sy;
+      for (let ix = 0; ix < cols; ix++) {
+        for (let iz = 0; iz < rows; iz++) {
+          studBuckets[color].push({
+            x: cx + (ix - (cols - 1) * 0.5) * stepX,
+            y: topY + studH * 0.5,
+            z: cz + (iz - (rows - 1) * 0.5) * stepZ,
+            sx,
+            sy,
+            sz,
           });
         }
       }
+    };
 
-      // Communication spire & pulsing aviation beacon on landmark skyscrapers.
+    for (let i = 0; i < skyscrapers.length; i++) {
+      const s = skyscrapers[i];
+      const primary = pickPrimaryColor(i, s.style);
+      const secondary = pickSecondaryColor(primary, i);
+      const accent = pickAccentColor(primary, secondary, i);
+      const neonCol = pickNeonColor(primary, s.neonColor);
+      const altNeonCol = BRICK_PALETTES[accent].neonColor;
+
+      const baseBottom = -0.2;
+
+      if (s.layer === 3) {
+        // Layer 3 distant horizon towers: 2 stacked dusk-tinted brick blocks + bright neon roof frame.
+        const splitH = s.h * 0.66;
+        const upperH = s.h - splitH;
+        blockBuckets[primary].push({
+          x: s.x,
+          y: baseBottom + splitH * 0.5,
+          z: s.z,
+          w: s.w,
+          h: splitH,
+          d: s.d,
+        });
+        blockBuckets[secondary].push({
+          x: s.x,
+          y: baseBottom + splitH + upperH * 0.5,
+          z: s.z,
+          w: s.hasSetback ? s.w * 0.82 : s.w,
+          h: upperH,
+          d: s.hasSetback ? s.d * 0.82 : s.d,
+        });
+        const topW = s.hasSetback ? s.w * 0.82 : s.w;
+        const topD = s.hasSetback ? s.d * 0.82 : s.d;
+        const topY = baseBottom + s.h;
+        addNeonFrame(neonCol, s.x, topY - 0.85, s.z, topW, topD, 0.72);
+        if (s.hasSpire) {
+          const spireH = 8.0 + hash2(i, 8.2) * 7.5;
+          spires.push({ x: s.x, y: topY + spireH * 0.5, z: s.z, h: spireH });
+          beacons.push({ x: s.x, y: topY + spireH, z: s.z });
+        }
+        continue;
+      }
+
+      // Layer 1 & Layer 2: unmistakably stacked interlocking multi-color brick blocks!
+      const podH = s.hasPodium ? Math.min(9.5, s.h * 0.22) : 0;
+      if (s.hasPodium) {
+        blockBuckets[secondary].push({
+          x: s.x,
+          y: baseBottom + podH * 0.5,
+          z: s.z,
+          w: s.w * 1.12,
+          h: podH,
+          d: s.d * 1.12,
+        });
+        addNeonFrame(altNeonCol, s.x, baseBottom + podH + 0.15, s.z, s.w * 1.12, s.d * 1.12, 0.34);
+      }
+
+      // Lower main shaft block
+      const shaftStart = baseBottom + podH;
+      const lowerEnd = baseBottom + s.h * 0.56;
+      const lowerH = Math.max(4.0, lowerEnd - shaftStart);
+      blockBuckets[primary].push({
+        x: s.x,
+        y: shaftStart + lowerH * 0.5,
+        z: s.z,
+        w: s.w,
+        h: lowerH,
+        d: s.d,
+      });
+
+      // Mid-height overhanging contrasting accent brick collar/band
+      const collarH = 2.4;
+      const collarW = s.w * 1.04;
+      const collarD = s.d * 1.04;
+      const collarY = shaftStart + lowerH;
+      blockBuckets[accent].push({
+        x: s.x,
+        y: collarY + collarH * 0.5,
+        z: s.z,
+        w: collarW,
+        h: collarH,
+        d: collarD,
+      });
+      // Glowing horizontal neon belt hugging the mid-height collar
+      addNeonFrame(altNeonCol, s.x, collarY + collarH * 0.5, s.z, collarW, collarD, 0.36);
+
+      // Upper shaft / setback block in contrasting brick color
+      const upperStart = collarY + collarH;
+      const upperTargetTop = baseBottom + s.h;
+      const upperH = Math.max(3.5, upperTargetTop - upperStart);
+      const upperW = s.hasSetback ? s.w * 0.78 : s.w;
+      const upperD = s.hasSetback ? s.d * 0.78 : s.d;
+      const upperColor = s.hasSetback ? secondary : i % 2 === 0 ? primary : secondary;
+      blockBuckets[upperColor].push({
+        x: s.x,
+        y: upperStart + upperH * 0.5,
+        z: s.z,
+        w: upperW,
+        h: upperH,
+        d: upperD,
+      });
+
+      // Corner studs on setback terrace when upper block steps inward
+      if (s.hasSetback) {
+        const terraceY = upperStart;
+        const cornerOffX = s.w * 0.44;
+        const cornerOffZ = s.d * 0.44;
+        for (const sxSign of [-1, 1]) {
+          for (const szSign of [-1, 1]) {
+            studBuckets[accent].push({
+              x: s.x + sxSign * cornerOffX,
+              y: terraceY + 0.36,
+              z: s.z + szSign * cornerOffZ,
+              sx: 1.05,
+              sy: 1.35,
+              sz: 1.05,
+            });
+          }
+        }
+      }
+
+      // Rooftop overhanging brick cap block + glowing neon perimeter frame
+      const capH = 1.1;
+      const capW = upperW * 1.04;
+      const capD = upperD * 1.04;
+      const capTopY = upperStart + upperH + capH;
+      blockBuckets[accent].push({
+        x: s.x,
+        y: upperStart + upperH + capH * 0.5,
+        z: s.z,
+        w: capW,
+        h: capH,
+        d: capD,
+      });
+      addNeonFrame(neonCol, s.x, upperStart + upperH + 0.05, s.z, capW, capD, 0.46);
+
+      // Vertical glowing neon corner rails along lower + upper shafts (eye-level visibility!)
+      addCornerRails(neonCol, s.x, shaftStart, s.z, s.w, lowerH, s.d, 0.3);
+      addCornerRails(altNeonCol, s.x, upperStart, s.z, upperW, upperH, upperD, 0.28);
+
+      // Real 3D cylindrical LEGO studs across the rooftop cap
+      addRoofStudGrid(accent, s.x, capTopY, s.z, capW, capD, s.layer === 2 ? 1.12 : 1.0);
+
+      // Communication spire & pulsing aviation beacon on landmark towers
       if (s.hasSpire) {
         const spireH = 6.5 + hash2(i, 8.2) * 7.5;
-        const spireBaseY = topY + phH;
-        spires.push({ x: s.x, y: spireBaseY + spireH * 0.5, z: s.z, h: spireH });
-        beacons.push({ x: s.x, y: spireBaseY + spireH, z: s.z });
+        spires.push({ x: s.x, y: capTopY + spireH * 0.5, z: s.z, h: spireH });
+        beacons.push({ x: s.x, y: capTopY + spireH, z: s.z });
       }
     }
 
-    // Build 1 instanced mesh per architectural facade style (including Layer 3 silhouettes).
-    const styles: BuildingStyle[] = ['glass', 'limestone', 'steel', 'brick', 'silhouette'];
-    for (const style of styles) {
-      const list = styleBuckets[style];
+    // 1. Brick block body InstancedMeshes (1 per vibrant brick palette)
+    for (const colorId of BRICK_COLOR_IDS) {
+      const list = blockBuckets[colorId];
       if (list.length === 0) continue;
-      const mat = this.createStyleMaterial(style);
+      const mat = this.createBrickFacadeMaterial(colorId);
       this.ownedResources.push(mat);
 
       const inst = new THREE.InstancedMesh(unitBox, mat, list.length);
+      inst.name = `skyline_blocks_${colorId}`;
       inst.castShadow = false;
       inst.receiveShadow = true;
       for (let idx = 0; idx < list.length; idx++) {
@@ -182,40 +444,79 @@ export class CitySkylineBuilder {
       parent.add(inst);
     }
 
-    // Shared matte dark architectural concrete for parapets, penthouses, and HVAC units.
-    if (roofDetails.length > 0) {
-      const roofMat = new THREE.MeshStandardMaterial({
-        color: 0x3a3d45,
-        roughness: 0.88,
-        metalness: 0.12,
+    // 2. Real 3D cylindrical LEGO stud InstancedMeshes (1 per brick palette)
+    for (const colorId of BRICK_COLOR_IDS) {
+      const list = studBuckets[colorId];
+      if (list.length === 0) continue;
+      const studMat = new THREE.MeshStandardMaterial({
+        color: BRICK_PALETTES[colorId].hex,
+        roughness: 0.28,
+        metalness: 0.08,
         fog: true,
       });
-      this.ownedResources.push(roofMat);
-      const roofInst = new THREE.InstancedMesh(unitBox, roofMat, roofDetails.length);
-      roofInst.castShadow = false;
-      roofInst.receiveShadow = true;
-      for (let idx = 0; idx < roofDetails.length; idx++) {
-        const r = roofDetails[idx];
-        this.dummy.position.set(r.x, r.y, r.z);
+      this.ownedResources.push(studMat);
+
+      const inst = new THREE.InstancedMesh(studGeom, studMat, list.length);
+      inst.name = `skyline_studs_${colorId}`;
+      inst.castShadow = false;
+      inst.receiveShadow = true;
+      for (let idx = 0; idx < list.length; idx++) {
+        const st = list[idx];
+        this.dummy.position.set(st.x, st.y, st.z);
         this.dummy.rotation.set(0, 0, 0);
-        this.dummy.scale.set(r.w, r.h, r.d);
+        this.dummy.scale.set(st.sx, st.sy, st.sz);
         this.dummy.updateMatrix();
-        roofInst.setMatrixAt(idx, this.dummy.matrix);
+        inst.setMatrixAt(idx, this.dummy.matrix);
       }
-      roofInst.instanceMatrix.needsUpdate = true;
-      parent.add(roofInst);
+      inst.instanceMatrix.needsUpdate = true;
+      parent.add(inst);
     }
 
-    // Brushed steel rooftop communication masts / spires.
+    // 3. Vivid glowing neon trim InstancedMeshes (4 distinct neon colors)
+    const neonIds: NeonColorId[] = ['neonCyan', 'neonMagenta', 'neonOrange', 'neonLime'];
+    for (let ni = 0; ni < neonIds.length; ni++) {
+      const neonId = neonIds[ni];
+      const list = neonBuckets[neonId];
+      if (list.length === 0) continue;
+      const hex = NEON_COLORS[neonId];
+      const mat = new THREE.MeshPhysicalNodeMaterial({
+        color: hex,
+        emissive: hex,
+        emissiveIntensity: 3.0,
+        roughness: 0.18,
+        metalness: 0.05,
+        fog: true,
+      });
+      this.neonMats.push({ mat, phase: ni * 1.35 });
+      this.ownedResources.push(mat);
+
+      const inst = new THREE.InstancedMesh(unitBox, mat, list.length);
+      inst.name = `skyline_${neonId}`;
+      inst.castShadow = false;
+      inst.receiveShadow = false;
+      for (let idx = 0; idx < list.length; idx++) {
+        const strip = list[idx];
+        this.dummy.position.set(strip.x, strip.y, strip.z);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(strip.w, strip.h, strip.d);
+        this.dummy.updateMatrix();
+        inst.setMatrixAt(idx, this.dummy.matrix);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      parent.add(inst);
+    }
+
+    // 4. Rooftop communication masts / spires
     if (spires.length > 0) {
       const spireMat = new THREE.MeshStandardMaterial({
-        color: 0x68707d,
+        color: 0x7b8594,
         metalness: 0.65,
-        roughness: 0.38,
+        roughness: 0.36,
         fog: true,
       });
       this.ownedResources.push(spireMat);
       const spireInst = new THREE.InstancedMesh(spireGeom, spireMat, spires.length);
+      spireInst.name = 'skyline_spires';
       spireInst.castShadow = false;
       spireInst.receiveShadow = false;
       for (let idx = 0; idx < spires.length; idx++) {
@@ -230,19 +531,20 @@ export class CitySkylineBuilder {
       parent.add(spireInst);
     }
 
-    // Red aviation warning beacons perched atop spires.
+    // 5. Red aviation obstruction beacons perched atop spires
     if (beacons.length > 0) {
       const beaconMat = new THREE.MeshPhysicalNodeMaterial({
-        color: 0xc24838,
-        emissive: 0xc24838,
-        emissiveIntensity: 1.85,
-        roughness: 0.3,
+        color: 0xff3b30,
+        emissive: 0xff3b30,
+        emissiveIntensity: 2.2,
+        roughness: 0.25,
         metalness: 0.05,
         fog: true,
       });
       this.beaconMat = beaconMat;
       this.ownedResources.push(beaconMat);
       const beaconInst = new THREE.InstancedMesh(beaconGeom, beaconMat, beacons.length);
+      beaconInst.name = 'skyline_beacons';
       beaconInst.castShadow = false;
       beaconInst.receiveShadow = false;
       for (let idx = 0; idx < beacons.length; idx++) {
@@ -260,44 +562,40 @@ export class CitySkylineBuilder {
 
   update(time: number): void {
     if (this.beaconMat) {
-      this.beaconMat.emissiveIntensity = 1.85 + Math.sin(time * 2.6) * 0.45;
+      this.beaconMat.emissiveIntensity = 2.1 + Math.sin(time * 2.8) * 0.55;
+    }
+    for (let i = 0; i < this.neonMats.length; i++) {
+      const entry = this.neonMats[i];
+      entry.mat.emissiveIntensity = 2.95 + Math.sin(time * 1.9 + entry.phase) * 0.35;
     }
   }
 
   dispose(): void {
     for (const r of this.ownedResources) r.dispose();
     this.ownedResources.length = 0;
+    this.neonMats.length = 0;
     this.beaconMat = null;
   }
 
-  private createStyleMaterial(style: BuildingStyle): THREE.MeshPhysicalNodeMaterial {
-    const config: Record<
-      BuildingStyle,
-      { fallbackHex: number; fallbackRough: number; glassMetal: number; envInt: number; emissiveScale: number }
-    > = {
-      glass: { fallbackHex: 0x3b4f68, fallbackRough: 0.16, glassMetal: 0.72, envInt: 1.35, emissiveScale: 0.54 },
-      limestone: { fallbackHex: 0x9c8c79, fallbackRough: 0.78, glassMetal: 0.35, envInt: 0.85, emissiveScale: 0.58 },
-      steel: { fallbackHex: 0x2c323b, fallbackRough: 0.34, glassMetal: 0.65, envInt: 1.3, emissiveScale: 0.5 },
-      brick: { fallbackHex: 0x7d4c3b, fallbackRough: 0.86, glassMetal: 0.25, envInt: 0.82, emissiveScale: 0.62 },
-      silhouette: { fallbackHex: 0x3e4552, fallbackRough: 0.78, glassMetal: 0.22, envInt: 0.7, emissiveScale: 0.34 },
-    };
-    const cfg = config[style];
-
-    const texSet = typeof document !== 'undefined' ? this.createFacadeTextures(style) : null;
+  private createBrickFacadeMaterial(colorId: BrickColorId): THREE.MeshPhysicalNodeMaterial {
+    const pal = BRICK_PALETTES[colorId];
+    const texSet = typeof document !== 'undefined' ? this.createBrickFacadeTextures(colorId) : null;
     if (!texSet) {
       return new THREE.MeshPhysicalNodeMaterial({
-        color: cfg.fallbackHex,
-        roughness: cfg.fallbackRough,
-        metalness: style === 'glass' || style === 'steel' ? 0.55 : 0.08,
-        envMapIntensity: cfg.envInt,
+        color: pal.hex,
+        roughness: 0.28,
+        metalness: 0.08,
+        clearcoat: 0.42,
+        clearcoatRoughness: 0.24,
+        envMapIntensity: 1.15,
         fog: true,
       });
     }
 
-    // World-space planar UVs: zero stretching regardless of tower/podium/setback size.
+    // World-space planar UVs: chunky interlocking bricks with zero stretching at any tower scale.
     const useZ = step(float(0.5), abs(normalWorld.x));
-    const worldU = mix(positionWorld.x, positionWorld.z, useZ).div(float(16.0));
-    const worldV = positionWorld.y.div(float(48.0));
+    const worldU = mix(positionWorld.x, positionWorld.z, useZ).div(float(12.0));
+    const worldV = positionWorld.y.div(float(18.0));
     const facadeUv = vec2(worldU, worldV);
     const isRoof = smoothstep(float(0.45), float(0.65), normalWorld.y);
 
@@ -305,34 +603,31 @@ export class CitySkylineBuilder {
     const roughSample = texture(texSet.roughTex, facadeUv).r;
     const emissiveSample = texture(texSet.emissiveTex, facadeUv).rgb;
 
-    // Subtle street-level canyon ambient occlusion; Layer 3 blends warm sunlit upper rim.
-    const heightAo = mix(float(0.64), float(1.0), smoothstep(float(0.0), float(16.0), positionWorld.y));
-    const roofColor = vec3(0.085, 0.08, 0.086);
-    const silTint = mix(
-      vec3(0.95, 0.96, 1.0),
-      vec3(1.16, 1.02, 0.86),
-      smoothstep(float(32.0), float(130.0), positionWorld.y),
+    // Gentle canyon grounding without muting colorful toy-brick saturation.
+    const heightAo = mix(float(0.76), float(1.0), smoothstep(float(0.0), float(14.0), positionWorld.y));
+    const roofTint = vec3(
+      pal.rgb[0] / 255 * 0.85,
+      pal.rgb[1] / 255 * 0.85,
+      pal.rgb[2] / 255 * 0.85,
     );
 
     const mat = new THREE.MeshPhysicalNodeMaterial({
-      envMapIntensity: cfg.envInt,
+      clearcoat: 0.42,
+      clearcoatRoughness: 0.24,
+      envMapIntensity: 1.15,
       fog: true,
     });
-    const baseCol = style === 'silhouette' ? colorSample.mul(heightAo).mul(silTint) : colorSample.mul(heightAo);
-    mat.colorNode = mix(baseCol, roofColor, isRoof);
-    mat.roughnessNode = mix(roughSample, float(0.90), isRoof);
-    mat.metalnessNode = mix(
-      mix(float(cfg.glassMetal), float(0.06), roughSample),
-      float(0.04),
-      isRoof,
-    );
-    mat.emissiveNode = mix(emissiveSample.mul(float(cfg.emissiveScale)), vec3(0.0, 0.0, 0.0), isRoof);
+    mat.colorNode = mix(colorSample.mul(heightAo), roofTint, isRoof);
+    mat.roughnessNode = mix(roughSample, float(0.28), isRoof);
+    mat.metalnessNode = mix(float(0.08), float(0.06), isRoof);
+    mat.emissiveNode = mix(emissiveSample.mul(float(1.15)), vec3(0.0, 0.0, 0.0), isRoof);
     return mat;
   }
 
-  private createFacadeTextures(style: BuildingStyle): FacadeTextureSet | null {
+  private createBrickFacadeTextures(colorId: BrickColorId): FacadeTextureSet | null {
+    const pal = BRICK_PALETTES[colorId];
     const w = 512;
-    const h = 1024;
+    const h = 512;
     const cCanvas = document.createElement('canvas');
     const rCanvas = document.createElement('canvas');
     const eCanvas = document.createElement('canvas');
@@ -344,278 +639,88 @@ export class CitySkylineBuilder {
     const ectx = eCanvas.getContext('2d');
     if (!cctx || !rctx || !ectx) return null;
 
-    const bays = 8;
-    const floors = 16;
-    const bayW = w / bays;
-    const floorH = h / floors;
-    const seedOffset =
-      style === 'glass'
-        ? 11
-        : style === 'limestone'
-          ? 37
-          : style === 'steel'
-            ? 63
-            : style === 'brick'
-              ? 91
-              : 127;
+    const cols = 4;
+    const rows = 8;
+    const brickW = w / cols; // 128 px
+    const brickH = h / rows; // 64 px
+    const seam = 5;
+    const seed = BRICK_COLOR_IDS.indexOf(colorId) * 31 + 7;
 
-    // Default unlit emissive.
+    // Base recessed mortar/joint seams.
+    cctx.fillStyle = pal.seamHex;
+    cctx.fillRect(0, 0, w, h);
+    rctx.fillStyle = '#dcdcdc'; // ~0.86 roughness in recessed brick seams
+    rctx.fillRect(0, 0, w, h);
     ectx.fillStyle = '#000000';
     ectx.fillRect(0, 0, w, h);
 
-    if (style === 'glass') {
-      // Modern blue-silver curtain-wall skyscraper: reflective glass + aluminum mullions.
-      cctx.fillStyle = '#33404f';
-      cctx.fillRect(0, 0, w, h);
-      rctx.fillStyle = '#9e9e9e'; // ~0.62 roughness on mullions/spandrels.
-      rctx.fillRect(0, 0, w, h);
+    for (let r = 0; r < rows; r++) {
+      const y = r * brickH;
+      // Running-bond staggered offset on alternating rows.
+      const xOffset = (r % 2) * (brickW * 0.5);
+      for (let c = -1; c <= cols; c++) {
+        const x = c * brickW + xOffset;
+        const bx = x + seam * 0.5;
+        const by = y + seam * 0.5;
+        const bw = brickW - seam;
+        const bh = brickH - seam;
 
-      for (let f = 0; f < floors; f++) {
-        const fy = f * floorH;
-        for (let b = 0; b < bays; b++) {
-          const bx = b * bayW;
-          const rnd = hash2(b + seedOffset, f + seedOffset);
-          const padX = 5;
-          const padTop = 10;
-          const padBot = 5;
-          const pw = bayW - padX * 2;
-          const ph = floorH - padTop - padBot;
+        const rnd = hash2(c + seed + (r % 2) * 0.5, r + seed);
+        const accentRoll = hash2(c * 2.1 + seed, r * 3.7 + 19);
+        const isAccentBrick = accentRoll > 0.78; // ~22% contrasting inlaid multi-color blocks
 
-          // Subtle blue-slate glazing tint variation per pane.
-          const tintR = 46 + Math.round(rnd * 24);
-          const tintG = 66 + Math.round(rnd * 26);
-          const tintB = 90 + Math.round(rnd * 30);
-          cctx.fillStyle = `rgb(${tintR},${tintG},${tintB})`;
-          cctx.fillRect(bx + padX, fy + padTop, pw, ph);
-
-          // Mirror-smooth architectural glazing.
-          rctx.fillStyle = '#121212'; // ~0.07 roughness.
-          rctx.fillRect(bx + padX, fy + padTop, pw, ph);
-
-          // Inner vertical mullion bar.
-          cctx.fillStyle = '#475569';
-          cctx.fillRect(bx + bayW * 0.5 - 1.5, fy + padTop, 3, ph);
-          rctx.fillStyle = '#8f8f8f';
-          rctx.fillRect(bx + bayW * 0.5 - 1.5, fy + padTop, 3, ph);
-
-          // Subtle interior roller blind lowered randomly.
-          if (rnd > 0.62) {
-            const blindH = ph * (0.25 + (rnd - 0.62) * 0.9);
-            cctx.fillStyle = 'rgba(205, 198, 185, 0.28)';
-            cctx.fillRect(bx + padX, fy + padTop, pw, blindH);
-          }
-
-          // Sparse small warm-white/tungsten lit office windows (~18%, rare muted cyan ~2%).
-          const litRoll = hash2(b * 3.1 + seedOffset, f * 2.3 + 5);
-          if (litRoll > 0.82) {
-            ectx.fillStyle =
-              litRoll > 0.97
-                ? 'rgb(112, 168, 184)'
-                : litRoll > 0.9
-                  ? 'rgb(232, 188, 124)'
-                  : 'rgb(212, 206, 192)';
-            ectx.fillRect(bx + padX + 8, fy + padTop + 10, pw - 16, ph - 20);
-            ectx.fillStyle = 'rgba(30, 26, 22, 0.55)';
-            ectx.fillRect(bx + bayW * 0.5 - 2, fy + padTop + 8, 4, ph - 16);
-          }
+        if (isAccentBrick) {
+          const accHex = pal.accentPool[Math.floor(hash2(c + 5, r + 13) * pal.accentPool.length)];
+          cctx.fillStyle = accHex;
+        } else {
+          const delta = Math.round((rnd - 0.5) * 44);
+          const rr = Math.max(0, Math.min(255, pal.rgb[0] + delta));
+          const gg = Math.max(0, Math.min(255, pal.rgb[1] + delta));
+          const bb = Math.max(0, Math.min(255, pal.rgb[2] + delta));
+          cctx.fillStyle = `rgb(${rr},${gg},${bb})`;
         }
-        // Horizontal spandrel floor slab cap.
-        cctx.fillStyle = '#29323d';
-        cctx.fillRect(0, fy, w, 9);
-        rctx.fillStyle = '#a8a8a8';
-        rctx.fillRect(0, fy, w, 9);
-      }
-    } else if (style === 'limestone') {
-      // Warm precast concrete / limestone urban high-rise.
-      cctx.fillStyle = '#a89782';
-      cctx.fillRect(0, 0, w, h);
-      rctx.fillStyle = '#dbdbdb'; // ~0.86 roughness on limestone masonry.
-      rctx.fillRect(0, 0, w, h);
+        cctx.fillRect(bx, by, bw, bh);
 
-      // Subtle architectural precast panel variation.
-      for (let f = 0; f < floors; f++) {
-        const fy = f * floorH;
-        for (let b = 0; b < bays; b++) {
-          const bx = b * bayW;
-          const rnd = hash2(b + seedOffset, f + 3);
-          const shade = 152 + Math.round((rnd - 0.5) * 22);
-          cctx.fillStyle = `rgb(${shade + 12},${shade - 3},${shade - 22})`;
-          cctx.fillRect(bx + 1, fy + 1, bayW - 2, floorH - 2);
+        // Glossy molded ABS plastic face roughness (~0.24)
+        rctx.fillStyle = '#3d3d3d';
+        rctx.fillRect(bx, by, bw, bh);
 
-          // Recessed window aperture.
-          const padX = 11;
-          const padTop = 14;
-          const pw = bayW - padX * 2;
-          const ph = floorH - 26;
+        // Subtle crisp ABS plastic top & left highlight bevel
+        cctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+        cctx.fillRect(bx, by, bw, 5);
+        cctx.fillRect(bx, by, 5, bh);
 
-          // Deep shadow lintel & stone sill.
-          cctx.fillStyle = '#4f463d';
-          cctx.fillRect(bx + padX - 2, fy + padTop - 3, pw + 4, 4);
-          cctx.fillStyle = '#c4b59f';
-          cctx.fillRect(bx + padX - 2, fy + padTop + ph, pw + 4, 4);
+        // Subtle crisp bottom & right shadow bevel
+        cctx.fillStyle = 'rgba(0, 0, 0, 0.30)';
+        cctx.fillRect(bx, by + bh - 5, bw, 5);
+        cctx.fillRect(bx + bw - 5, by, 5, bh);
 
-          // Glass pane.
-          cctx.fillStyle = '#364454';
-          cctx.fillRect(bx + padX, fy + padTop, pw, ph);
-          rctx.fillStyle = '#1c1c1c'; // ~0.11 roughness.
-          rctx.fillRect(bx + padX, fy + padTop, pw, ph);
+        // Subtle horizontal molded brick face twin stud impressions for close-range reading
+        cctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+        cctx.fillRect(bx + 14, by + bh * 0.5 - 3, 20, 6);
+        cctx.fillRect(bx + bw - 34, by + bh * 0.5 - 3, 20, 6);
 
-          // Warm tungsten apartment interior (~34% lit).
-          const litRoll = hash2(b * 2.7 + seedOffset, f * 1.9 + 9);
-          if (litRoll > 0.66) {
-            ectx.fillStyle = litRoll > 0.84 ? 'rgb(252, 196, 112)' : 'rgb(232, 174, 102)';
-            ectx.fillRect(bx + padX + 2, fy + padTop + 2, pw - 4, ph - 4);
-            if (rnd > 0.48) {
-              ectx.fillStyle = 'rgba(70, 48, 30, 0.55)';
-              ectx.fillRect(bx + padX + 2, fy + padTop + 2, pw - 4, ph * 0.35);
-            }
-          }
-        }
-        // Horizontal limestone cornice ledge every 4 floors.
-        if (f % 4 === 0) {
-          cctx.fillStyle = '#8b7b69';
-          cctx.fillRect(0, fy, w, 6);
-          cctx.fillStyle = '#c9baa5';
-          cctx.fillRect(0, fy + 6, w, 2);
-        }
-      }
-    } else if (style === 'steel') {
-      // Anodized dark charcoal steel & bronze-glass tower with mechanical louver floors.
-      cctx.fillStyle = '#252a32';
-      cctx.fillRect(0, 0, w, h);
-      rctx.fillStyle = '#858585'; // ~0.52 roughness on steel fins.
-      rctx.fillRect(0, 0, w, h);
+        // Glowing recessed block windows (~22% of bricks)
+        const litRoll = hash2(c * 4.3 + seed, r * 2.9 + 11);
+        if (litRoll > 0.78 && !isAccentBrick) {
+          const wx = bx + 26;
+          const wy = by + 13;
+          const ww = bw - 52;
+          const wh = bh - 26;
+          const winCol = pal.windowColors[Math.floor(hash2(c + 17, r + 3) * pal.windowColors.length)];
 
-      for (let f = 0; f < floors; f++) {
-        const fy = f * floorH;
-        const isMechFloor = f === 5 || f === 13;
+          cctx.fillStyle = '#18202c';
+          cctx.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+          cctx.fillStyle = winCol;
+          cctx.fillRect(wx, wy, ww, wh);
+          rctx.fillStyle = '#1a1a1a'; // ~0.10 glass roughness
+          rctx.fillRect(wx, wy, ww, wh);
 
-        if (isMechFloor) {
-          // Dark louvered mechanical equipment floor (unlit).
-          cctx.fillStyle = '#1b1f26';
-          cctx.fillRect(0, fy, w, floorH);
-          for (let ly = 4; ly < floorH; ly += 6) {
-            cctx.fillStyle = '#2d333e';
-            cctx.fillRect(0, fy + ly, w, 2);
-            cctx.fillStyle = '#12151a';
-            cctx.fillRect(0, fy + ly + 2, w, 2);
-          }
-          rctx.fillStyle = '#adadad';
-          rctx.fillRect(0, fy, w, floorH);
-          continue;
-        }
-
-        for (let b = 0; b < bays; b++) {
-          const bx = b * bayW;
-          const rnd = hash2(b + seedOffset, f + 17);
-          const padX = 8;
-          const padTop = 9;
-          const pw = bayW - padX * 2;
-          const ph = floorH - 16;
-
-          // Bronze-tinted architectural curtain-wall glass.
-          const br = 54 + Math.round(rnd * 18);
-          const bg = 58 + Math.round(rnd * 16);
-          const bb = 66 + Math.round(rnd * 20);
-          cctx.fillStyle = `rgb(${br},${bg},${bb})`;
-          cctx.fillRect(bx + padX, fy + padTop, pw, ph);
-          rctx.fillStyle = '#141414'; // ~0.08 roughness.
-          rctx.fillRect(bx + padX, fy + padTop, pw, ph);
-
-          // Highlight vertical steel pilaster edge.
-          cctx.fillStyle = '#3b424d';
-          cctx.fillRect(bx + 1, fy, 3, floorH);
-
-          // Subtle corporate floor illumination (~16%).
-          const litRoll = hash2(b * 3.7 + seedOffset, f * 2.9 + 1);
-          if (litRoll > 0.84) {
-            ectx.fillStyle = litRoll > 0.96 ? 'rgb(112, 168, 184)' : 'rgb(226, 186, 126)';
-            ectx.fillRect(bx + padX + 7, fy + padTop + 9, pw - 14, ph - 18);
-          }
-        }
-        cctx.fillStyle = '#1e232a';
-        cctx.fillRect(0, fy, w, 7);
-      }
-    } else if (style === 'brick') {
-      // Classic urban terracotta brick mid-rise with stone belt courses & cozy warm windows.
-      cctx.fillStyle = '#7b4837';
-      cctx.fillRect(0, 0, w, h);
-      rctx.fillStyle = '#e5e5e5'; // ~0.90 roughness on masonry.
-      rctx.fillRect(0, 0, w, h);
-
-      // Subtle brick courses across facade.
-      for (let by = 0; by < h; by += 8) {
-        const row = Math.floor(by / 8);
-        cctx.fillStyle = 'rgba(52, 30, 24, 0.25)';
-        cctx.fillRect(0, by, w, 1);
-        const offset = (row % 2) * 16;
-        for (let bx = -16 + offset; bx < w; bx += 32) {
-          const rnd = hash2(bx * 0.1 + seedOffset, row * 0.3);
-          cctx.fillStyle = rnd > 0.5 ? 'rgba(155, 86, 62, 0.22)' : 'rgba(84, 42, 30, 0.22)';
-          cctx.fillRect(bx + 1, by + 1, 30, 6);
-        }
-      }
-
-      for (let f = 0; f < floors; f++) {
-        const fy = f * floorH;
-        // Stone belt course every 5 floors.
-        if (f % 5 === 0) {
-          cctx.fillStyle = '#c4b8a6';
-          cctx.fillRect(0, fy, w, 6);
-          rctx.fillStyle = '#d4d4d4';
-          rctx.fillRect(0, fy, w, 6);
-        }
-        for (let b = 0; b < bays; b++) {
-          const bx = b * bayW;
-          const padX = 14;
-          const padTop = 15;
-          const pw = bayW - padX * 2;
-          const ph = floorH - 27;
-
-          // Stone sill & dark lintel.
-          cctx.fillStyle = '#bfb19d';
-          cctx.fillRect(bx + padX - 2, fy + padTop + ph, pw + 4, 4);
-          cctx.fillStyle = '#382b27';
-          cctx.fillRect(bx + padX - 2, fy + padTop - 4, pw + 4, 4);
-
-          // Recessed window glass.
-          cctx.fillStyle = '#2d3744';
-          cctx.fillRect(bx + padX, fy + padTop, pw, ph);
-          rctx.fillStyle = '#1f1f1f'; // ~0.12 roughness.
-          rctx.fillRect(bx + padX, fy + padTop, pw, ph);
-
-          // Double-hung window divider bar.
-          cctx.fillStyle = '#1b2026';
-          cctx.fillRect(bx + padX, fy + padTop + ph * 0.48, pw, 3);
-
-          // Warm amber residential apartment lighting (~30% lit, compact pane).
-          const litRoll = hash2(b * 2.3 + seedOffset, f * 3.1 + 7);
-          if (litRoll > 0.70) {
-            ectx.fillStyle = litRoll > 0.86 ? 'rgb(238, 180, 102)' : 'rgb(218, 154, 86)';
-            ectx.fillRect(bx + padX + 5, fy + padTop + 6, pw - 10, ph - 12);
-            ectx.fillStyle = 'rgba(28, 20, 14, 0.78)';
-            ectx.fillRect(bx + padX + 4, fy + padTop + ph * 0.48, pw - 8, 3);
-          }
-        }
-      }
-    } else {
-      // Layer 3 distant horizon megatower silhouette with tiny sparse warm micro-window specks.
-      cctx.fillStyle = '#3b4350';
-      cctx.fillRect(0, 0, w, h);
-      rctx.fillStyle = '#c8c8c8'; // ~0.78 matte architectural silhouette.
-      rctx.fillRect(0, 0, w, h);
-
-      for (let f = 0; f < floors; f++) {
-        const fy = f * floorH;
-        cctx.fillStyle = 'rgba(36, 42, 52, 0.55)';
-        cctx.fillRect(0, fy, w, 4);
-        for (let b = 0; b < bays; b++) {
-          const bx = b * bayW;
-          const litRoll = hash2(b * 4.3 + seedOffset, f * 3.7 + 13);
-          if (litRoll > 0.88) {
-            ectx.fillStyle = litRoll > 0.96 ? 'rgb(122, 168, 180)' : 'rgb(228, 178, 112)';
-            ectx.fillRect(bx + bayW * 0.34, fy + floorH * 0.38, 12, 8);
-          }
+          ectx.fillStyle = winCol;
+          ectx.fillRect(wx, wy, ww, wh);
+          // Central vertical mullion divider inside glowing window block
+          ectx.fillStyle = 'rgba(10, 14, 24, 0.72)';
+          ectx.fillRect(wx + ww * 0.5 - 2, wy, 4, wh);
         }
       }
     }

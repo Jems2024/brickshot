@@ -146,10 +146,24 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
     const cityGroup = new THREE.Group();
     const skyline = new CitySkylineBuilder();
     skyline.build(bp.skyscrapers, cityGroup);
-    expect(cityGroup.children.length).toBeGreaterThanOrEqual(6);
+    expect(cityGroup.children.length).toBeGreaterThanOrEqual(10);
+    let neonLayers = 0;
+    let studLayers = 0;
     for (const child of cityGroup.children) {
       expect(child).toBeInstanceOf(THREE.InstancedMesh);
+      const inst = child as THREE.InstancedMesh;
+      if (inst.name.startsWith('skyline_neon')) {
+        neonLayers++;
+        const mat = inst.material as THREE.MeshPhysicalNodeMaterial;
+        expect(mat.emissiveIntensity).toBeGreaterThanOrEqual(2.0);
+      }
+      if (inst.name.startsWith('skyline_studs_')) {
+        studLayers++;
+        expect(inst.geometry).toBeInstanceOf(THREE.CylinderGeometry);
+      }
     }
+    expect(neonLayers).toBeGreaterThanOrEqual(4);
+    expect(studLayers).toBeGreaterThanOrEqual(4);
     skyline.update(5.0);
     skyline.dispose();
 
