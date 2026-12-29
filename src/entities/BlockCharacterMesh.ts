@@ -862,8 +862,13 @@ export class BlockCharacterMesh {
         return;
       }
       const prev = this.actions.get(this.currentClipName);
-      if (prev) prev.fadeOut(0.14);
-      act.reset().setLoop(THREE.LoopRepeat, Infinity).setEffectiveTimeScale(timeScale).fadeIn(0.14).play();
+      if (prev) {
+        prev.fadeOut(0.14);
+        act.reset().setLoop(THREE.LoopRepeat, Infinity).setEffectiveTimeScale(timeScale).fadeIn(0.14).play();
+      } else {
+        // First clip on startup plays directly without fading from sunk bind-pose Hips.y.
+        act.reset().setLoop(THREE.LoopRepeat, Infinity).setEffectiveTimeScale(timeScale).play();
+      }
       this.currentClipName = name;
       return;
     }
@@ -1017,11 +1022,24 @@ export class BlockCharacterMesh {
         const pEnv = this.presentationTimer > 0 ? Math.sin(Math.min(1, pProg) * Math.PI) : 0;
         const breath = Math.sin(this.idleTime * 1.8);
 
+        if (this.weaponVisiblePref) {
+          // Selected center hero: in-place walk-with-rifle holding equipped primary weapon properly.
+          this.weaponMount.position.set(0.0, 7.0, 2.0);
+          this.weaponMount.rotation.set(Math.PI * 0.5, Math.PI, 0);
+          this.weaponRecoilGroup.rotation.set(0, 0, 0);
+          this.root.position.set(pos.x, pos.y, pos.z);
+          this.root.rotation.order = 'YXZ';
+          this.root.rotation.set(0, yaw + pEnv * 0.16, 0);
+          this.playLoopClip(0.95, 'walk_rifle', 'walk', 'idle');
+          this.mixer.update(dt);
+          return;
+        }
+
+        // Unselected darkened rear opponent: calm relaxed upright unarmed pose.
         this.root.position.set(pos.x, pos.y + breath * 0.006, pos.z);
         this.root.rotation.order = 'YXZ';
         this.root.rotation.set(0, yaw, 0);
 
-        // Reset every bone to its clean relaxed bind pose (NO combat rifle-guard idle!).
         for (const [name, bone] of this.meshyBones.entries()) {
           const restQ = this.meshyRestQuats.get(name);
           if (restQ) bone.quaternion.copy(restQ);
@@ -1029,41 +1047,31 @@ export class BlockCharacterMesh {
           if (restP) bone.position.copy(restP);
         }
 
-        // Mixamo GLB bind pose stores Hips sunk at y=-0.16 and rotated +90° sideways;
-        // lift to exact standing height (48.034 from idle clip) and face straight forward.
         const hipsBone = this.meshyBones.get('mixamorigHips');
         if (hipsBone) {
           hipsBone.position.set(0, 48.034, 0);
           hipsBone.quaternion.set(0, 0, 0, 1);
         }
 
-        // Subtle calm breathing + confident presentation flourish on swap/enter.
-        this.applyMeshyBoneDelta('mixamorigSpine', breath * 0.014 - pEnv * 0.04, 0, 0);
-        this.applyMeshyBoneDelta('mixamorigSpine1', breath * 0.016 - pEnv * 0.05, pEnv * 0.05, 0);
-        this.applyMeshyBoneDelta('mixamorigSpine2', breath * 0.012 - pEnv * 0.04, 0, 0);
-        this.applyMeshyBoneDelta('mixamorigNeck', -breath * 0.01 - pEnv * 0.03, Math.sin(this.idleTime * 0.62) * 0.05, 0);
-        this.applyMeshyBoneDelta('mixamorigHead', -pEnv * 0.04, Math.sin(this.idleTime * 0.62) * 0.04, 0);
-
-        // Natural relaxed arms resting by sides; right arm carries primary weapon at low-ready.
+        this.applyMeshyBoneDelta('mixamorigSpine', breath * 0.014, 0, 0);
+        this.applyMeshyBoneDelta('mixamorigSpine1', breath * 0.016, 0, 0);
+        this.applyMeshyBoneDelta('mixamorigSpine2', breath * 0.012, 0, 0);
+        this.applyMeshyBoneDelta('mixamorigNeck', -breath * 0.01, Math.sin(this.idleTime * 0.62) * 0.05, 0);
+        this.applyMeshyBoneDelta('mixamorigHead', 0, Math.sin(this.idleTime * 0.62) * 0.04, 0);
         this.applyMeshyBoneDelta('mixamorigLeftArm', 0.04, 0, -0.14 - breath * 0.01);
         this.applyMeshyBoneDelta('mixamorigLeftForeArm', 0.12, 0, 0.06);
-        this.applyMeshyBoneDelta('mixamorigRightArm', -0.10 - pEnv * 0.22, 0, -0.06 - breath * 0.01 - pEnv * 0.10);
-        this.applyMeshyBoneDelta('mixamorigRightForeArm', -0.20 - pEnv * 0.24, 0, 0);
-
-        // Angle primary weapon cleanly outward-forward-downward (exact Mixamo hand local Euler).
-        this.weaponMount.position.set(2.0, 9.5, 4.5);
-        this.weaponMount.rotation.set(1.31, 0.441, 2.857);
-        this.weaponRecoilGroup.rotation.set(0, 0, 0);
+        this.applyMeshyBoneDelta('mixamorigRightArm', 0.04, 0, 0.14 + breath * 0.01);
+        this.applyMeshyBoneDelta('mixamorigRightForeArm', 0.12, 0, -0.06);
         return;
       }
 
-      // Restore default hand orientation for lobby idle clip.
+      // Restore default hand orientation for lobby walk-with-rifle in-place showcase.
       this.weaponMount.position.set(0.0, 7.0, 2.0);
       this.weaponMount.rotation.set(Math.PI * 0.5, Math.PI, 0);
       this.root.position.set(pos.x, pos.y, pos.z);
       this.root.rotation.order = 'YXZ';
       this.root.rotation.set(0, yaw, 0);
-      this.playLoopClip(1.0, 'idle');
+      this.playLoopClip(0.92, 'walk_rifle', 'walk', 'idle');
       this.mixer.update(dt);
       return;
     }
@@ -1092,17 +1100,29 @@ export class BlockCharacterMesh {
         this.headGroup.rotation.set(breath * 0.015 - pEnv * 0.06, Math.sin(this.idleTime * 0.65) * 0.05, 0);
         this.leftLeg.rotation.set(0.03, 0, 0.045);
         this.rightLeg.rotation.set(-0.03, 0, -0.045);
-        // Relaxed confident low-ready carry displaying equipped primary weapon.
-        this.leftArm.rotation.set(0.04, 0, 0.10 + breath * 0.012);
-        this.rightArm.rotation.set(0.14 - pEnv * 0.34, -0.06, -0.14 - breath * 0.012 - pEnv * 0.10);
-        this.weaponAnchor.position.set(0.02, -0.52, -0.04);
-        this.weaponAnchor.rotation.set(-0.68, 0.08, -0.06);
+        if (this.weaponVisiblePref) {
+          // Battle pose: in-place walk stride with two-handed rifle hold across the chest.
+          const stride = Math.sin(this.idleTime * 4.8);
+          this.leftLeg.rotation.set(stride * 0.34, 0, 0.03);
+          this.rightLeg.rotation.set(-stride * 0.34, 0, -0.03);
+          this.rightArm.rotation.set(0.68 - pEnv * 0.14, -0.32, -0.08);
+          this.leftArm.rotation.set(0.84 - pEnv * 0.14, 0.56, 0.16);
+          this.weaponAnchor.position.set(-0.08, -0.5, -0.05);
+          this.weaponAnchor.rotation.set(-0.34, 0.92, -0.22);
+        } else {
+          // Unarmed relaxed rear stance.
+          this.leftLeg.rotation.set(0.03, 0, 0.045);
+          this.rightLeg.rotation.set(-0.03, 0, -0.045);
+          this.leftArm.rotation.set(0.04, 0, 0.10 + breath * 0.012);
+          this.rightArm.rotation.set(0.04, 0, -0.10 - breath * 0.012);
+        }
         this.weaponMount.visible = this.weaponVisiblePref;
       } else {
-        this.torsoGroup.position.set(0, 0.78 + breath * 0.008, 0);
+        const stride = Math.sin(this.idleTime * 4.8);
+        this.torsoGroup.position.set(0, 0.78 + breath * 0.008 + Math.abs(stride) * 0.015, 0);
         this.headGroup.rotation.set(breath * 0.015, Math.sin(this.idleTime * 0.7) * 0.04, 0);
-        this.leftLeg.rotation.set(0.03, 0, 0.045);
-        this.rightLeg.rotation.set(-0.03, 0, -0.045);
+        this.leftLeg.rotation.set(stride * 0.34, 0, 0.03);
+        this.rightLeg.rotation.set(-stride * 0.34, 0, -0.03);
         // Lobby ready pose: weapon held diagonally across chest.
         this.weaponMount.visible = true;
         this.rightArm.rotation.set(0.68, -0.32, -0.08);

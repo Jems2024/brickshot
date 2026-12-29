@@ -167,6 +167,7 @@ describe('4-Page Cyberpunk Menu Stage 3D, SettingsStore & Mobile Optimization', 
     expect(blueState.heroScale).toBeGreaterThan(blueState.backScale);
     expect(blueState.heroDim).toBeCloseTo(0, 2);
     expect(blueState.backDim).toBeGreaterThan(0.6);
+    expect(blueState.spotBeamHex).toBe(0xffd24a);
 
     // Trigger animated 0.7s swap to Red soldier
     stage.setSelectedTeam('red', true);
@@ -183,6 +184,7 @@ describe('4-Page Cyberpunk Menu Stage 3D, SettingsStore & Mobile Optimization', 
     expect(redDone.heroPos.x).toBeCloseTo(0, 2);
     expect(redDone.heroDim).toBeCloseTo(0, 2);
     expect(redDone.backDim).toBeGreaterThan(0.6);
+    expect(redDone.spotBeamHex).toBe(0xffd24a);
 
     // Equipped primary weapon displays on the selected team hero and transfers on swap.
     stage.setPrimaryWeapon('boltAwp');

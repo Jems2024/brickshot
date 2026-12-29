@@ -353,6 +353,7 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
       'crouch_walk',
       'crouch_to_stand',
       'stand_to_crouch',
+      'walk_rifle',
     ];
     for (const file of ['soldier_red.glb', 'soldier_blue.glb']) {
       const fullPath = path.resolve(process.cwd(), 'public/assets/characters/meshy', file);

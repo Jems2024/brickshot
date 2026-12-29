@@ -19,6 +19,8 @@ const TEAM_BACK_DIM = 0.76;
 
 const TEAM_RED_HEX = 0xff4e2a;
 const TEAM_BLUE_HEX = 0x00e8ff;
+const TEAM_SPOT_LIGHT_HEX = 0xffe074;
+const TEAM_SPOT_BEAM_HEX = 0xffd24a;
 
 interface CameraPreset {
   pos: THREE.Vector3;
@@ -28,9 +30,10 @@ interface CameraPreset {
 
 const CAMERA_PRESETS: Record<MenuPageId, CameraPreset> = {
   play: {
-    pos: new THREE.Vector3(0.18, STAGE_Y + 1.24, 3.35),
-    target: new THREE.Vector3(0.16, STAGE_Y + 0.96, 0.0),
-    fov: 46,
+    // Medium shot (plano medio): waist/upper thighs to above helmet beside left panel.
+    pos: new THREE.Vector3(0.20, STAGE_Y + 1.38, 2.04),
+    target: new THREE.Vector3(0.20, STAGE_Y + 1.24, 0.0),
+    fov: 40,
   },
   team: {
     // Framed so helmet, boots and full glowing floor halo all sit cleanly above bottom cards.
@@ -219,6 +222,7 @@ export interface TeamShowcaseState {
   heroWeaponId: WeaponId;
   heroWeaponVisible: boolean;
   backWeaponVisible: boolean;
+  spotBeamHex: number;
 }
 
 /**
@@ -275,8 +279,6 @@ export class MenuStage3D {
   private targetTeamColor = new THREE.Color(TEAM_BLUE_HEX);
   private redColor = new THREE.Color(TEAM_RED_HEX);
   private blueColor = new THREE.Color(TEAM_BLUE_HEX);
-  private whiteColor = new THREE.Color(0xffffff);
-  private spotColorScratch = new THREE.Color();
 
   private weaponYaw = 0.62;
   private weaponPitch = 0.08;
@@ -507,8 +509,8 @@ export class MenuStage3D {
     this.teamGroup.add(this.swapFlashMesh);
     this.ownedDisposables.push(this.heroHaloMat, this.backHaloMat, flashGeom, this.swapFlashMat);
 
-    // Overhead hero spotlight + volumetric beam cone
-    this.teamSpotLight = new THREE.SpotLight(0xdff8ff, 26, 11, 0.46, 0.72, 1.3);
+    // Overhead hero yellow spotlight + volumetric beam cone
+    this.teamSpotLight = new THREE.SpotLight(TEAM_SPOT_LIGHT_HEX, 28, 11, 0.46, 0.72, 1.3);
     this.teamSpotLight.position.set(0, 4.35, TEAM_HERO_POS.z + 0.35);
     this.teamSpotLight.target.position.set(TEAM_HERO_POS.x, 0.95, TEAM_HERO_POS.z);
     this.teamGroup.add(this.teamSpotLight, this.teamSpotLight.target);
@@ -516,7 +518,7 @@ export class MenuStage3D {
     const beamGeom = new THREE.CylinderGeometry(0.28, 1.48, 4.25, 28, 1, true);
     this.teamBeamMat = new THREE.MeshBasicMaterial({
       map: beamTex,
-      color: TEAM_BLUE_HEX,
+      color: TEAM_SPOT_BEAM_HEX,
       transparent: true,
       opacity: 0.20,
       blending: THREE.AdditiveBlending,
@@ -712,6 +714,7 @@ export class MenuStage3D {
       heroWeaponId: hero.getWeaponId(),
       heroWeaponVisible: hero.isWeaponVisible(),
       backWeaponVisible: back.isWeaponVisible(),
+      spotBeamHex: this.teamBeamMat.color.getHex(),
     };
   }
 
@@ -948,14 +951,14 @@ export class MenuStage3D {
 
       this.heroHaloMat.color.copy(this.currentTeamColor);
       this.backHaloMat.color.copy(backTargetCol);
-      this.teamBeamMat.color.copy(this.currentTeamColor);
       this.teamHeroRimLight.color.copy(this.currentTeamColor);
-      this.spotColorScratch.copy(this.whiteColor).lerp(this.currentTeamColor, 0.28);
-      this.teamSpotLight.color.copy(this.spotColorScratch);
+      // Keep overhead spotlight and beam golden yellow while halos & backlight follow the team.
+      this.teamSpotLight.color.setHex(TEAM_SPOT_LIGHT_HEX);
+      this.teamBeamMat.color.setHex(TEAM_SPOT_BEAM_HEX);
 
       const flashEnv = this.swapActive ? Math.pow(Math.sin(this.swapProgress * Math.PI), 1.5) : 0;
-      this.teamSpotLight.intensity = 26 + flashEnv * 12;
-      this.teamBeamMat.opacity = 0.19 + flashEnv * 0.12;
+      this.teamSpotLight.intensity = 28 + flashEnv * 12;
+      this.teamBeamMat.opacity = 0.20 + flashEnv * 0.12;
       this.teamHeroRimLight.intensity = 13 + flashEnv * 6;
       this.swapFlashMat.color.copy(this.currentTeamColor);
       this.swapFlashMat.opacity = flashEnv * 0.58;
