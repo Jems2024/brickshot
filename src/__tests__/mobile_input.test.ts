@@ -105,27 +105,63 @@ describe('Mobile Touch Input Controls & Auto-Fire', () => {
     geom.dispose();
   });
 
-  it('locks iOS Safari double-tap/pinch/wheel zoom and declares 100dvh fullscreen PWA rules', () => {
+  it('locks iOS Safari double-tap/pinch/wheel zoom at 1.0x and never traps a zoomed viewport', () => {
     const docListeners = new Map<string, (e: unknown) => void>();
     const winListeners = new Map<string, (e: unknown) => void>();
+    const metaValues: string[] = [];
+    let metaContent =
+      'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
+    const fakeMeta = {
+      getAttribute: (name: string) => (name === 'content' ? metaContent : null),
+      setAttribute: (name: string, val: string) => {
+        if (name === 'content') {
+          metaValues.push(val);
+          metaContent = val;
+        }
+      },
+    };
     const fakeDoc = {
+      querySelector: (sel: string) => (sel === 'meta[name="viewport"]' ? fakeMeta : null),
       addEventListener: (type: string, cb: (e: unknown) => void) => { docListeners.set(type, cb); },
       removeEventListener: (type: string) => { docListeners.delete(type); },
     } as unknown as Document;
+
+    let viewportScale = 1.0;
+    const rafQueue: Array<() => void> = [];
     const fakeWin = {
+      visualViewport: {
+        get scale() {
+          return viewportScale;
+        },
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
       addEventListener: (type: string, cb: (e: unknown) => void) => { winListeners.set(type, cb); },
       removeEventListener: (type: string) => { winListeners.delete(type); },
+      requestAnimationFrame: (cb: () => void) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      },
       scrollTo: vi.fn(),
     } as unknown as Window;
 
     const cleanup = installSafariZoomLock(fakeDoc, fakeWin);
 
-    // 1. Pinch gestures & dblclick are always prevented.
+    // 1. At 1.0x scale: pinch gestures, multi-touch outside mobile controls & dblclick are prevented.
     for (const evType of ['gesturestart', 'gesturechange', 'gestureend', 'dblclick']) {
       const ev = { cancelable: true, preventDefault: vi.fn() };
       docListeners.get(evType)!(ev);
       expect(ev.preventDefault, `${evType} must preventDefault`).toHaveBeenCalledTimes(1);
     }
+
+    const multiTouchNormal = {
+      touches: [{ clientX: 10, clientY: 10 }, { clientX: 90, clientY: 90 }],
+      target: { closest: () => null },
+      cancelable: true,
+      preventDefault: vi.fn(),
+    };
+    docListeners.get('touchstart')!(multiTouchNormal);
+    expect(multiTouchNormal.preventDefault).toHaveBeenCalledTimes(1);
 
     // 2. Ctrl+wheel zoom prevented; normal wheel allowed.
     const ctrlWheel = { ctrlKey: true, metaKey: false, cancelable: true, preventDefault: vi.fn() };
@@ -157,11 +193,50 @@ describe('Mobile Touch Input Controls & Auto-Fire', () => {
     expect(btnClick).toHaveBeenCalledTimes(1);
     dateSpy.mockRestore();
 
+    // 4. When zoomed in (e.g. Safari cached 3.5x zoom): allow pinch-out escape & block pinch-in.
+    viewportScale = 3.5;
+    const gsZoomed = { cancelable: true, preventDefault: vi.fn() };
+    docListeners.get('gesturestart')!(gsZoomed);
+    expect(gsZoomed.preventDefault).not.toHaveBeenCalled();
+
+    const gcPinchOut = { scale: 0.65, cancelable: true, preventDefault: vi.fn() };
+    docListeners.get('gesturechange')!(gcPinchOut);
+    expect(gcPinchOut.preventDefault).not.toHaveBeenCalled();
+
+    const gcPinchIn = { scale: 1.25, cancelable: true, preventDefault: vi.fn() };
+    docListeners.get('gesturechange')!(gcPinchIn);
+    expect(gcPinchIn.preventDefault).toHaveBeenCalledTimes(1);
+
+    const multiTouchZoomed = {
+      touches: [{ clientX: 10, clientY: 10 }, { clientX: 90, clientY: 90 }],
+      target: { closest: () => null },
+      cancelable: true,
+      preventDefault: vi.fn(),
+    };
+    docListeners.get('touchstart')!(multiTouchZoomed);
+    expect(multiTouchZoomed.preventDefault).not.toHaveBeenCalled();
+
+    // pageshow triggers viewport meta refresh + scrollTo(0, 0).
+    winListeners.get('pageshow')!({});
+    expect(fakeWin.scrollTo).toHaveBeenCalledWith(0, 0);
+    expect(metaValues[0]).toContain('maximum-scale=1.0001');
+    while (rafQueue.length > 0) rafQueue.shift()!();
+    expect(metaContent).toContain('maximum-scale=1.0');
+    expect(metaContent).not.toContain('maximum-scale=1.0001');
+
     cleanup();
     expect(docListeners.size).toBe(0);
     expect(winListeners.size).toBe(0);
 
-    // 4. Verify index.html, manifest.webmanifest & styles.css fullscreen rules.
+    // 5. Verify install() itself resets zoomed viewport immediately on load.
+    viewportScale = 3.5;
+    metaValues.length = 0;
+    const cleanup2 = installSafariZoomLock(fakeDoc, fakeWin);
+    expect(metaValues[0]).toContain('maximum-scale=1.0001');
+    while (rafQueue.length > 0) rafQueue.shift()!();
+    cleanup2();
+
+    // 6. Verify index.html, manifest.webmanifest & styles.css fullscreen rules.
     const root = process.cwd();
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
     expect(html).toContain('maximum-scale=1.0');
@@ -176,7 +251,12 @@ describe('Mobile Touch Input Controls & Auto-Fire', () => {
     expect(manifest.orientation).toBe('landscape');
 
     const css = fs.readFileSync(path.join(root, 'src/ui/styles.css'), 'utf8');
-    expect(css).toContain('height: 100dvh;');
+    const htmlRule = css.match(/html\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(htmlRule).not.toContain('position: fixed');
+    expect(htmlRule).not.toContain('100dvh');
+    const appRule = css.match(/#app\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(appRule).toContain('position: fixed;');
+    expect(appRule).toContain('height: 100dvh;');
     expect(css).toContain('overscroll-behavior: none;');
     expect(css).toContain('touch-action: manipulation;');
   });
