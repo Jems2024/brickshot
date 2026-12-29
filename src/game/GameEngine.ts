@@ -16,6 +16,7 @@ import { EventBus } from '../core/EventBus.ts';
 import { InputManager } from '../core/InputManager.ts';
 import { isCompactViewport, isTouchDevice } from '../core/isMobile.ts';
 import { PostFXPipeline } from '../core/PostFXPipeline.ts';
+import { requestFullscreenSafe } from '../core/SafariViewportLock.ts';
 import {
   createRenderer,
   getTargetPixelRatio,
@@ -858,7 +859,11 @@ export class GameEngine {
         this.hud.setVisible(true);
         this.mobileControls?.setVisible(this.isTouch);
         this.input.setAllowPointerLock(!this.isTouch);
-        if (!this.isTouch) this.input.requestPointerLock();
+        if (this.isTouch) {
+          requestFullscreenSafe();
+        } else {
+          this.input.requestPointerLock();
+        }
         break;
       }
 

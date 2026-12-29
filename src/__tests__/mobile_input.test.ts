@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import { EventBus } from '../core/EventBus.ts';
 import { InputManager } from '../core/InputManager.ts';
+import { installSafariZoomLock } from '../core/SafariViewportLock.ts';
 import { WeaponSystem } from '../weapons/WeaponSystem.ts';
 import { getEffectiveStats } from '../weapons/WeaponStats.ts';
 
@@ -100,5 +103,81 @@ describe('Mobile Touch Input Controls & Auto-Fire', () => {
 
     palette.dispose();
     geom.dispose();
+  });
+
+  it('locks iOS Safari double-tap/pinch/wheel zoom and declares 100dvh fullscreen PWA rules', () => {
+    const docListeners = new Map<string, (e: unknown) => void>();
+    const winListeners = new Map<string, (e: unknown) => void>();
+    const fakeDoc = {
+      addEventListener: (type: string, cb: (e: unknown) => void) => { docListeners.set(type, cb); },
+      removeEventListener: (type: string) => { docListeners.delete(type); },
+    } as unknown as Document;
+    const fakeWin = {
+      addEventListener: (type: string, cb: (e: unknown) => void) => { winListeners.set(type, cb); },
+      removeEventListener: (type: string) => { winListeners.delete(type); },
+      scrollTo: vi.fn(),
+    } as unknown as Window;
+
+    const cleanup = installSafariZoomLock(fakeDoc, fakeWin);
+
+    // 1. Pinch gestures & dblclick are always prevented.
+    for (const evType of ['gesturestart', 'gesturechange', 'gestureend', 'dblclick']) {
+      const ev = { cancelable: true, preventDefault: vi.fn() };
+      docListeners.get(evType)!(ev);
+      expect(ev.preventDefault, `${evType} must preventDefault`).toHaveBeenCalledTimes(1);
+    }
+
+    // 2. Ctrl+wheel zoom prevented; normal wheel allowed.
+    const ctrlWheel = { ctrlKey: true, metaKey: false, cancelable: true, preventDefault: vi.fn() };
+    winListeners.get('wheel')!(ctrlWheel);
+    expect(ctrlWheel.preventDefault).toHaveBeenCalledTimes(1);
+
+    const normalWheel = { ctrlKey: false, metaKey: false, cancelable: true, preventDefault: vi.fn() };
+    winListeners.get('wheel')!(normalWheel);
+    expect(normalWheel.preventDefault).not.toHaveBeenCalled();
+
+    // 3. Rapid double-tap prevents zoom and forwards second click on buttons.
+    const dateSpy = vi.spyOn(Date, 'now');
+    const btnClick = vi.fn();
+    const fakeBtn = {
+      tagName: 'BUTTON',
+      closest: (sel: string) => (sel.includes('button') ? { click: btnClick } : null),
+    };
+    dateSpy.mockReturnValue(1000);
+    docListeners.get('touchstart')!({ touches: [{ clientX: 50, clientY: 50 }], target: fakeBtn, cancelable: true, preventDefault: vi.fn() });
+    const tap1 = { changedTouches: [{ clientX: 50, clientY: 50 }], target: fakeBtn, cancelable: true, preventDefault: vi.fn() };
+    docListeners.get('touchend')!(tap1);
+    expect(tap1.preventDefault).not.toHaveBeenCalled();
+
+    dateSpy.mockReturnValue(1180);
+    docListeners.get('touchstart')!({ touches: [{ clientX: 52, clientY: 51 }], target: fakeBtn, cancelable: true, preventDefault: vi.fn() });
+    const tap2 = { changedTouches: [{ clientX: 52, clientY: 51 }], target: fakeBtn, cancelable: true, preventDefault: vi.fn() };
+    docListeners.get('touchend')!(tap2);
+    expect(tap2.preventDefault).toHaveBeenCalledTimes(1);
+    expect(btnClick).toHaveBeenCalledTimes(1);
+    dateSpy.mockRestore();
+
+    cleanup();
+    expect(docListeners.size).toBe(0);
+    expect(winListeners.size).toBe(0);
+
+    // 4. Verify index.html, manifest.webmanifest & styles.css fullscreen rules.
+    const root = process.cwd();
+    const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+    expect(html).toContain('maximum-scale=1.0');
+    expect(html).toContain('user-scalable=no');
+    expect(html).toContain('viewport-fit=cover');
+    expect(html).toContain('/manifest.webmanifest');
+
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(root, 'public/manifest.webmanifest'), 'utf8'),
+    ) as { display: string; orientation: string };
+    expect(manifest.display).toBe('fullscreen');
+    expect(manifest.orientation).toBe('landscape');
+
+    const css = fs.readFileSync(path.join(root, 'src/ui/styles.css'), 'utf8');
+    expect(css).toContain('height: 100dvh;');
+    expect(css).toContain('overscroll-behavior: none;');
+    expect(css).toContain('touch-action: manipulation;');
   });
 });

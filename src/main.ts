@@ -1,5 +1,8 @@
 import './ui/styles.css';
+import { installSafariZoomLock } from './core/SafariViewportLock.ts';
 import { GameEngine } from './game/GameEngine.ts';
+
+installSafariZoomLock();
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const hudRoot = document.getElementById('hud-root') as HTMLElement;
