@@ -1103,7 +1103,6 @@ export class GameEngine {
     this.lastHitPacketDamageMs = 0;
     this.netCubes = [];
     this.audio.updateLowHealth(1, false, 0);
-    this.audio.setMusicState('menu');
     this.killBannerTimer = 0;
     this.evoBannerTimer = 0;
     this.slideCameraRoll = 0;

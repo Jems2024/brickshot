@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   computeDistanceLowpassHz,
@@ -364,5 +366,22 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
     } finally {
       Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prevStorage });
     }
+  });
+
+  it('guards GameEngine startLocalMatch and pauseMatch against reverting music to menu', () => {
+    const src = fs.readFileSync(path.resolve(process.cwd(), 'src/game/GameEngine.ts'), 'utf8');
+    const startMatchBody = src.slice(
+      src.indexOf('startLocalMatch(cfg: MatchConfig)'),
+      src.indexOf('private leaveToMenu()'),
+    );
+    expect(startMatchBody).toContain("this.audio.setMusicState('combat', true);");
+    expect(startMatchBody).not.toContain("this.audio.setMusicState('menu')");
+
+    const pauseMatchBody = src.slice(
+      src.indexOf('private pauseMatch()'),
+      src.indexOf('private resumeMatch()'),
+    );
+    expect(pauseMatchBody).toContain('this.audio.setMusicPaused(true);');
+    expect(pauseMatchBody).not.toContain("this.audio.setMusicState('menu')");
   });
 });
