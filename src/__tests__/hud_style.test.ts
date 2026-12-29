@@ -257,4 +257,93 @@ describe('Paso 3.6 Minimalist Golden Hour HUD & Mobile Layout Integrity', () => 
       Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
     }
   });
+
+  it('opens the 3-map live preview picker on play and forwards chosen mapId on confirm', () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: { search: '' },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        clearTimeout: () => {},
+      },
+    });
+    const listeners = new Map<string, () => void>();
+    const mapCardListeners = new Map<string, () => void>();
+    const fakeRoot = {
+      classList: { remove: () => {}, add: () => {} },
+      innerHTML: '',
+      querySelector: (sel: string) => ({
+        addEventListener: (ev: string, fn: () => void) => {
+          if (ev === 'click') listeners.set(sel, fn);
+        },
+      }),
+      querySelectorAll: (sel: string) => {
+        if (sel === '[data-rule]') {
+          return [{
+            dataset: { rule: 'kills' },
+            addEventListener: (_ev: string, fn: () => void) => listeners.set('rule:kills', fn),
+          }];
+        }
+        if (sel === '[data-pick-map]') {
+          return ['neonBlocks', 'cargoShip', 'brickHouse'].map((id) => ({
+            dataset: { pickMap: id },
+            addEventListener: (_ev: string, fn: () => void) => mapCardListeners.set(id, fn),
+          }));
+        }
+        return [];
+      },
+    } as unknown as HTMLElement;
+
+    const previews: Array<string | null> = [];
+    let startedMap: string | undefined;
+    let ctrl: MenuController | null = null;
+    try {
+      ctrl = new MenuController(
+        fakeRoot,
+        {
+          mode: 'tdm',
+          difficulty: 'normal',
+          playerTeam: 'blue',
+          loadout: ['brick8Rail', 'snap9'],
+          scoreLimit: 50,
+          timeLimitSec: 0,
+          sensitivity: 1,
+          volume: 0.7,
+        },
+        {
+          onStart: (cfg) => { startedMap = cfg.mapId; },
+          onResume: () => {},
+          onSettingsChange: () => {},
+          onCreateOnlineRoom: () => {},
+          onJoinOnlineRoom: () => {},
+          onRefreshRooms: () => {},
+          onLeaveToMenu: () => {},
+          onMapPreview: (id) => { previews.push(id); },
+        },
+      );
+
+      ctrl.showStartMenu();
+      listeners.get('rule:kills')!();
+      listeners.get('#btn-play')!();
+
+      expect(fakeRoot.innerHTML).toContain('mp-shell');
+      expect(fakeRoot.innerHTML).toContain('NEON BLOCKS');
+      expect(fakeRoot.innerHTML).toContain('BARCO DE CARGA');
+      expect(fakeRoot.innerHTML).toContain('CASA CENTRAL');
+      expect(previews.at(-1)).toBe('neonBlocks');
+
+      mapCardListeners.get('cargoShip')!();
+      expect(previews.at(-1)).toBe('cargoShip');
+      expect(fakeRoot.innerHTML).toContain('JUGAR EN BARCO DE CARGA');
+
+      listeners.get('#btn-map-confirm')!();
+      expect(startedMap).toBe('cargoShip');
+      expect(previews.at(-1)).toBeNull();
+    } finally {
+      ctrl?.dispose();
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
+    }
+  });
 });

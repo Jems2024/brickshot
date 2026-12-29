@@ -1,7 +1,7 @@
 export type TeamId = 'red' | 'blue';
 export type GameMode = 'tdm' | 'ffa';
 export type MatchRule = 'kills' | 'time';
-export type MapId = 'neonBlocks' | 'industrialRoof' | 'warehouseCqb';
+export type MapId = 'neonBlocks' | 'cargoShip' | 'brickHouse';
 export type Difficulty = 'easy' | 'normal' | 'veteran';
 
 export type WeaponCategory = 'pistol' | 'smg' | 'rifle' | 'shotgun' | 'sniper';

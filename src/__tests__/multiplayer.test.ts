@@ -196,7 +196,7 @@ describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
       team: 'blue',
       mode: 'tdm',
       matchRule: 'time',
-      mapId: 'warehouseCqb',
+      mapId: 'cargoShip',
       difficulty: 'normal',
       fillBots: false,
       loadout: ['brick8Rail', 'snap9'],
@@ -205,7 +205,7 @@ describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
     expect(welcome.type).toBe('s:welcome');
     if (welcome.type === 's:welcome') {
       expect(welcome.matchRule).toBe('time');
-      expect(welcome.mapId).toBe('warehouseCqb');
+      expect(welcome.mapId).toBe('cargoShip');
     }
     const snap = await c.waitFor((p) => p.type === 's:snapshot');
     expect(snap.type).toBe('s:snapshot');

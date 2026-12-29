@@ -11,20 +11,20 @@ export const MAP_CATALOG: readonly MapCatalogEntry[] = [
   {
     id: 'neonBlocks',
     name: 'NEON BLOCKS',
-    subtitle: 'Fuerte central de 2 pisos y flancos amplios',
-    tag: 'EQUILIBRADO',
+    subtitle: 'Fuerte central renovado, coberturas tácticas y skyline neón',
+    tag: 'EQUILIBRADO · ATARDECER',
   },
   {
-    id: 'industrialRoof',
-    name: 'AZOTEA INDUSTRIAL',
-    subtitle: 'Torres gemelas de francotirador y puente elevado',
-    tag: 'ALTURA · LARGO',
+    id: 'cargoShip',
+    name: 'BARCO DE CARGA',
+    subtitle: 'Buque de contenedores de cubos de noche bajo lluvia',
+    tag: 'NOCHE · LLUVIA',
   },
   {
-    id: 'warehouseCqb',
-    name: 'ALMACÉN CQB',
-    subtitle: 'Contenedores tácticos y pasillos rápidos',
-    tag: 'CQB · RÁPIDO',
+    id: 'brickHouse',
+    name: 'CASA CENTRAL',
+    subtitle: 'Casa de 2 pisos transitable en el centro con patios laterales',
+    tag: 'CASA · 2 PISOS',
   },
 ] as const;
 
@@ -89,10 +89,14 @@ export interface SkyscraperSpec {
   hasSpire?: boolean;
 }
 
+export type ArenaEnvironment = 'goldenHour' | 'nightRain';
+
 export interface ArenaBlueprint {
   id: MapId;
   name: string;
   halfSize: number;
+  environment?: ArenaEnvironment;
+  isCargoShip?: boolean;
   staticBlocks: ArenaBlockSpec[];
   destructibleBlocks: DestructibleBrickSpec[];
   neonStrips: NeonStripSpec[];
@@ -290,6 +294,14 @@ export function createBrickboxArena(): ArenaBlueprint {
   addWallOfBricks(-2.5, 3.35, 3.4, 6, 2, 'x', ['orange', 'yellow', 'red'], 1.0, 55);
   addWallOfBricks(-2.5, 3.35, -3.4, 6, 2, 'x', ['cyan', 'royalBlue', 'lime'], 1.0, 55);
 
+  // Polished tactical rooftop dividers on the upper deck (keep central 2.7m sightline & ramp landings clear).
+  add(-1.8, 3.35, 0, 0.9, 1.05, 2.0, 'orange');
+  add(-1.8, 4.32, 0, 0.98, 0.12, 2.08, 'yellow', false, true);
+  add(1.8, 3.35, 0, 0.9, 1.05, 2.0, 'cyan');
+  add(1.8, 4.32, 0, 0.98, 0.12, 2.08, 'adSand', false, true);
+  addNeon(-1.32, 4.06, 0, 0.05, 0.05, 1.6, 'adAmber');
+  addNeon(1.32, 4.06, 0, 0.05, 0.05, 1.6, 'adCyanMuted');
+
   // --- South (Red) & North (Blue) Bases (10.2m wide center spawn exit) ---
   for (const sx of [-7.8, 7.8]) {
     // South Red shield wall
@@ -319,7 +331,7 @@ export function createBrickboxArena(): ArenaBlueprint {
   addNeon(0, 0.92, -11.08, 3.0, 0.05, 0.06, 'adCyanMuted');
 
   // --- East & West Flank Lanes + Balanced Diagonals (all gaps >= 2.4m) ---
-  // 4 vibrant modular bunkers (2.8 x 2.8 x 4.4)
+  // 4 vibrant modular bunkers (2.8 x 2.8 x 4.4) + outer step-up peek blocks (0.65m tall)
   const bunkers: [number, number, PlasticColorName, PlasticColorName, NeonStripSpec['color']][] = [
     [14.6, 8.4, 'orange', 'yellow', 'adAmber'],
     [14.6, -8.4, 'darkGreen', 'lime', 'adCyanMuted'],
@@ -328,13 +340,30 @@ export function createBrickboxArena(): ArenaBlueprint {
   ];
   for (const [bx, bz, bodyCol, capCol, neonCol] of bunkers) {
     const faceSign = bx > 0 ? -1 : 1;
+    const outerSign = bx > 0 ? 1 : -1;
     add(bx, 0, bz, 2.8, 2.8, 4.4, bodyCol);
     add(bx, 0, bz, 2.94, 0.34, 4.54, 'adGraphite', false, true);
     add(bx, 2.66, bz, 2.94, 0.22, 4.54, capCol, false, true);
     add(bx + faceSign * 1.43, 1.35, bz + (bz > 0 ? 0.5 : -0.5), 0.08, 1.0, 1.9, 'adGlass', false, true);
     addNeon(bx + faceSign * 1.44, 2.48, bz, 0.06, 0.055, 3.6, neonCol);
     addVent(bx + faceSign * 1.42, 1.25, bz + (bz > 0 ? -1.4 : 1.4), 0.08, 0.85, 1.0);
+    // Low step-up peek block tucked cleanly against the outer side of each bunker.
+    add(bx + outerSign * 2.0, 0, bz, 1.2, 0.65, 1.2, capCol, true);
   }
+
+  // Rhythmic flank-to-mid transition cover blocks (keeps waypoints & ramp lanes wide open).
+  add(11.2, 0, 9.6, 2.2, 1.15, 1.1, 'yellow');
+  add(11.2, 1.06, 9.6, 2.3, 0.12, 1.2, 'orange', false, true);
+  addNeon(11.2, 0.9, 9.02, 1.7, 0.05, 0.05, 'adAmber');
+
+  add(-11.2, 0, -9.6, 2.2, 1.15, 1.1, 'cyan');
+  add(-11.2, 1.06, -9.6, 2.3, 0.12, 1.2, 'adSand', false, true);
+  addNeon(-11.2, 0.9, -9.02, 1.7, 0.05, 0.05, 'adCyanMuted');
+
+  add(18.6, 0, 4.4, 1.6, 1.15, 1.4, 'orange');
+  add(18.6, 1.06, 4.4, 1.7, 0.12, 1.5, 'yellow', false, true);
+  add(-18.6, 0, -4.4, 1.6, 1.15, 1.4, 'royalBlue');
+  add(-18.6, 1.06, -4.4, 1.7, 0.12, 1.5, 'cyan', false, true);
 
   // Outer flank chest-high cover (z = 0; 2.4m to perimeter wall, 2.5m to mid-flank barricade).
   add(18.6, 0, 0, 2.0, 1.15, 4.0, 'lime');
@@ -543,8 +572,7 @@ function buildSharedPerimeterAndSkyline(
   return baseSkyscrapers;
 }
 
-export function createIndustrialRoofArena(): ArenaBlueprint {
-  const base = createBrickboxArena();
+export function createCargoShipArena(): ArenaBlueprint {
   const half = 22;
   const staticBlocks: ArenaBlockSpec[] = [];
   const destructibleBlocks: DestructibleBrickSpec[] = [];
@@ -564,7 +592,15 @@ export function createIndustrialRoofArena(): ArenaBlueprint {
   ): void => {
     staticBlocks.push({ x, y, z, w, h, d, color, studs, decorOnly });
   };
-  const addNeon = (x: number, y: number, z: number, w: number, h: number, d: number, color: NeonStripSpec['color']): void => {
+  const addNeon = (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    color: NeonStripSpec['color'],
+  ): void => {
     neonStrips.push({ x, y, z, w, h, d, color });
   };
   const addWall = (
@@ -591,131 +627,210 @@ export function createIndustrialRoofArena(): ArenaBlueprint {
     }
   };
 
-  const skyscrapers = buildSharedPerimeterAndSkyline(half, 4.6, add, addNeon, base.skyscrapers);
+  // --- Ship Hull Perimeter Bulwark Walls (interior [-22, +22]) ---
+  const bulwarkH = 2.6;
+  add(0, 0, half + 0.8, half * 2 + 3.2, bulwarkH, 1.6, 'adConcreteDark', true);
+  add(0, 0, -half - 0.8, half * 2 + 3.2, bulwarkH, 1.6, 'adConcreteDark', true);
+  add(half + 0.8, 0, 0, 1.6, bulwarkH, half * 2 + 1.6, 'adConcreteDark', true);
+  add(-half - 0.8, 0, 0, 1.6, bulwarkH, half * 2 + 1.6, 'adConcreteDark', true);
 
-  // Rooftop zoning stripes
-  add(0, -0.015, 16, 36, 0.05, 8.0, 'adConcreteDark', false, true);
-  add(0, -0.015, -16, 36, 0.05, 8.0, 'adConcreteDark', false, true);
-  add(0, 0.018, 12.0, 36, 0.045, 0.24, 'red', false, true);
-  add(0, 0.018, -12.0, 36, 0.045, 0.24, 'royalBlue', false, true);
+  // Red-oxide & navy steel hull fascia skirts dipping down toward the dark ocean (decorOnly)
+  add(half + 1.35, -1.6, 0, 0.55, 2.5, half * 2 + 3.2, 'darkRed', false, true);
+  add(-half - 1.35, -1.6, 0, 0.55, 2.5, half * 2 + 3.2, 'darkRed', false, true);
+  add(0, -1.6, half + 1.35, half * 2 + 3.2, 2.5, 0.55, 'darkRed', false, true);
+  add(0, -1.6, -half - 1.35, half * 2 + 3.2, 2.5, 0.55, 'darkRed', false, true);
+  add(half + 1.35, 0.9, 0, 0.58, 1.4, half * 2 + 3.2, 'darkBlue', false, true);
+  add(-half - 1.35, 0.9, 0, 0.58, 1.4, half * 2 + 3.2, 'darkBlue', false, true);
 
-  // Twin elevated sniper/overwatch decks at z = ±8.5, y = 2.75 (2.75m clearance underneath)
-  for (const sign of [1, -1] as const) {
-    const tz = sign * 8.5;
-    const deckColor: PlasticColorName = sign > 0 ? 'orange' : 'cyan';
-    const pillarColor: PlasticColorName = sign > 0 ? 'red' : 'royalBlue';
-    const neonCol: NeonStripSpec['color'] = sign > 0 ? 'adAmber' : 'adCyanMuted';
+  // Upper yellow/white marine safety railing caps
+  add(0, bulwarkH, half + 0.8, half * 2 + 3.2, 0.32, 1.72, 'yellow', false, true);
+  add(0, bulwarkH, -half - 0.8, half * 2 + 3.2, 0.32, 1.72, 'white', false, true);
+  add(half + 0.8, bulwarkH, 0, 1.72, 0.32, half * 2 + 1.6, 'white', false, true);
+  add(-half - 0.8, bulwarkH, 0, 1.72, 0.32, half * 2 + 1.6, 'white', false, true);
 
-    for (const px of [-6.8, 6.8]) {
-      add(px, 0, tz, 1.3, 2.75, 4.2, pillarColor);
-      add(px, 0, tz, 1.44, 0.28, 4.34, 'adGraphite', false, true);
-    }
-    add(0, 2.75, tz, 15.0, 0.5, 4.6, deckColor, true);
-    addNeon(0, 3.0, tz - sign * 2.34, 13.6, 0.06, 0.06, neonCol);
+  // Port (orange) & Starboard (cyan) glowing navigation lights along ship sides
+  addNeon(-21.92, bulwarkH - 0.14, 0, 0.08, 0.1, 30, 'neonOrange');
+  addNeon(21.92, bulwarkH - 0.14, 0, 0.08, 0.1, 30, 'neonCyan');
+  addNeon(0, bulwarkH - 0.14, 21.92, 26, 0.1, 0.08, 'adAmber');
+  addNeon(0, bulwarkH - 0.14, -21.92, 26, 0.1, 0.08, 'adCyanMuted');
 
-    // Destructible sniper parapets on each tower
-    addWall(-2.5, 3.25, tz - sign * 1.75, 6, 1, 'x', sign > 0 ? ['red', 'orange', 'yellow'] : ['royalBlue', 'cyan', 'lime']);
-    // Side cover underneath towers
-    add(sign * 13.5, 0, tz * 0.65, 2.6, 1.6, 3.4, 'adSand');
-    add(sign * 13.5, 1.5, tz * 0.65, 2.72, 0.16, 3.52, 'adGraphite', false, true);
-    ventPanels.push({ x: sign * 12.16, y: 0.7, z: tz * 0.65, w: 0.08, h: 0.6, d: 1.4 });
+  // --- Deck Zoning Stripes ---
+  add(0, -0.015, 0, 8.6, 0.04, 40, 'adConcreteDark', false, true);
+  add(0, 0.015, 13.8, 34, 0.04, 0.24, 'yellow', false, true);
+  add(0, 0.015, -13.8, 34, 0.04, 0.24, 'yellow', false, true);
+
+  // --- Stern Bridge Superstructure (z = -25..-33, decorOnly) ---
+  add(0, -1.6, -28.5, 32, 6.2, 9.0, 'darkBlue', false, true);
+  add(0, 4.6, -28.8, 26, 5.2, 7.6, 'white', true, true);
+  add(0, 9.8, -29.0, 20, 4.0, 6.0, 'slate', true, true);
+  add(0, 13.8, -29.0, 16, 1.2, 5.0, 'white', false, true);
+  // Glowing bridge command windows facing the cargo deck
+  addNeon(0, 10.6, -25.92, 16.5, 1.2, 0.14, 'neonCyan');
+  addNeon(0, 6.8, -24.92, 20.0, 0.35, 0.12, 'adAmber');
+  // Twin smokestack funnel + radar mast + red beacon
+  add(0, 15.0, -30.5, 5.6, 5.0, 4.2, 'orange', true, true);
+  add(0, 20.0, -30.5, 5.8, 1.3, 4.4, 'adGraphite', false, true);
+  add(0, 15.0, -27.6, 0.7, 8.4, 0.7, 'silver', false, true);
+  add(0, 21.0, -27.6, 6.0, 0.35, 0.35, 'white', false, true);
+  addNeon(0, 23.4, -27.6, 0.65, 0.65, 0.65, 'neonOrange');
+
+  // --- Stepped LEGO Ship Bow / Prow (z = +24..+39, decorOnly) ---
+  const bowTiers: [number, number, number][] = [
+    [25.6, 36, 4.6],
+    [29.8, 28, 4.2],
+    [33.6, 18, 3.8],
+    [36.8, 9, 3.2],
+  ];
+  for (const [bz, bw, bd] of bowTiers) {
+    add(0, -1.6, bz, bw, 4.2, bd, 'darkRed', false, true);
+    add(0, 2.6, bz, bw, 0.6, bd, 'adGraphite', true, true);
+    add(0, 3.2, bz + bd * 0.42, bw, 0.55, 0.55, 'white', false, true);
   }
+  add(0, 3.2, 35.8, 0.65, 6.8, 0.65, 'yellow', false, true);
+  addNeon(0, 9.8, 35.8, 0.75, 0.5, 0.75, 'neonOrange');
 
-  // Central skybridge connecting both towers (x in [-2.6, 2.6], z in [-6.2, 6.2], y = 2.75)
-  add(0, 2.75, 0, 5.2, 0.45, 12.4, 'adSand', true);
-  addNeon(2.64, 2.98, 0, 0.06, 0.05, 11.8, 'adAmber');
-  addNeon(-2.64, 2.98, 0, 0.06, 0.05, 11.8, 'adCyanMuted');
-  addWall(-2.2, 3.2, 0, 2, 1, 'z', ['yellow', 'orange']);
-  addWall(2.2, 3.2, 0, 2, 1, 'z', ['cyan', 'lime']);
+  // --- Overhead Yellow/Orange Container Gantry Crane (decorOnly) ---
+  for (const sx of [-1, 1]) {
+    add(sx * 23.6, 0, -2.0, 1.4, 13.0, 1.4, 'yellow', true, true);
+    add(sx * 23.6, 0, 2.0, 1.4, 13.0, 1.4, 'yellow', true, true);
+    add(sx * 23.6, 12.2, 0, 1.5, 1.1, 5.4, 'orange', false, true);
+  }
+  add(0, 12.8, -1.8, 49.0, 1.35, 1.3, 'yellow', true, true);
+  add(0, 12.8, 1.8, 49.0, 1.35, 1.3, 'yellow', true, true);
+  // Deck floodlight bars glowing down into the rain
+  addNeon(-10, 12.6, 0, 4.6, 0.22, 0.28, 'neonCyan');
+  addNeon(0, 12.6, 0, 5.2, 0.22, 0.28, 'adAmber');
+  addNeon(10, 12.6, 0, 4.6, 0.22, 0.28, 'neonCyan');
 
-  // Accessible 5-step ramps (0.55m each < STEP_HEIGHT 0.62m) reaching z=±8.5 tower sides
+  // Decorative outer sea-side stacked cube containers sitting on hull sponsons
+  add(-23.8, 0, -13.0, 2.2, 5.2, 6.0, 'orange', true, true);
+  add(23.8, 0, 13.0, 2.2, 5.2, 6.0, 'cyan', true, true);
+
+  // --- Central Twin Parallel Cube Cargo Containers + Upper Catwalk (x in [-6, 6], z in [-5.2, 5.2]) ---
+  add(-4.6, 0, 0, 2.8, 2.75, 10.4, 'red', true);
+  add(-4.6, 0, 0, 2.94, 0.28, 10.54, 'adGraphite', false, true);
+  addNeon(-3.18, 2.55, 0, 0.06, 0.06, 9.6, 'neonOrange');
+
+  add(4.6, 0, 0, 2.8, 2.75, 10.4, 'royalBlue', true);
+  add(4.6, 0, 0, 2.94, 0.28, 10.54, 'adGraphite', false, true);
+  addNeon(3.18, 2.55, 0, 0.06, 0.06, 9.6, 'neonCyan');
+
+  // Upper cargo catwalk connecting both containers (2.75m canyon headroom underneath!)
+  add(0, 2.75, 0, 12.0, 0.45, 6.0, 'yellow', true);
+  addNeon(0, 2.98, 3.04, 11.2, 0.06, 0.06, 'neonOrange');
+  addNeon(0, 2.98, -3.04, 11.2, 0.06, 0.06, 'neonCyan');
+
+  // Twin walkable 5-step container stairs (0.55m each < STEP_HEIGHT 0.62m)
   for (let i = 0; i < 5; i++) {
     const h = 0.55 * (i + 1);
-    // East ramp rising south -> north onto South tower
-    add(9.2, 0, 14.0 - i * 1.15, 2.6, h, 1.2, i % 2 === 0 ? 'orange' : 'yellow', false);
-    // West ramp rising north -> south onto North tower
-    add(-9.2, 0, -14.0 + i * 1.15, 2.6, h, 1.2, i % 2 === 0 ? 'cyan' : 'lime', false);
-    // Opposite outer flank ramps
-    add(-9.2, 0, 14.0 - i * 1.15, 2.6, h, 1.2, i % 2 === 0 ? 'red' : 'orange', false);
-    add(9.2, 0, -14.0 + i * 1.15, 2.6, h, 1.2, i % 2 === 0 ? 'royalBlue' : 'cyan', false);
+    add(7.2, 0, 7.6 - i * 1.1, 2.4, h, 1.15, i % 2 === 0 ? 'orange' : 'yellow', false);
+    add(-7.2, 0, -7.6 + i * 1.1, 2.4, h, 1.15, i % 2 === 0 ? 'cyan' : 'lime', false);
   }
 
-  // Ground-level HVAC center cover + destructible cross-lane barricades
-  add(0, 0, 0, 3.4, 1.35, 3.4, 'adConcrete');
-  add(0, 1.25, 0, 3.55, 0.16, 3.55, 'adGraphite', false, true);
-  addWall(-1.5, 0, 14.8, 4, 2, 'x', ['red', 'orange', 'yellow']);
-  addWall(-1.5, 0, -14.8, 4, 2, 'x', ['royalBlue', 'cyan', 'lime']);
-  addWall(15.5, 0, -2.0, 5, 2, 'z', ['orange', 'yellow', 'lime']);
-  addWall(-15.5, 0, -2.0, 5, 2, 'z', ['cyan', 'purple', 'royalBlue']);
-
-  // Tall rooftop perimeter HVAC bunkers in far outer flanks
-  for (const [bx, bz, col] of [
-    [17.8, 0, 'darkGreen'],
-    [-17.8, 0, 'purple'],
-  ] as [number, number, PlasticColorName][]) {
-    add(bx, 0, bz, 2.8, 2.4, 5.2, col);
-    add(bx, 2.28, bz, 2.94, 0.18, 5.34, 'adSand', false, true);
+  // 4 Staggered Outer Cube Shipping Containers
+  const outerContainers: [number, number, PlasticColorName, PlasticColorName, NeonStripSpec['color']][] = [
+    [-14.2, 9.2, 'orange', 'yellow', 'neonOrange'],
+    [14.2, 9.2, 'purple', 'cyan', 'neonMagenta'],
+    [-14.2, -9.2, 'darkGreen', 'lime', 'neonCyan'],
+    [14.2, -9.2, 'cyan', 'white', 'neonCyan'],
+  ];
+  for (const [cx, cz, col, cap, nCol] of outerContainers) {
+    add(cx, 0, cz, 5.4, 2.75, 2.8, col, true);
+    add(cx, 0, cz, 5.54, 0.28, 2.94, 'adGraphite', false, true);
+    add(cx, 2.62, cz, 5.54, 0.16, 2.94, cap, false, true);
+    addNeon(cx, 2.44, cz + (cz > 0 ? -1.44 : 1.44), 4.6, 0.06, 0.06, nCol);
+    ventPanels.push({ x: cx, y: 1.1, z: cz + (cz > 0 ? -1.42 : 1.42), w: 1.5, h: 0.7, d: 0.08 });
   }
+
+  // 2 Mid-Flank Low Cargo Platforms
+  add(-15.8, 0, 0, 2.8, 1.25, 5.2, 'lime', true);
+  add(-15.8, 1.15, 0, 2.92, 0.14, 5.32, 'yellow', false, true);
+  add(15.8, 0, 0, 2.8, 1.25, 5.2, 'yellow', true);
+  add(15.8, 1.15, 0, 2.92, 0.14, 5.32, 'orange', false, true);
+
+  // Spawn Bulkhead Containers (11.2m clear center spawn exit)
+  for (const sx of [-8.0, 8.0]) {
+    add(sx, 0, 15.6, 4.8, 2.3, 1.5, 'red', true);
+    addNeon(sx, 2.1, 14.82, 4.0, 0.06, 0.06, 'neonOrange');
+    add(sx, 0, -15.6, 4.8, 2.3, 1.5, 'royalBlue', true);
+    addNeon(sx, 2.1, -14.82, 4.0, 0.06, 0.06, 'neonCyan');
+  }
+
+  // --- 74 Destructible Cube Cargo Crates ---
+  addWall(-1.5, 0, 8.6, 4, 2, 'x', ['orange', 'yellow', 'red']);
+  addWall(-1.5, 0, -8.6, 4, 2, 'x', ['cyan', 'royalBlue', 'lime']);
+  addWall(-2.0, 3.2, 2.4, 5, 1, 'x', ['yellow', 'orange', 'red']);
+  addWall(-2.0, 3.2, -2.4, 5, 1, 'x', ['cyan', 'lime', 'royalBlue']);
+  addWall(10.6, 0, -1.5, 4, 2, 'z', ['orange', 'yellow', 'lime']);
+  addWall(-10.6, 0, -1.5, 4, 2, 'z', ['purple', 'cyan', 'royalBlue']);
+  addWall(14.5, 0, 15.6, 3, 2, 'x', ['red', 'orange', 'yellow']);
+  addWall(-16.5, 0, 15.6, 3, 2, 'x', ['orange', 'yellow', 'red']);
+  addWall(14.5, 0, -15.6, 3, 2, 'x', ['royalBlue', 'cyan', 'lime']);
+  addWall(-16.5, 0, -15.6, 3, 2, 'x', ['cyan', 'lime', 'royalBlue']);
+  addWall(19.2, 0, -0.5, 2, 2, 'z', ['yellow', 'cyan']);
+  addWall(-19.2, 0, -0.5, 2, 2, 'z', ['orange', 'purple']);
 
   return {
-    id: 'industrialRoof',
-    name: 'AZOTEA INDUSTRIAL',
+    id: 'cargoShip',
+    name: 'BARCO DE CARGA',
     halfSize: half,
+    environment: 'nightRain',
+    isCargoShip: true,
     staticBlocks,
     destructibleBlocks,
     neonStrips,
     ventPanels,
-    skyscrapers,
+    skyscrapers: [],
     spawns: {
       red: [
-        { x: -13.5, y: 0.1, z: 18.8 },
-        { x: -4.2, y: 0.1, z: 19.2 },
-        { x: 4.2, y: 0.1, z: 19.2 },
-        { x: 13.5, y: 0.1, z: 18.8 },
-        { x: 18.6, y: 0.1, z: 16.5 },
-        { x: -18.6, y: 0.1, z: 16.5 },
+        { x: -12.5, y: 0.1, z: 19.2 },
+        { x: -4.0, y: 0.1, z: 19.2 },
+        { x: 4.0, y: 0.1, z: 19.2 },
+        { x: 12.5, y: 0.1, z: 19.2 },
+        { x: 18.8, y: 0.1, z: 18.4 },
+        { x: -18.8, y: 0.1, z: 18.4 },
       ],
       blue: [
-        { x: -13.5, y: 0.1, z: -18.8 },
-        { x: -4.2, y: 0.1, z: -19.2 },
-        { x: 4.2, y: 0.1, z: -19.2 },
-        { x: 13.5, y: 0.1, z: -18.8 },
-        { x: 18.6, y: 0.1, z: -16.5 },
-        { x: -18.6, y: 0.1, z: -16.5 },
+        { x: -12.5, y: 0.1, z: -19.2 },
+        { x: -4.0, y: 0.1, z: -19.2 },
+        { x: 4.0, y: 0.1, z: -19.2 },
+        { x: 12.5, y: 0.1, z: -19.2 },
+        { x: 18.8, y: 0.1, z: -18.4 },
+        { x: -18.8, y: 0.1, z: -18.4 },
       ],
     },
     ffaSpawns: [
-      { x: -18.5, y: 0.1, z: 17.5 },
-      { x: 18.5, y: 0.1, z: 17.5 },
-      { x: -18.5, y: 0.1, z: -17.5 },
-      { x: 18.5, y: 0.1, z: -17.5 },
-      { x: 11.8, y: 0.1, z: 0 },
-      { x: -11.8, y: 0.1, z: 0 },
+      { x: -18.8, y: 0.1, z: 18.4 },
+      { x: 18.8, y: 0.1, z: 18.4 },
+      { x: -18.8, y: 0.1, z: -18.4 },
+      { x: 18.8, y: 0.1, z: -18.4 },
+      { x: 12.6, y: 0.1, z: 4.2 },
+      { x: -12.6, y: 0.1, z: -4.2 },
       { x: 0, y: 0.1, z: 19.2 },
       { x: 0, y: 0.1, z: -19.2 },
     ],
     waypoints: [
       { x: 0, y: 3.3, z: 0 },
-      { x: 0, y: 3.3, z: 8.5 },
-      { x: 0, y: 3.3, z: -8.5 },
-      { x: 9.2, y: 0.1, z: 0 },
-      { x: -9.2, y: 0.1, z: 0 },
-      { x: 0, y: 0.1, z: 12.2 },
-      { x: 0, y: 0.1, z: -12.2 },
-      { x: 14.0, y: 0.1, z: 11.0 },
-      { x: -14.0, y: 0.1, z: 11.0 },
-      { x: 14.0, y: 0.1, z: -11.0 },
-      { x: -14.0, y: 0.1, z: -11.0 },
-      { x: 19.0, y: 0.1, z: 8.5 },
-      { x: -19.0, y: 0.1, z: 8.5 },
-      { x: 19.0, y: 0.1, z: -8.5 },
-      { x: -19.0, y: 0.1, z: -8.5 },
-      { x: 0, y: 0.1, z: 4.5 },
+      { x: 0, y: 0.1, z: 0 },
+      { x: 0, y: 0.1, z: 12.4 },
+      { x: 0, y: 0.1, z: -12.4 },
+      { x: 7.2, y: 0.1, z: 10.6 },
+      { x: -7.2, y: 0.1, z: -10.6 },
+      { x: 12.6, y: 0.1, z: 4.8 },
+      { x: -12.6, y: 0.1, z: 4.8 },
+      { x: 12.6, y: 0.1, z: -4.8 },
+      { x: -12.6, y: 0.1, z: -4.8 },
+      { x: 19.2, y: 0.1, z: 9.2 },
+      { x: -19.2, y: 0.1, z: 9.2 },
+      { x: 19.2, y: 0.1, z: -9.2 },
+      { x: -19.2, y: 0.1, z: -9.2 },
+      { x: 0, y: 0.1, z: 5.8 },
+      { x: 0, y: 0.1, z: -5.8 },
     ],
   };
 }
 
-export function createWarehouseCqbArena(): ArenaBlueprint {
+export function createBrickHouseArena(): ArenaBlueprint {
   const base = createBrickboxArena();
   const half = 22;
   const staticBlocks: ArenaBlockSpec[] = [];
@@ -736,7 +851,15 @@ export function createWarehouseCqbArena(): ArenaBlueprint {
   ): void => {
     staticBlocks.push({ x, y, z, w, h, d, color, studs, decorOnly });
   };
-  const addNeon = (x: number, y: number, z: number, w: number, h: number, d: number, color: NeonStripSpec['color']): void => {
+  const addNeon = (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    color: NeonStripSpec['color'],
+  ): void => {
     neonStrips.push({ x, y, z, w, h, d, color });
   };
   const addWall = (
@@ -747,7 +870,7 @@ export function createWarehouseCqbArena(): ArenaBlueprint {
     rows: number,
     axis: 'x' | 'z',
     colors: PlasticColorName[],
-    hp = 50,
+    hp = 55,
   ): void => {
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
@@ -763,60 +886,135 @@ export function createWarehouseCqbArena(): ArenaBlueprint {
     }
   };
 
-  const skyscrapers = buildSharedPerimeterAndSkyline(half, 5.8, add, addNeon, base.skyscrapers);
+  const skyscrapers = buildSharedPerimeterAndSkyline(half, 4.8, add, addNeon, base.skyscrapers);
 
-  // Floor lane markings
-  add(0, -0.012, 0, 14, 0.04, 14, 'adConcreteDark', false, true);
-  add(0, 0.018, 13.5, 34, 0.045, 0.24, 'red', false, true);
-  add(0, 0.018, -13.5, 34, 0.045, 0.24, 'royalBlue', false, true);
+  // Garden lawn & brick path zoning slabs (decorOnly)
+  add(0, -0.014, 0, 26, 0.035, 22, 'darkGreen', false, true);
+  add(0, -0.01, 0, 4.2, 0.04, 42, 'adSand', false, true);
+  add(0, -0.01, 0, 42, 0.04, 4.2, 'adSand', false, true);
 
-  // Central low loading dock (x in [-4, 4], z in [-3.5, 3.5], height 1.65m) with 3-step E/W ramps
-  add(0, 0, 0, 8.0, 1.65, 7.0, 'adSand', true);
-  addNeon(0, 1.56, 3.55, 7.2, 0.06, 0.06, 'adAmber');
-  addNeon(0, 1.56, -3.55, 7.2, 0.06, 0.06, 'adCyanMuted');
-  for (let i = 0; i < 3; i++) {
-    const h = 0.55 * (i + 1);
-    add(7.1 - i * 1.1, 0, 0, 1.15, h, 3.6, i % 2 === 0 ? 'orange' : 'yellow', false);
-    add(-7.1 + i * 1.1, 0, 0, 1.15, h, 3.6, i % 2 === 0 ? 'cyan' : 'lime', false);
+  // --- Central Playable 2-Story Brick House (x in [-7.2, 7.2], z in [-6.2, 6.2]) ---
+  add(0, -0.004, 0, 14.0, 0.04, 12.0, 'woodBrown', false, true);
+
+  // Ground-floor South (z=+5.8) & North (z=-5.8) walls: 3.6m center doorway + open firing windows
+  for (const sign of [1, -1] as const) {
+    const wz = sign * 5.8;
+    const trimCol: PlasticColorName = sign > 0 ? 'red' : 'royalBlue';
+    const accentNeon: NeonStripSpec['color'] = sign > 0 ? 'adAmber' : 'adCyanMuted';
+
+    // Corner wall pillars
+    add(-6.3, 0, wz, 1.8, 3.0, 0.8, trimCol, false);
+    add(6.3, 0, wz, 1.8, 3.0, 0.8, trimCol, false);
+
+    // Left & right window sills (y = 0..1.15) + headers (y = 2.45..3.0) leaving 1.3m tall open window
+    for (const wx of [-3.6, 3.6]) {
+      add(wx, 0, wz, 3.6, 1.15, 0.8, 'adSand', false);
+      add(wx, 1.08, wz, 3.74, 0.14, 0.94, 'woodBrown', false, true);
+      add(wx, 2.45, wz, 3.6, 0.55, 0.8, 'orange', false);
+    }
+    // Doorway lintel trim & warm porch light
+    add(0, 2.65, wz, 3.6, 0.35, 0.88, 'woodBrown', false, true);
+    addNeon(0, 2.62, wz + sign * 0.46, 3.0, 0.06, 0.06, accentNeon);
   }
-  addWall(-2.0, 1.65, 2.8, 5, 1, 'x', ['orange', 'yellow', 'red']);
-  addWall(-2.0, 1.65, -2.8, 5, 1, 'x', ['royalBlue', 'cyan', 'lime']);
 
-  // 6 staggered shipping containers creating crisp 3-lane CQB firefights (>= 3m clearances)
-  const containers: [number, number, number, number, number, PlasticColorName, NeonStripSpec['color']][] = [
-    [-12.2, 7.8, 6.2, 2.8, 2.8, 'red', 'adAmber'],
-    [12.2, 7.8, 6.2, 2.8, 2.8, 'orange', 'adAmber'],
-    [-12.2, -7.8, 6.2, 2.8, 2.8, 'royalBlue', 'adCyanMuted'],
-    [12.2, -7.8, 6.2, 2.8, 2.8, 'darkGreen', 'adCyanMuted'],
-    [-14.8, 0, 3.0, 2.6, 5.4, 'purple', 'adAmber'],
-    [14.8, 0, 3.0, 2.6, 5.4, 'cyan', 'adCyanMuted'],
+  // Ground-floor East (x=+6.8) & West (x=-6.8) walls: 3.6m center doorway
+  for (const sign of [1, -1] as const) {
+    const wx = sign * 6.8;
+    const sideCol: PlasticColorName = sign > 0 ? 'orange' : 'cyan';
+    add(wx, 0, 3.6, 0.8, 3.0, 3.6, sideCol, false);
+    add(wx, 0, -3.6, 0.8, 3.0, 3.6, sideCol, false);
+    add(wx, 0, 3.6, 0.92, 0.32, 3.72, 'adGraphite', false, true);
+    add(wx, 0, -3.6, 0.92, 0.32, 3.72, 'adGraphite', false, true);
+    ventPanels.push({ x: wx + sign * 0.42, y: 1.25, z: 3.6, w: 0.08, h: 0.7, d: 1.2 });
+    ventPanels.push({ x: wx + sign * 0.42, y: 1.25, z: -3.6, w: 0.08, h: 0.7, d: 1.2 });
+  }
+
+  // Indoor center tactical island (leaves wide >= 3.8m hallways around all sides!)
+  add(0, 0, 0, 2.2, 1.05, 1.8, 'woodBrown', true);
+  add(0, 0.98, 0, 2.34, 0.14, 1.94, 'adSand', false, true);
+
+  // 2nd Floor Slab / Wrap-around Balcony (y = 3.0..3.45)
+  add(0, 3.0, 0, 14.8, 0.45, 12.8, 'woodBrown', true);
+  addNeon(0, 3.22, 6.44, 13.8, 0.06, 0.06, 'adAmber');
+  addNeon(0, 3.22, -6.44, 13.8, 0.06, 0.06, 'adCyanMuted');
+
+  // Twin Walkable Exterior Brick Staircases (6 steps x 0.575m = 3.45m < STEP_HEIGHT 0.62m)
+  for (let i = 0; i < 6; i++) {
+    const h = 0.575 * (i + 1);
+    add(8.5, 0, 7.4 - i * 1.1, 2.2, h, 1.15, i % 2 === 0 ? 'orange' : 'yellow', false);
+    add(-8.5, 0, -7.4 + i * 1.1, 2.2, h, 1.15, i % 2 === 0 ? 'cyan' : 'lime', false);
+  }
+  // Elevated side stair landings flush with the 2nd-floor balcony (keep ground doorways clear underneath!)
+  add(8.5, 3.0, 0.0, 2.2, 0.45, 2.7, 'orange', true);
+  add(-8.5, 3.0, 0.0, 2.2, 0.45, 2.7, 'cyan', true);
+
+  // 2nd Floor Open-Sided Lookout Room (4 corner pillars + N/S balcony parapets)
+  for (const [px, pz, col] of [
+    [-4.0, 3.2, 'red'],
+    [4.0, 3.2, 'red'],
+    [-4.0, -3.2, 'royalBlue'],
+    [4.0, -3.2, 'royalBlue'],
+  ] as [number, number, PlasticColorName][]) {
+    add(px, 3.45, pz, 0.85, 2.7, 0.85, col, false);
+  }
+  add(0, 3.45, 6.05, 8.4, 1.05, 0.4, 'white', true);
+  add(0, 3.45, -6.05, 8.4, 1.05, 0.4, 'white', true);
+
+  // Iconic Stepped Red LEGO Gable Roof + Brick Chimney (decorOnly)
+  const roofSteps: [number, number, number, PlasticColorName][] = [
+    [6.15, 10.2, 0.5, 'red'],
+    [6.65, 7.6, 0.5, 'darkRed'],
+    [7.15, 5.0, 0.5, 'red'],
+    [7.65, 2.4, 0.5, 'orange'],
   ];
-  for (const [cx, cz, cw, ch, cd, col, neonCol] of containers) {
-    add(cx, 0, cz, cw, ch, cd, col);
-    add(cx, 0, cz, cw + 0.14, 0.28, cd + 0.14, 'adGraphite', false, true);
-    add(cx, ch - 0.14, cz, cw + 0.14, 0.18, cd + 0.14, 'adSand', false, true);
-    addNeon(cx, ch - 0.28, cz + (cz > 0 ? -cd * 0.52 : cd * 0.52), cw * 0.8, 0.055, 0.06, neonCol);
-    ventPanels.push({ x: cx, y: 1.1, z: cz + (cz > 0 ? -cd * 0.51 : cd * 0.51), w: 1.4, h: 0.7, d: 0.08 });
+  for (const [ry, rd, rh, rcol] of roofSteps) {
+    add(0, ry, 0, 11.6, rh, rd, rcol, true, true);
+  }
+  add(3.6, 6.15, -2.0, 1.3, 2.6, 1.3, 'adConcreteDark', true, true);
+  add(3.6, 8.75, -2.0, 1.48, 0.25, 1.48, 'orange', false, true);
+
+  // --- Surrounding Front, Back & Side Yards ---
+  // Corner garden sheds
+  add(15.2, 0, 11.4, 3.2, 2.7, 3.6, 'orange', true);
+  add(15.2, 2.6, 11.4, 3.5, 0.35, 3.9, 'red', false, true);
+  add(-15.2, 0, -11.4, 3.2, 2.7, 3.6, 'royalBlue', true);
+  add(-15.2, 2.6, -11.4, 3.5, 0.35, 3.9, 'cyan', false, true);
+
+  // Opposite garden hedges & planters
+  add(-15.2, 0, 11.4, 3.6, 1.45, 2.0, 'lime', true);
+  add(-15.2, 0, 11.4, 3.74, 0.28, 2.14, 'woodBrown', false, true);
+  add(15.2, 0, -11.4, 3.6, 1.45, 2.0, 'lime', true);
+  add(15.2, 0, -11.4, 3.74, 0.28, 2.14, 'woodBrown', false, true);
+
+  // Mid side-yard hedges
+  add(16.2, 0, 0, 2.0, 1.25, 4.4, 'darkGreen', true);
+  add(-16.2, 0, 0, 2.0, 1.25, 4.4, 'darkGreen', true);
+
+  // Spawn porch walls (wide 11.6m center spawn exit)
+  for (const sx of [-8.2, 8.2]) {
+    add(sx, 0, 16.0, 4.8, 2.2, 1.2, 'red', true);
+    add(sx, 2.12, 16.0, 4.94, 0.14, 1.34, 'orange', false, true);
+    add(sx, 0, -16.0, 4.8, 2.2, 1.2, 'royalBlue', true);
+    add(sx, 2.12, -16.0, 4.94, 0.14, 1.34, 'cyan', false, true);
   }
 
-  // Spawn shield crates (leaving broad 8m center exit)
-  for (const sx of [-6.8, 6.8]) {
-    add(sx, 0, 15.2, 4.4, 2.1, 1.3, 'red');
-    add(sx, 0, -15.2, 4.4, 2.1, 1.3, 'royalBlue');
-  }
-
-  // Destructible crate barricades across all 3 lanes
-  addWall(-1.5, 0, 9.6, 4, 2, 'x', ['red', 'orange', 'yellow']);
-  addWall(-1.5, 0, -9.6, 4, 2, 'x', ['royalBlue', 'cyan', 'lime']);
-  addWall(8.2, 0, 1.2, 4, 2, 'z', ['orange', 'yellow', 'lime']);
-  addWall(-8.2, 0, -4.2, 4, 2, 'z', ['purple', 'cyan', 'royalBlue']);
-  addWall(17.5, 0, 12.2, 3, 2, 'x', ['red', 'orange']);
-  addWall(-19.5, 0, -12.2, 3, 2, 'x', ['royalBlue', 'cyan']);
+  // --- 72 Destructible Garden & Balcony Brick Walls ---
+  addWall(-2.5, 0, 11.2, 6, 2, 'x', ['red', 'orange', 'yellow']);
+  addWall(-2.5, 0, -11.2, 6, 2, 'x', ['royalBlue', 'cyan', 'lime']);
+  addWall(12.2, 0, -1.5, 4, 2, 'z', ['orange', 'yellow', 'lime']);
+  addWall(-12.2, 0, -1.5, 4, 2, 'z', ['purple', 'cyan', 'royalBlue']);
+  addWall(14.5, 0, 16.0, 3, 2, 'x', ['red', 'orange', 'yellow']);
+  addWall(-16.5, 0, 16.0, 3, 2, 'x', ['orange', 'yellow', 'red']);
+  addWall(14.5, 0, -16.0, 3, 2, 'x', ['royalBlue', 'cyan', 'lime']);
+  addWall(-16.5, 0, -16.0, 3, 2, 'x', ['cyan', 'lime', 'royalBlue']);
+  addWall(-1.5, 3.45, 3.2, 4, 1, 'x', ['yellow', 'orange']);
+  addWall(-1.5, 3.45, -3.2, 4, 1, 'x', ['cyan', 'lime']);
 
   return {
-    id: 'warehouseCqb',
-    name: 'ALMACÉN CQB',
+    id: 'brickHouse',
+    name: 'CASA CENTRAL',
     halfSize: half,
+    environment: 'goldenHour',
     staticBlocks,
     destructibleBlocks,
     neonStrips,
@@ -824,55 +1022,55 @@ export function createWarehouseCqbArena(): ArenaBlueprint {
     skyscrapers,
     spawns: {
       red: [
-        { x: -11.8, y: 0.1, z: 18.8 },
-        { x: -3.6, y: 0.1, z: 19.2 },
-        { x: 3.6, y: 0.1, z: 19.2 },
-        { x: 11.8, y: 0.1, z: 18.8 },
-        { x: 18.6, y: 0.1, z: 17.5 },
-        { x: -18.6, y: 0.1, z: 17.5 },
+        { x: -12.5, y: 0.1, z: 19.0 },
+        { x: -4.2, y: 0.1, z: 19.2 },
+        { x: 4.2, y: 0.1, z: 19.2 },
+        { x: 12.5, y: 0.1, z: 19.0 },
+        { x: 18.8, y: 0.1, z: 17.8 },
+        { x: -18.8, y: 0.1, z: 17.8 },
       ],
       blue: [
-        { x: -11.8, y: 0.1, z: -18.8 },
-        { x: -3.6, y: 0.1, z: -19.2 },
-        { x: 3.6, y: 0.1, z: -19.2 },
-        { x: 11.8, y: 0.1, z: -18.8 },
-        { x: 18.6, y: 0.1, z: -17.5 },
-        { x: -18.6, y: 0.1, z: -17.5 },
+        { x: -12.5, y: 0.1, z: -19.0 },
+        { x: -4.2, y: 0.1, z: -19.2 },
+        { x: 4.2, y: 0.1, z: -19.2 },
+        { x: 12.5, y: 0.1, z: -19.0 },
+        { x: 18.8, y: 0.1, z: -17.8 },
+        { x: -18.8, y: 0.1, z: -17.8 },
       ],
     },
     ffaSpawns: [
-      { x: -18.6, y: 0.1, z: 17.5 },
-      { x: 18.6, y: 0.1, z: 17.5 },
-      { x: -18.6, y: 0.1, z: -17.5 },
-      { x: 18.6, y: 0.1, z: -17.5 },
-      { x: 10.6, y: 0.1, z: 0 },
-      { x: -10.6, y: 0.1, z: 0 },
+      { x: -18.8, y: 0.1, z: 17.8 },
+      { x: 18.8, y: 0.1, z: 17.8 },
+      { x: -18.8, y: 0.1, z: -17.8 },
+      { x: 18.8, y: 0.1, z: -17.8 },
+      { x: 14.0, y: 0.1, z: 4.5 },
+      { x: -14.0, y: 0.1, z: -4.5 },
       { x: 0, y: 0.1, z: 19.2 },
       { x: 0, y: 0.1, z: -19.2 },
     ],
     waypoints: [
-      { x: 0, y: 1.75, z: 0 },
-      { x: 0, y: 0.1, z: 7.2 },
-      { x: 0, y: 0.1, z: -7.2 },
-      { x: 10.2, y: 0.1, z: 0 },
-      { x: -10.2, y: 0.1, z: 0 },
-      { x: 18.8, y: 0.1, z: 7.8 },
-      { x: -18.8, y: 0.1, z: 7.8 },
-      { x: 18.8, y: 0.1, z: -7.8 },
-      { x: -18.8, y: 0.1, z: -7.8 },
-      { x: 6.5, y: 0.1, z: 11.2 },
-      { x: -6.5, y: 0.1, z: 11.2 },
-      { x: 6.5, y: 0.1, z: -11.2 },
-      { x: -6.5, y: 0.1, z: -11.2 },
-      { x: 0, y: 0.1, z: 15.0 },
-      { x: 0, y: 0.1, z: -15.0 },
-      { x: 18.8, y: 0.1, z: 0 },
+      { x: 0, y: 3.55, z: 4.6 },
+      { x: 0, y: 3.55, z: -4.6 },
+      { x: 0, y: 0.1, z: 3.8 },
+      { x: 0, y: 0.1, z: -3.8 },
+      { x: 4.2, y: 0.1, z: 0 },
+      { x: -4.2, y: 0.1, z: 0 },
+      { x: 10.6, y: 0.1, z: 8.6 },
+      { x: -10.6, y: 0.1, z: -8.6 },
+      { x: 10.6, y: 0.1, z: -8.6 },
+      { x: -10.6, y: 0.1, z: 8.6 },
+      { x: 13.8, y: 0.1, z: 4.8 },
+      { x: -13.8, y: 0.1, z: -4.8 },
+      { x: 19.2, y: 0.1, z: 0 },
+      { x: -19.2, y: 0.1, z: 0 },
+      { x: 0, y: 0.1, z: 14.2 },
+      { x: 0, y: 0.1, z: -14.2 },
     ],
   };
 }
 
 export function createArenaBlueprint(mapId: MapId = 'neonBlocks'): ArenaBlueprint {
-  if (mapId === 'industrialRoof') return createIndustrialRoofArena();
-  if (mapId === 'warehouseCqb') return createWarehouseCqbArena();
+  if (mapId === 'cargoShip') return createCargoShipArena();
+  if (mapId === 'brickHouse') return createBrickHouseArena();
   return createBrickboxArena();
 }

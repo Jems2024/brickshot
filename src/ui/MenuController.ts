@@ -131,6 +131,7 @@ export interface MenuCallbacks {
   onStageZoom?: (delta: number) => void;
   onStageRotateKey?: (deltaYaw: number) => void;
   onUiClick?: (accent?: boolean) => void;
+  onMapPreview?: (mapId: MapId | null) => void;
 }
 
 export interface SummaryLeaderboardRow extends ScoreboardRow {
@@ -172,6 +173,7 @@ export class MenuController {
   private fillBots = true;
   private selectedRule: MatchRule | null = null;
   private ruleWarning = false;
+  private mapPickerMode: 'local' | 'online' | null = null;
   private joinCode = '';
   private serverUrl = '';
   private rooms: RoomSummary[] = [];
@@ -187,6 +189,14 @@ export class MenuController {
   private keyHandler = (e: KeyboardEvent): void => {
     if (!this.menuVisible) return;
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.code === 'Escape' && this.mapPickerMode !== null) {
+      e.preventDefault();
+      this.cbs.onUiClick?.();
+      this.mapPickerMode = null;
+      this.cbs.onMapPreview?.(null);
+      this.showStartMenu();
+      return;
+    }
     if (e.code === 'Escape' && this.page !== 'play') {
       e.preventDefault();
       this.cbs.onUiClick?.();
@@ -252,6 +262,10 @@ export class MenuController {
   }
 
   setPage(page: MenuPageId): void {
+    if (this.mapPickerMode !== null) {
+      this.mapPickerMode = null;
+      this.cbs.onMapPreview?.(null);
+    }
     this.page = page;
     this.cbs.onPageChange?.(page);
     if (page === 'arsenal') {
@@ -310,6 +324,10 @@ export class MenuController {
   }
 
   hide(): void {
+    if (this.mapPickerMode !== null) {
+      this.mapPickerMode = null;
+      this.cbs.onMapPreview?.(null);
+    }
     this.menuVisible = false;
     this.root.classList.add('hidden');
     this.root.innerHTML = '';
@@ -476,12 +494,6 @@ export class MenuController {
     const prim = WEAPON_STATS[this.config.loadout[0]];
     const sec = WEAPON_STATS[this.config.loadout[1]];
     const teamLabel = this.config.playerTeam === 'red' ? 'ROJO' : 'AZUL';
-    const currentMap = this.config.mapId ?? 'neonBlocks';
-    const mapMeta = getMapMeta(currentMap);
-    const mapChipsHtml = MAP_CATALOG.map(
-      (m) =>
-        `<button type="button" class="cm-chip ${currentMap === m.id ? 'active' : ''}" data-map="${m.id}" title="${m.subtitle}">${m.name}</button>`,
-    ).join('');
     const ruleSummary =
       this.selectedRule === 'time'
         ? '3 MIN'
@@ -517,13 +529,8 @@ export class MenuController {
 
           ${this.renderRulePicker()}
 
-          <div class="cm-field">
-            <span class="cm-field-lbl">MAPA <span class="cm-tag">${mapMeta.tag}</span></span>
-            <div class="cm-seg-inline">${mapChipsHtml}</div>
-          </div>
-
           <div class="cm-summary-line">
-            EQUIPO <b>${teamLabel}</b> · ${mapMeta.name} · ${ruleSummary} · ${prim.displayName} / ${sec.displayName}
+            EQUIPO <b>${teamLabel}</b> · ${ruleSummary} · ${prim.displayName} / ${sec.displayName}
           </div>
 
           <button type="button" class="cm-btn-cta ${this.selectedRule === null ? 'locked' : ''}" id="btn-play">${playCtaLabel}</button>
@@ -541,10 +548,6 @@ export class MenuController {
             <button type="button" class="cm-chip ${this.config.difficulty === 'veteran' ? 'active' : ''}" data-diff="veteran">VET</button>
           </div>
           ${this.renderRulePicker()}
-          <div class="cm-field">
-            <span class="cm-field-lbl">MAPA</span>
-            <div class="cm-seg-inline">${mapChipsHtml}</div>
-          </div>
           <div class="cm-online-actions">
             <button type="button" class="cm-btn-cta cm-btn-sm ${this.selectedRule === null ? 'locked' : ''}" id="btn-create-room">CREAR SALA</button>
             <input id="lobby-code" class="cm-input cm-code-input" maxlength="6" value="${this.joinCode}" placeholder="CÓDIGO" />
@@ -903,9 +906,108 @@ export class MenuController {
     );
   }
 
+  private renderMapPicker(): string {
+    const currentMap = this.config.mapId ?? 'neonBlocks';
+    const mapMeta = getMapMeta(currentMap);
+    const ruleLabel = this.selectedRule === 'time' ? '3 MIN' : '50 KILLS';
+    const modeLabel = this.mapPickerMode === 'online' ? 'ONLINE' : 'LOCAL';
+    const confirmLabel =
+      this.mapPickerMode === 'online'
+        ? `▶ CREAR SALA · ${mapMeta.name}`
+        : `▶ JUGAR EN ${mapMeta.name}`;
+
+    const cardsHtml = MAP_CATALOG.map((m, idx) => {
+      const selected = m.id === currentMap;
+      return `
+        <button type="button" class="mp-card ${selected ? 'selected' : ''}" data-pick-map="${m.id}" aria-pressed="${selected}">
+          <div class="mp-card-top">
+            <span class="mp-idx">0${idx + 1}</span>
+            <span class="mp-tag">${m.tag}</span>
+          </div>
+          <div class="mp-name">${m.name}</div>
+          <div class="mp-sub">${m.subtitle}</div>
+          <div class="mp-state">${selected ? '✓ EN VISTA PREVIA' : 'VER MAPA'}</div>
+        </button>
+      `;
+    }).join('');
+
+    return `
+      <div class="mp-shell" role="dialog" aria-label="Seleccionar mapa">
+        <header class="mp-top">
+          <div class="mp-top-left">
+            <span class="mp-kicker">BRICKSHOT // ESCENARIOS</span>
+            <h1 class="mp-title">ELIGE EL MAPA</h1>
+          </div>
+          <div class="mp-pills">
+            <span class="mp-pill">${modeLabel}</span>
+            <span class="mp-pill mp-pill-accent">${ruleLabel}</span>
+          </div>
+        </header>
+
+        <section class="mp-dock">
+          <div class="mp-cards">${cardsHtml}</div>
+          <footer class="mp-actions">
+            <button type="button" class="mp-btn mp-btn-back" id="btn-map-back">← VOLVER</button>
+            <button type="button" class="mp-btn mp-btn-play" id="btn-map-confirm">${confirmLabel}</button>
+          </footer>
+        </section>
+      </div>
+    `;
+  }
+
   showStartMenu(): void {
     this.menuVisible = true;
     this.root.classList.remove('hidden');
+
+    if (this.mapPickerMode !== null) {
+      this.root.innerHTML = this.renderMapPicker();
+      this.root.querySelectorAll('[data-pick-map]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const picked = (el as HTMLElement).dataset.pickMap as MapId;
+          this.cbs.onUiClick?.();
+          this.config.mapId = picked;
+          this.cbs.onMapPreview?.(picked);
+          this.showStartMenu();
+        });
+      });
+      this.root.querySelector('#btn-map-back')?.addEventListener('click', () => {
+        this.cbs.onUiClick?.();
+        this.mapPickerMode = null;
+        this.cbs.onMapPreview?.(null);
+        this.showStartMenu();
+      });
+      this.root.querySelector('#btn-map-confirm')?.addEventListener('click', () => {
+        const mode = this.mapPickerMode;
+        const rule: MatchRule = this.selectedRule ?? 'kills';
+        const mapId: MapId = this.config.mapId ?? 'neonBlocks';
+        this.cbs.onUiClick?.(true);
+        this.mapPickerMode = null;
+        this.cbs.onMapPreview?.(null);
+        if (mode === 'online') {
+          saveUserSettings(this.settings);
+          this.lobbyError = '';
+          this.cbs.onCreateOnlineRoom({
+            name: this.settings.nickname,
+            team: this.config.playerTeam,
+            mode: this.config.mode,
+            matchRule: rule,
+            mapId,
+            difficulty: this.config.difficulty,
+            fillBots: this.fillBots,
+            loadout: [...this.config.loadout] as LoadoutPair,
+          });
+        } else {
+          this.cbs.onStart({
+            ...this.config,
+            mapId,
+            matchRule: rule,
+            ...getMatchRuleLimits(rule),
+            loadout: [...this.config.loadout] as LoadoutPair,
+          });
+        }
+      });
+      return;
+    }
 
     let pageHtml = '';
     if (this.page === 'play') pageHtml = this.renderPlayPage();
@@ -991,12 +1093,9 @@ export class MenuController {
             return;
           }
           this.cbs.onUiClick?.(true);
-          this.cbs.onStart({
-            ...this.config,
-            matchRule: this.selectedRule,
-            ...getMatchRuleLimits(this.selectedRule),
-            loadout: [...this.config.loadout] as LoadoutPair,
-          });
+          this.mapPickerMode = 'local';
+          this.cbs.onMapPreview?.(this.config.mapId ?? 'neonBlocks');
+          this.showStartMenu();
         });
       } else {
         const nickInput = this.root.querySelector('#lobby-nick') as HTMLInputElement | null;
@@ -1055,16 +1154,9 @@ export class MenuController {
           this.cbs.onUiClick?.(true);
           saveUserSettings(this.settings);
           this.lobbyError = '';
-          this.cbs.onCreateOnlineRoom({
-            name: this.settings.nickname,
-            team: this.config.playerTeam,
-            mode: this.config.mode,
-            matchRule: this.selectedRule,
-            mapId: this.config.mapId ?? 'neonBlocks',
-            difficulty: this.config.difficulty,
-            fillBots: this.fillBots,
-            loadout: [...this.config.loadout] as LoadoutPair,
-          });
+          this.mapPickerMode = 'online';
+          this.cbs.onMapPreview?.(this.config.mapId ?? 'neonBlocks');
+          this.showStartMenu();
         });
 
         this.root.querySelector('#btn-join-room')?.addEventListener('click', () => {

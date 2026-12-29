@@ -37,6 +37,8 @@ interface PatrolDrone {
 }
 
 const MOTE_COUNT = 96;
+const RAIN_COUNT_HIGH = 320;
+const RAIN_COUNT_LOW = 140;
 
 export class ArenaBuilder {
   readonly root = new THREE.Group();
@@ -53,6 +55,11 @@ export class ArenaBuilder {
   private moteMesh: THREE.InstancedMesh | null = null;
   private moteOffsets = new Float32Array(MOTE_COUNT * 3);
   private moteSpeeds = new Float32Array(MOTE_COUNT);
+  private isNightRain = false;
+  private rainMesh: THREE.InstancedMesh | null = null;
+  private rainOffsets = new Float32Array(RAIN_COUNT_HIGH * 3);
+  private rainSpeeds = new Float32Array(RAIN_COUNT_HIGH);
+  private oceanMesh: THREE.Mesh | null = null;
   private drones: PatrolDrone[] = [];
   private dummy = new THREE.Object3D();
   private geomFactory: BrickGeometryFactory;
@@ -77,12 +84,13 @@ export class ArenaBuilder {
     }
     this.built = true;
     this.builtMapId = blueprint.id;
+    this.isNightRain = blueprint.environment === 'nightRain';
     this.root.clear();
     this.drones.length = 0;
     world.clear();
 
-    this.addSkyAndLighting();
-    this.addBaseplateFloor(blueprint.halfSize);
+    this.addSkyAndLighting(this.isNightRain);
+    this.addBaseplateFloor(blueprint.halfSize, this.isNightRain, Boolean(blueprint.isCargoShip));
 
     // Group static blocks by color using smooth beveled unit geometry.
     const buckets = new Map<PlasticColorName, ArenaBlockSpec[]>();
@@ -206,14 +214,22 @@ export class ArenaBuilder {
       this.root.add(nMesh);
     }
 
-    // Realistic multi-tier Golden Hour city skyline + utility cables, drones & dust motes.
-    this.citySkyline = new CitySkylineBuilder();
-    this.citySkyline.build(blueprint.skyscrapers, this.root);
+    // Realistic multi-tier Golden Hour city skyline (skipped on open-ocean cargoShip) + atmosphere.
+    if (blueprint.skyscrapers.length > 0) {
+      this.citySkyline = new CitySkylineBuilder();
+      this.citySkyline.build(blueprint.skyscrapers, this.root);
+    }
     this.propRoot.name = 'cc0_props_root';
     this.root.add(this.propRoot);
-    this.addUtilityCables(blueprint.halfSize);
-    this.addDrones();
-    this.addDustMotes();
+    if (!blueprint.isCargoShip) {
+      this.addUtilityCables(blueprint.halfSize);
+      this.addDrones();
+    }
+    if (this.isNightRain) {
+      this.addRainSystem();
+    } else {
+      this.addDustMotes();
+    }
 
     // Destructible toy-brick cover barricades (molded plastic gloss matching static bricks).
     const dBlocks = blueprint.destructibleBlocks;
@@ -279,6 +295,9 @@ export class ArenaBuilder {
     if (this.moteMesh) {
       this.moteMesh.visible = quality !== 'low';
     }
+    if (this.rainMesh) {
+      this.rainMesh.count = quality === 'low' ? RAIN_COUNT_LOW : RAIN_COUNT_HIGH;
+    }
     this.goldenHourSky?.setQuality(quality);
     if (this.sunLight) {
       const cast = quality !== 'low';
@@ -317,7 +336,7 @@ export class ArenaBuilder {
    */
   applyAssets(assets: AssetLibrary): void {
     const floorTex = assets.getPbrTexture('concreteFloor');
-    if (floorTex && this.floorStandardMat && this.floorUltraMat) {
+    if (floorTex && !this.isNightRain && this.floorStandardMat && this.floorUltraMat) {
       const tile = 9.0;
       for (const tex of [floorTex.map, floorTex.roughnessMap, floorTex.normalMap]) {
         tex.repeat.set(tile, tile);
@@ -333,6 +352,10 @@ export class ArenaBuilder {
     }
 
     this.propRoot.clear();
+    if (this.builtMapId === 'cargoShip') {
+      // Open ocean cargo ship uses dedicated LEGO ship architecture only.
+      return;
+    }
 
     const place = (
       key: Parameters<AssetLibrary['cloneProp']>[0],
@@ -350,29 +373,31 @@ export class ArenaBuilder {
       this.propRoot.add(prop);
     };
 
-    // Kenney Blaster Kit tactical crates (tucked cleanly against walls/bunkers/deck for half = 22).
-    place('crateWide', 1.45, -8.8, 0, 16.6, 0.25);
-    place('crateSmall', 0.92, -8.5, 0.42, 16.5, -0.18);
-    place('crateMedium', 1.15, 8.8, 0, -16.6, Math.PI - 0.2);
-    place('crateSmall', 0.9, 8.6, 0.4, -16.5, 0.45);
-    place('crateMedium', 1.15, -3.2, 3.35, 2.0, 0.12);
-    place('crateSmall', 0.85, 3.2, 3.35, -2.0, -0.35);
-    place('crateWide', 1.4, 14.6, 0, 11.25, Math.PI * 0.5);
-    place('crateMedium', 1.18, -14.6, 0, -11.25, 0.14);
-    place('crateSmall', 0.78, -14.55, 0.34, -11.3, -0.26);
+    if (this.builtMapId === 'neonBlocks') {
+      // Kenney Blaster Kit tactical crates (tucked cleanly against walls/bunkers/deck for half = 22).
+      place('crateWide', 1.45, -8.8, 0, 16.6, 0.25);
+      place('crateSmall', 0.92, -8.5, 0.42, 16.5, -0.18);
+      place('crateMedium', 1.15, 8.8, 0, -16.6, Math.PI - 0.2);
+      place('crateSmall', 0.9, 8.6, 0.4, -16.5, 0.45);
+      place('crateMedium', 1.15, -3.2, 3.35, 2.0, 0.12);
+      place('crateSmall', 0.85, 3.2, 3.35, -2.0, -0.35);
+      place('crateWide', 1.4, 14.6, 0, 11.25, Math.PI * 0.5);
+      place('crateMedium', 1.18, -14.6, 0, -11.25, 0.14);
+      place('crateSmall', 0.78, -14.55, 0.34, -11.3, -0.26);
 
-    // Quaternius Cyberpunk tactical props (flush on spawn walls, bunkers & deck).
-    place('ac', 1.05, -7.8, 0.85, 14.55, Math.PI);
-    place('ac', 1.05, 7.8, 0.85, -14.55, 0);
-    place('acStacked', 1.35, 13.15, 0, 8.4, -Math.PI * 0.5);
-    place('acStacked', 1.22, -13.15, 0, -8.4, Math.PI * 0.5);
-    place('computer', 1.12, -5.4, 0, -16.4, Math.PI * 0.25);
-    place('computer', 1.12, 5.4, 0, 16.4, -Math.PI * 0.75);
-    place('computer', 1.15, -3.4, 3.35, -1.9, Math.PI * 0.25);
+      // Quaternius Cyberpunk tactical props (flush on spawn walls, bunkers & deck).
+      place('ac', 1.05, -7.8, 0.85, 14.55, Math.PI);
+      place('ac', 1.05, 7.8, 0.85, -14.55, 0);
+      place('acStacked', 1.35, 13.15, 0, 8.4, -Math.PI * 0.5);
+      place('acStacked', 1.22, -13.15, 0, -8.4, Math.PI * 0.5);
+      place('computer', 1.12, -5.4, 0, -16.4, Math.PI * 0.25);
+      place('computer', 1.12, 5.4, 0, 16.4, -Math.PI * 0.75);
+      place('computer', 1.15, -3.4, 3.35, -1.9, Math.PI * 0.25);
+    }
+
+    // Perimeter rooftop props & mid-ground industrial framing (neonBlocks & brickHouse).
     place('antenna', 3.8, -22.4, 5.95, -19.0, 0.4);
     place('antenna', 3.4, 22.4, 5.95, 19.0, -0.4);
-
-    // Kenney City Kit Industrial rooftop tanks & chimneys on perimeter parapets.
     place('detailTank', 2.3, -15.0, 5.95, -22.6, 0);
     place('detailTank', 2.4, 15.0, 5.95, 22.6, Math.PI);
     place('chimneyMedium', 4.6, 22.8, 5.95, -11.0, 0);
@@ -402,9 +427,20 @@ export class ArenaBuilder {
     this.floorUltraMat = null;
     this.sunLight = null;
     this.moteMesh = null;
+    this.rainMesh = null;
+    this.oceanMesh = null;
+    this.isNightRain = false;
     this.drones.length = 0;
     this.built = false;
     this.builtMapId = null;
+  }
+
+  getRainMesh(): THREE.InstancedMesh | null {
+    return this.rainMesh;
+  }
+
+  getOceanMesh(): THREE.Mesh | null {
+    return this.oceanMesh;
   }
 
   update(dt: number, time: number, focusPos?: { x: number; y: number; z: number }): void {
@@ -457,6 +493,72 @@ export class ArenaBuilder {
       }
       this.moteMesh.instanceMatrix.needsUpdate = true;
     }
+
+    if (this.rainMesh && this.rainMesh.visible) {
+      const fx = focusPos?.x ?? 0;
+      const fz = focusPos?.z ?? 0;
+      const halfSpan = 24;
+      const count = this.rainMesh.count;
+      for (let i = 0; i < count; i++) {
+        const idx = i * 3;
+        const speed = this.rainSpeeds[i];
+        this.rainOffsets[idx + 1] -= speed * dt;
+        this.rainOffsets[idx] -= speed * 0.08 * dt;
+        if (this.rainOffsets[idx + 1] < 0) {
+          this.rainOffsets[idx + 1] = 20 + (i % 10) * 0.6;
+        }
+        if (this.rainOffsets[idx] < -halfSpan) this.rainOffsets[idx] += halfSpan * 2;
+        if (this.rainOffsets[idx] > halfSpan) this.rainOffsets[idx] -= halfSpan * 2;
+        this.dummy.position.set(
+          fx + this.rainOffsets[idx],
+          this.rainOffsets[idx + 1],
+          fz + this.rainOffsets[idx + 2],
+        );
+        this.dummy.rotation.set(0, 0, -0.08);
+        this.dummy.scale.setScalar(1);
+        this.dummy.updateMatrix();
+        this.rainMesh.setMatrixAt(i, this.dummy.matrix);
+      }
+      this.rainMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private addRainSystem(): void {
+    const geom = new THREE.BoxGeometry(0.032, 1.05, 0.032);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xbfe4ff,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+    });
+    const inst = new THREE.InstancedMesh(geom, mat, RAIN_COUNT_HIGH);
+    inst.name = 'arena_rain_streaks';
+    inst.frustumCulled = false;
+    inst.castShadow = false;
+    inst.receiveShadow = false;
+    inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    inst.count = this.currentQuality === 'low' ? RAIN_COUNT_LOW : RAIN_COUNT_HIGH;
+
+    for (let i = 0; i < RAIN_COUNT_HIGH; i++) {
+      const idx = i * 3;
+      this.rainOffsets[idx] = (Math.random() - 0.5) * 48;
+      this.rainOffsets[idx + 1] = Math.random() * 24;
+      this.rainOffsets[idx + 2] = (Math.random() - 0.5) * 48;
+      this.rainSpeeds[i] = 24 + Math.random() * 9;
+      this.dummy.position.set(
+        this.rainOffsets[idx],
+        this.rainOffsets[idx + 1],
+        this.rainOffsets[idx + 2],
+      );
+      this.dummy.rotation.set(0, 0, -0.08);
+      this.dummy.scale.setScalar(1);
+      this.dummy.updateMatrix();
+      inst.setMatrixAt(i, this.dummy.matrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    this.ownedResources.push(geom, mat);
+    this.rainMesh = inst;
+    this.root.add(inst);
   }
 
   hideDestructibleBrick(brickId: number): void {
@@ -611,7 +713,7 @@ export class ArenaBuilder {
     return tex;
   }
 
-  private addBaseplateFloor(halfSize: number): void {
+  private addBaseplateFloor(halfSize: number, nightRain = false, isCargoShip = false): void {
     const size = halfSize * 2 + 2;
     let stdMat: THREE.MeshPhysicalNodeMaterial;
     let ultraMat: THREE.MeshPhysicalNodeMaterial;
@@ -634,9 +736,9 @@ export class ArenaBuilder {
       const bctx = bumpCanvas.getContext('2d');
 
       if (cctx && rctx && bctx) {
-        cctx.fillStyle = '#313842';
+        cctx.fillStyle = nightRain ? '#1e2b3f' : '#313842';
         cctx.fillRect(0, 0, res, res);
-        rctx.fillStyle = '#aaaaaa';
+        rctx.fillStyle = nightRain ? '#6a6a6a' : '#aaaaaa';
         rctx.fillRect(0, 0, res, res);
         bctx.fillStyle = '#808080';
         bctx.fillRect(0, 0, res, res);
@@ -644,7 +746,7 @@ export class ArenaBuilder {
         const cells = 4;
         const step = res / cells;
 
-        cctx.strokeStyle = '#171c23';
+        cctx.strokeStyle = nightRain ? '#0e1624' : '#171c23';
         cctx.lineWidth = 14;
         bctx.strokeStyle = '#1f1f1f';
         bctx.lineWidth = 16;
@@ -667,7 +769,7 @@ export class ArenaBuilder {
             const cx = (gx + 0.5) * step;
             const cy = (gz + 0.5) * step;
 
-            cctx.fillStyle = '#3f4854';
+            cctx.fillStyle = nightRain ? '#2a3b54' : '#3f4854';
             cctx.beginPath();
             cctx.arc(cx, cy, step * 0.25, 0, Math.PI * 2);
             cctx.fill();
@@ -739,10 +841,10 @@ export class ArenaBuilder {
         roughnessMap: roughTex,
         normalMap: normalTex ?? undefined,
         normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: 0.94,
-        metalness: 0.12,
-        clearcoat: 0.38,
-        clearcoatRoughness: 0.24,
+        roughness: nightRain ? 0.55 : 0.94,
+        metalness: nightRain ? 0.34 : 0.12,
+        clearcoat: nightRain ? 0.88 : 0.38,
+        clearcoatRoughness: nightRain ? 0.12 : 0.24,
         envMapIntensity: 1.15,
       });
 
@@ -754,10 +856,10 @@ export class ArenaBuilder {
         roughnessMap: roughTex,
         normalMap: normalTex ?? undefined,
         normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: 0.92,
-        metalness: 0.14,
-        clearcoat: 0.92,
-        clearcoatRoughness: 0.06,
+        roughness: nightRain ? 0.48 : 0.92,
+        metalness: nightRain ? 0.38 : 0.14,
+        clearcoat: nightRain ? 0.96 : 0.92,
+        clearcoatRoughness: nightRain ? 0.05 : 0.06,
         envMapIntensity: 1.65,
       });
       const puddleMask = smoothstep(float(0.52), float(0.12), materialRoughness);
@@ -768,12 +870,12 @@ export class ArenaBuilder {
       );
       ultraMat.colorNode = materialColor
         .mul(float(1.0).sub(puddleMask.mul(0.28)))
-        .add(vec3(0.52, 0.34, 0.22).mul(puddleMask).mul(fresnel).mul(0.28));
+        .add((nightRain ? vec3(0.20, 0.38, 0.62) : vec3(0.52, 0.34, 0.22)).mul(puddleMask).mul(fresnel).mul(0.32));
     } else {
       stdMat = new THREE.MeshPhysicalNodeMaterial({
-        color: 0x242f3e,
-        roughness: 0.28,
-        metalness: 0.24,
+        color: nightRain ? 0x1c283b : 0x242f3e,
+        roughness: nightRain ? 0.2 : 0.28,
+        metalness: nightRain ? 0.36 : 0.24,
         clearcoat: 0.9,
       });
       ultraMat = stdMat;
@@ -790,19 +892,37 @@ export class ArenaBuilder {
     this.floorMesh = floor;
     this.root.add(floor);
 
-    // Expanded urban ground skirt receiving Golden Hour aerial haze under all 3 skyline layers.
-    const outerFloorGeom = new THREE.PlaneGeometry(520, 520);
-    const outerFloorMat = new THREE.MeshStandardMaterial({
-      color: 0x383331,
-      roughness: 0.94,
-      metalness: 0.04,
-    });
-    this.ownedResources.push(outerFloorGeom, outerFloorMat);
-    const outerFloor = new THREE.Mesh(outerFloorGeom, outerFloorMat);
-    outerFloor.rotation.x = -Math.PI / 2;
-    outerFloor.position.y = -0.18;
-    outerFloor.receiveShadow = true;
-    this.root.add(outerFloor);
+    if (isCargoShip) {
+      // Dark reflective ocean surrounding the cargo ship at y = -1.4m.
+      const oceanGeom = new THREE.PlaneGeometry(520, 520);
+      const oceanMat = new THREE.MeshStandardMaterial({
+        color: 0x071529,
+        roughness: 0.16,
+        metalness: 0.58,
+      });
+      this.ownedResources.push(oceanGeom, oceanMat);
+      const ocean = new THREE.Mesh(oceanGeom, oceanMat);
+      ocean.name = 'arena_ocean_surface';
+      ocean.rotation.x = -Math.PI / 2;
+      ocean.position.y = -1.4;
+      ocean.receiveShadow = true;
+      this.oceanMesh = ocean;
+      this.root.add(ocean);
+    } else {
+      // Expanded urban ground skirt receiving Golden Hour aerial haze under all 3 skyline layers.
+      const outerFloorGeom = new THREE.PlaneGeometry(520, 520);
+      const outerFloorMat = new THREE.MeshStandardMaterial({
+        color: 0x383331,
+        roughness: 0.94,
+        metalness: 0.04,
+      });
+      this.ownedResources.push(outerFloorGeom, outerFloorMat);
+      const outerFloor = new THREE.Mesh(outerFloorGeom, outerFloorMat);
+      outerFloor.rotation.x = -Math.PI / 2;
+      outerFloor.position.y = -0.18;
+      outerFloor.receiveShadow = true;
+      this.root.add(outerFloor);
+    }
   }
 
   private addUtilityCables(halfSize: number): void {
@@ -834,7 +954,93 @@ export class ArenaBuilder {
     this.root.add(new THREE.LineSegments(geom, mat));
   }
 
-  private addSkyAndLighting(): void {
+  private addNightStormSky(): void {
+    const geom = new THREE.SphereGeometry(340, 28, 18);
+    let mat: THREE.MeshBasicMaterial;
+    if (typeof document !== 'undefined') {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        const grad = ctx.createLinearGradient(0, 0, 0, c.height);
+        grad.addColorStop(0.0, '#040914');
+        grad.addColorStop(0.42, '#0c1c38');
+        grad.addColorStop(0.62, '#162d52');
+        grad.addColorStop(1.0, '#060e1d');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, c.width, c.height);
+        // Subtle storm clouds
+        for (let i = 0; i < 28; i++) {
+          const cx = ((i * 73) % 512);
+          const cy = 62 + ((i * 29) % 72);
+          const rx = 40 + (i % 5) * 18;
+          const ry = 10 + (i % 3) * 6;
+          ctx.fillStyle = 'rgba(28, 48, 82, 0.28)';
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Subtle moon glow above horizon
+        const mg = ctx.createRadialGradient(340, 86, 4, 340, 86, 52);
+        mg.addColorStop(0.0, 'rgba(220, 238, 255, 0.95)');
+        mg.addColorStop(0.22, 'rgba(160, 200, 255, 0.42)');
+        mg.addColorStop(1.0, 'rgba(20, 40, 75, 0)');
+        ctx.fillStyle = mg;
+        ctx.beginPath();
+        ctx.arc(340, 86, 52, 0, Math.PI * 2);
+        ctx.fill();
+        // Faint stars peaking between clouds
+        ctx.fillStyle = 'rgba(215, 235, 255, 0.48)';
+        for (let i = 0; i < 48; i++) {
+          const sx = ((i * 97 + 31) % 512);
+          const sy = ((i * 43 + 11) % 88);
+          ctx.fillRect(sx, sy, 1.5, 1.5);
+        }
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      this.ownedResources.push(tex);
+      mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false });
+    } else {
+      mat = new THREE.MeshBasicMaterial({ color: 0x0b162c, side: THREE.BackSide, fog: false, depthWrite: false });
+    }
+    this.ownedResources.push(geom, mat);
+    const sky = new THREE.Mesh(geom, mat);
+    sky.name = 'arena_night_storm_sky';
+    this.root.add(sky);
+  }
+
+  private addSkyAndLighting(nightRain = false): void {
+    if (nightRain) {
+      this.addNightStormSky();
+      const hemi = new THREE.HemisphereLight(0x5d82be, 0x1a263a, 1.0);
+      this.root.add(hemi);
+
+      const moon = new THREE.DirectionalLight(0xa4ccff, 2.35);
+      moon.position.set(28, 38, -26);
+      moon.castShadow = this.currentQuality !== 'low';
+      moon.shadow.mapSize.width = 1024;
+      moon.shadow.mapSize.height = 1024;
+      moon.shadow.camera.near = 8;
+      moon.shadow.camera.far = 120;
+      moon.shadow.camera.left = -26;
+      moon.shadow.camera.right = 26;
+      moon.shadow.camera.top = 26;
+      moon.shadow.camera.bottom = -26;
+      moon.shadow.bias = -0.0005;
+      moon.shadow.normalBias = 0.032;
+      this.sunLight = moon;
+      this.root.add(moon);
+
+      // Warm ship deck work-light fill so colorful cargo cubes & soldiers stay super readable!
+      const deckFill = new THREE.DirectionalLight(0xffb468, 0.95);
+      deckFill.position.set(-22, 18, 24);
+      deckFill.castShadow = false;
+      this.root.add(deckFill);
+      return;
+    }
+
     this.goldenHourSky = new GoldenHourSky();
     this.root.add(this.goldenHourSky.mesh);
 

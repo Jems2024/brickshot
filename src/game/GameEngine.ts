@@ -172,6 +172,7 @@ export class GameEngine {
   private lastTimeMs = 0;
   private simTime = 0;
   private menuOrbitAngle = 0;
+  private mapPreviewId: MapId | null = null;
   private rafId = 0;
 
   // Game-feel & Feedback
@@ -384,6 +385,7 @@ export class GameEngine {
       onJoinOnlineRoom: (code, name, team, loadout) => { void this.joinOnlineRoom(code, name, team, loadout); },
       onRefreshRooms: () => { void this.refreshOnlineRooms(); },
       onLeaveToMenu: () => this.leaveToMenu(),
+      onMapPreview: (mapId) => this.setMapPreview(mapId),
       initialServerUrl: this.net.getCustomServerUrl(),
       onServerUrlChange: (url) => {
         this.net.setCustomServerUrl(url);
@@ -599,12 +601,29 @@ export class GameEngine {
     this.weapons.viewModelRoot.visible = false;
   }
 
+  private setMapPreview(mapId: MapId | null): void {
+    this.mapPreviewId = mapId;
+    if (mapId !== null) {
+      this.menuStage.root.visible = false;
+      this.buildWorld(mapId);
+    } else {
+      this.menuStage.root.visible = this.phase === 'menu';
+    }
+  }
+
   private buildWorld(mapId?: MapId): void {
     const targetId = mapId ?? this.arenaBlueprint.id;
     const switchedMap = targetId !== this.arenaBlueprint.id;
     if (switchedMap) {
       this.arenaBlueprint = createArenaBlueprint(targetId);
       this.entities.setArena(this.arenaBlueprint);
+    }
+    if (this.arenaBlueprint.environment === 'nightRain') {
+      this.scene.fog = new THREE.FogExp2(0x0b162c, 0.0072);
+      this.scene.environmentIntensity = 0.34;
+    } else {
+      this.scene.fog = new THREE.FogExp2(0xd6a57c, 0.0042);
+      this.scene.environmentIntensity = 0.62;
     }
     this.world.setBrickDestroyedHandler((brickId, center, color) => {
       this.arenaBuilder.hideDestructibleBrick(brickId);
@@ -1432,7 +1451,22 @@ export class GameEngine {
       this.hud.update(this.buildHudState());
     } else if (this.phase === 'menu') {
       this.menuOrbitAngle += rawDt * 0.16;
-      this.menuStage.update(rawDt, this.camera);
+      if (this.mapPreviewId !== null) {
+        if (Math.abs(this.camera.fov - 56) > 0.1) {
+          this.camera.fov = 56;
+          this.camera.updateProjectionMatrix();
+        }
+        const orbitR = this.mapPreviewId === 'cargoShip' ? 24.0 : 21.0;
+        const orbitH = this.mapPreviewId === 'brickHouse' ? 11.2 : 10.6;
+        this.camera.position.set(
+          Math.cos(this.menuOrbitAngle * 0.85) * orbitR,
+          orbitH + Math.sin(this.menuOrbitAngle * 0.6) * 0.8,
+          Math.sin(this.menuOrbitAngle * 0.85) * orbitR,
+        );
+        this.camera.lookAt(0, this.mapPreviewId === 'brickHouse' ? 2.8 : 2.2, 0);
+      } else {
+        this.menuStage.update(rawDt, this.camera);
+      }
       this.vfx.update(rawDt, this.camera.position);
     } else if (this.phase === 'ended') {
       this.menuOrbitAngle += rawDt * 0.16;

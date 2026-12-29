@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { describe, expect, it } from 'vitest';
-import { createBrickboxArena } from '../arena/ArenaBlueprint.ts';
+import { createArenaBlueprint, createBrickboxArena, MAP_CATALOG } from '../arena/ArenaBlueprint.ts';
 import { ArenaBuilder } from '../arena/ArenaBuilder.ts';
 import { CitySkylineBuilder } from '../arena/CitySkylineBuilder.ts';
 import {
@@ -389,5 +389,107 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
     trooper.dispose();
     palette.dispose();
     geom.dispose();
+  });
+
+  it('validates all 3 maps (neonBlocks, cargoShip, brickHouse) for clear spawns, non-overlapping bricks, rain/ocean & walkable house stairs', () => {
+    expect(MAP_CATALOG.map((m) => m.id)).toEqual(['neonBlocks', 'cargoShip', 'brickHouse']);
+
+    const overlapsBox = (
+      ax0: number, ay0: number, az0: number, ax1: number, ay1: number, az1: number,
+      b: { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number },
+    ) => ax0 < b.maxX && ax1 > b.minX && ay0 < b.maxY && ay1 > b.minY && az0 < b.maxZ && az1 > b.minZ;
+
+    for (const meta of MAP_CATALOG) {
+      const bp = createArenaBlueprint(meta.id);
+      const world = new WorldCollider();
+      const solidBoxes = bp.staticBlocks
+        .filter((b) => !b.decorOnly)
+        .map((b) => ({
+          minX: b.x - b.w * 0.5,
+          minY: b.y,
+          minZ: b.z - b.d * 0.5,
+          maxX: b.x + b.w * 0.5,
+          maxY: b.y + b.h,
+          maxZ: b.z + b.d * 0.5,
+        }));
+      for (const box of solidBoxes) world.addStaticBox(box);
+      bp.destructibleBlocks.forEach((d, idx) => {
+        const h = d.size * 0.5;
+        world.addDestructibleBrick(
+          idx,
+          { minX: d.x - h, minY: d.y, minZ: d.z - h, maxX: d.x + h, maxY: d.y + d.size, maxZ: d.z + h },
+          d.hp,
+          d.color,
+        );
+      });
+
+      const allPts = [...bp.spawns.red, ...bp.spawns.blue, ...bp.ffaSpawns, ...bp.waypoints];
+      for (const pt of allPts) {
+        expect(Math.abs(pt.x), `${meta.id} point X`).toBeLessThanOrEqual(bp.halfSize - 1);
+        expect(Math.abs(pt.z), `${meta.id} point Z`).toBeLessThanOrEqual(bp.halfSize - 1);
+        expect(
+          world.intersects(
+            pt.x - PLAYER_RADIUS,
+            pt.y,
+            pt.z - PLAYER_RADIUS,
+            pt.x + PLAYER_RADIUS,
+            pt.y + PLAYER_HEIGHT_STAND,
+            pt.z + PLAYER_RADIUS,
+          ),
+          `${meta.id} point (${pt.x}, ${pt.y}, ${pt.z}) collided`,
+        ).toBe(false);
+      }
+
+      for (const d of bp.destructibleBlocks) {
+        const h = d.size * 0.5 - 0.001;
+        for (const box of solidBoxes) {
+          expect(
+            overlapsBox(d.x - h, d.y + 0.001, d.z - h, d.x + h, d.y + d.size - 0.001, d.z + h, box),
+            `${meta.id} destructible (${d.x},${d.y},${d.z}) overlaps static box`,
+          ).toBe(false);
+        }
+      }
+
+      if (meta.id === 'cargoShip') {
+        expect(bp.environment).toBe('nightRain');
+        expect(bp.isCargoShip).toBe(true);
+        expect(bp.skyscrapers.length).toBe(0);
+
+        const geom = new BrickGeometryFactory();
+        const palette = new PlasticPalette();
+        const builder = new ArenaBuilder(geom, palette);
+        builder.build(bp, world);
+        expect(builder.getRainMesh()).not.toBeNull();
+        expect(builder.getOceanMesh()).not.toBeNull();
+        builder.update(0.016, 1.0, { x: 0, y: 1.7, z: 0 });
+        builder.dispose();
+        palette.dispose();
+        geom.dispose();
+      }
+
+      if (meta.id === 'brickHouse') {
+        // Wide doorways along Z & X into central house must stay clear.
+        expect(world.raycast({ x: 0, y: 1.0, z: 8.0 }, { x: 0, y: 0, z: -1 }, 5.0)).toBeNull();
+        expect(world.raycast({ x: 0, y: 1.0, z: -8.0 }, { x: 0, y: 0, z: 1 }, 5.0)).toBeNull();
+        expect(world.raycast({ x: 9.0, y: 1.0, z: 0 }, { x: -1, y: 0, z: 0 }, 5.0)).toBeNull();
+        // 2nd floor roof/deck exists above center house interior.
+        const deckHit = world.raycast({ x: 0, y: 0.4, z: 3.5 }, { x: 0, y: 1, z: 0 }, 5.0);
+        expect(deckHit).not.toBeNull();
+        expect(deckHit!.point.y).toBeGreaterThanOrEqual(2.9);
+
+        // East exterior brick staircase climbs smoothly onto 2nd-floor balcony (y >= 3.4).
+        const climber = createCharacterState({ x: 8.5, y: 0, z: 9.0 }, 0);
+        for (let i = 0; i < 150; i++) {
+          stepCharacterPhysics(
+            climber,
+            { forward: 1, right: 0, jump: false, sprint: true, crouch: false, moveSpeedMult: 1, adsHeld: false },
+            world,
+            1 / 60,
+          );
+          if (climber.pos.y >= 3.4) break;
+        }
+        expect(climber.pos.y).toBeGreaterThanOrEqual(3.4);
+      }
+    }
   });
 });

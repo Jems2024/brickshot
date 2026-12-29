@@ -30,7 +30,7 @@ export function isValidMatchRule(v: unknown): v is MatchRule {
   return v === 'kills' || v === 'time';
 }
 
-export const VALID_MAPS: readonly MapId[] = ['neonBlocks', 'industrialRoof', 'warehouseCqb'];
+export const VALID_MAPS: readonly MapId[] = ['neonBlocks', 'cargoShip', 'brickHouse'];
 
 export function isValidMapId(v: unknown): v is MapId {
   return typeof v === 'string' && (VALID_MAPS as readonly string[]).includes(v);
