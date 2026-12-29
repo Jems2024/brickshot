@@ -121,8 +121,60 @@ export function computeDistanceLowpassHz(distanceMeters: number): number {
  * mechanical reload/pump/bolt samples, plus procedural fallback and Pack-a-Brick
  * / Omega-Brick evolution audio overlays.
  */
+type NavigatorWithAudioSession = Navigator & {
+  audioSession?: { type: string };
+};
+
+let cachedSilentWavUri: string | null = null;
+
+function isAppleMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/iPad|iPhone|iPod/i.test(ua)) return true;
+  return navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1;
+}
+
+function createSilentWavDataUri(): string {
+  if (cachedSilentWavUri) return cachedSilentWavUri;
+  const sampleRate = 8000;
+  const numSamples = 800;
+  const dataSize = numSamples;
+  const buf = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buf);
+  const writeAscii = (offset: number, str: string): void => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate, true); // byte rate
+  view.setUint16(32, 1, true); // block align
+  view.setUint16(34, 8, true); // 8-bit unsigned PCM
+  writeAscii(36, 'data');
+  view.setUint32(40, dataSize, true);
+  new Uint8Array(buf, 44).fill(0x80);
+
+  let binary = '';
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  const encoded = typeof btoa === 'function' ? btoa(binary) : '';
+  cachedSilentWavUri = `data:audio/wav;base64,${encoded}`;
+  return cachedSilentWavUri;
+}
+
 export class ProceduralAudio {
   private ctx: AudioContext | null = null;
+  private silentMediaEl: HTMLAudioElement | null = null;
+  private interruptionResumeBound = false;
   private masterGain: GainNode | null = null;
   private sfxBus: GainNode | null = null;
   private musicBus: GainNode | null = null;
@@ -392,8 +444,66 @@ export class ProceduralAudio {
     osc.stop(t + 0.055);
   }
 
+  /**
+   * Switches iOS Safari out of the default 'ambient' audio session (which is muted by
+   * the hardware Silent Switch / Silent Mode on built-in speakers) into 'playback'.
+   * Uses navigator.audioSession on iOS 16.4+/17/18+ and falls back to a tiny looping
+   * silent HTML5 <audio> element on older iOS Safari / WebViews.
+   */
+  private activatePlaybackAudioSession(fromUserGesture: boolean): void {
+    const nav = typeof navigator !== 'undefined' ? (navigator as NavigatorWithAudioSession) : null;
+    if (nav?.audioSession) {
+      try {
+        nav.audioSession.type = 'playback';
+        return;
+      } catch {
+        // Fall through to HTMLAudioElement fallback if rejected.
+      }
+    }
+    if (!fromUserGesture || !isAppleMobileDevice() || typeof document === 'undefined') {
+      return;
+    }
+    try {
+      if (!this.silentMediaEl) {
+        const el = document.createElement('audio');
+        el.loop = true;
+        el.preload = 'auto';
+        el.muted = false;
+        el.volume = 1;
+        el.setAttribute('playsinline', '');
+        el.setAttribute('webkit-playsinline', '');
+        el.setAttribute('x-webkit-airplay', 'deny');
+        (el as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+        el.src = createSilentWavDataUri();
+        this.silentMediaEl = el;
+      }
+      void this.silentMediaEl.play?.().catch(() => {});
+    } catch {
+      // Ignore environments without HTMLAudioElement support.
+    }
+  }
+
+  private bindInterruptionRecovery(): void {
+    if (this.interruptionResumeBound || typeof window === 'undefined') return;
+    this.interruptionResumeBound = true;
+    const detach = (): void => {
+      window.removeEventListener('pointerdown', onGesture, true);
+      window.removeEventListener('touchend', onGesture, true);
+      this.interruptionResumeBound = false;
+    };
+    const onGesture = (): void => {
+      this.unlock();
+      if (this.isContextRunning()) {
+        detach();
+      }
+    };
+    window.addEventListener('pointerdown', onGesture, { passive: true, capture: true });
+    window.addEventListener('touchend', onGesture, { passive: true, capture: true });
+  }
+
   private ensureContext(): boolean {
     if (this.ctx) return true;
+    this.activatePlaybackAudioSession(false);
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -434,9 +544,15 @@ export class ProceduralAudio {
     this.noiseBuffer = this.createNoiseBuffer(this.ctx);
 
     this.ctx.onstatechange = () => {
-      if (this.ctx?.state === 'running') {
+      if (!this.ctx) return;
+      if (this.ctx.state === 'running') {
         this.applyMusicTransition();
         this.syncMusicBusGain();
+      } else if (
+        (this.ctx.state as string) === 'interrupted' &&
+        (typeof document === 'undefined' || !document.hidden)
+      ) {
+        this.bindInterruptionRecovery();
       }
     };
 
@@ -445,8 +561,13 @@ export class ProceduralAudio {
       document.addEventListener('visibilitychange', () => {
         if (!this.ctx) return;
         if (document.hidden) {
+          this.silentMediaEl?.pause?.();
           this.ctx.suspend().catch(() => {});
         } else {
+          this.activatePlaybackAudioSession(false);
+          if (this.silentMediaEl) {
+            void this.silentMediaEl.play?.().catch(() => {});
+          }
           this.ctx
             .resume()
             .then(() => {
@@ -465,10 +586,11 @@ export class ProceduralAudio {
    * that allow autoplay, and preloads/decodes buffers so first gesture is instant on Safari).
    */
   tryAutoStart(): void {
+    this.activatePlaybackAudioSession(false);
     this.prefetchAudioBuffers();
     if (!this.ensureContext() || !this.ctx) return;
     void this.preloadWeaponSamples();
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
       this.ctx
         .resume()
         .then(() => {
@@ -482,6 +604,7 @@ export class ProceduralAudio {
   }
 
   unlock(): void {
+    this.activatePlaybackAudioSession(true);
     if (!this.ensureContext() || !this.ctx) return;
     // Play a 1-sample silent buffer synchronously inside the user gesture (iOS Safari unlock).
     try {
@@ -493,7 +616,7 @@ export class ProceduralAudio {
     } catch {
       // Ignore if context is not yet writable.
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
       this.ctx
         .resume()
         .then(() => {

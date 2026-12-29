@@ -444,4 +444,177 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
     expect(audio.getActiveTrackId()).toBe('menu');
     expect(lastOffset).toBeCloseTo(MUSIC_LOOP_SPECS.menu.loopStart, 4);
   });
+
+  it('sets navigator.audioSession to playback for iOS loudspeaker output in Silent Mode', () => {
+    const audioSession = { type: 'ambient' };
+    const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X)', audioSession },
+    });
+    try {
+      const audio = new ProceduralAudio();
+      const intern = audio as unknown as {
+        ctx: {
+          state: string;
+          currentTime: number;
+          createBuffer: () => unknown;
+          createBufferSource: () => {
+            buffer: unknown;
+            connect: () => void;
+            start: () => void;
+          };
+          destination: unknown;
+          resume: () => Promise<void>;
+        };
+        musicBus: { gain: { value: number; setTargetAtTime: () => void } };
+      };
+      intern.ctx = {
+        state: 'suspended',
+        currentTime: 0,
+        createBuffer: () => ({}),
+        createBufferSource: () => ({ buffer: null, connect: () => {}, start: () => {} }),
+        destination: {},
+        resume: async () => {},
+      };
+      intern.musicBus = { gain: { value: 1, setTargetAtTime: () => {} } };
+
+      audio.tryAutoStart();
+      expect(audioSession.type).toBe('playback');
+
+      audioSession.type = 'ambient';
+      audio.unlock();
+      expect(audioSession.type).toBe('playback');
+    } finally {
+      if (origNavDesc) Object.defineProperty(globalThis, 'navigator', origNavDesc);
+    }
+  });
+
+  it('resumes AudioContext from iOS interrupted state (headphone unplug) and plays menu track', async () => {
+    const audio = new ProceduralAudio();
+    let resumeCalls = 0;
+    const fakeCtx = {
+      state: 'interrupted' as unknown as AudioContextState,
+      currentTime: 0,
+      sampleRate: 44100,
+      createBuffer: () => ({}),
+      createBufferSource: () => ({
+        buffer: null as unknown,
+        loop: false,
+        loopStart: 0,
+        loopEnd: 0,
+        connect: function () { return this; },
+        disconnect: () => {},
+        start: () => {},
+        stop: () => {},
+      }),
+      createGain: () => ({
+        gain: {
+          value: 1,
+          setValueAtTime: () => {},
+          linearRampToValueAtTime: () => {},
+          setTargetAtTime: () => {},
+          cancelScheduledValues: () => {},
+        },
+        connect: function () { return this; },
+        disconnect: () => {},
+      }),
+      resume: async () => {
+        resumeCalls++;
+        fakeCtx.state = 'running';
+      },
+    };
+    const intern = audio as unknown as {
+      ctx: typeof fakeCtx;
+      musicBus: { gain: { value: number; setTargetAtTime: () => void } };
+      sampleBuffers: Map<string, { duration: number }>;
+    };
+    intern.ctx = fakeCtx;
+    intern.musicBus = { gain: { value: 1, setTargetAtTime: () => {} } };
+    intern.sampleBuffers = new Map([[MUSIC_AUDIO_PATHS.menu, { duration: 60 }]]);
+
+    audio.setMusicState('menu');
+    expect(audio.getActiveTrackId()).toBeNull();
+
+    audio.unlock();
+    await Promise.resolve();
+
+    expect(resumeCalls).toBe(1);
+    expect(audio.isContextRunning()).toBe(true);
+    expect(audio.getActiveTrackId()).toBe('menu');
+  });
+
+  it('falls back to a looping inline silent WAV <audio> element on older iOS without audioSession', () => {
+    const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const origDocDesc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    let playCalls = 0;
+    const attrs = new Map<string, string>();
+    const fakeEl = {
+      loop: false,
+      preload: '',
+      muted: true,
+      volume: 0,
+      src: '',
+      playsInline: false,
+      setAttribute: (k: string, v: string) => { attrs.set(k, v); },
+      play: () => {
+        playCalls++;
+        return Promise.resolve();
+      },
+      pause: () => {},
+    };
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 15_7 like Mac OS X)', platform: 'iPhone' },
+    });
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        createElement: (tag: string) => {
+          if (tag === 'audio') return fakeEl;
+          throw new Error(`Unexpected tag: ${tag}`);
+        },
+      },
+    });
+    try {
+      const audio = new ProceduralAudio();
+      const intern = audio as unknown as {
+        ctx: {
+          state: string;
+          currentTime: number;
+          createBuffer: () => unknown;
+          createBufferSource: () => {
+            buffer: unknown;
+            connect: () => void;
+            start: () => void;
+          };
+          destination: unknown;
+          resume: () => Promise<void>;
+        };
+        musicBus: { gain: { value: number; setTargetAtTime: () => void } };
+      };
+      intern.ctx = {
+        state: 'running',
+        currentTime: 0,
+        createBuffer: () => ({}),
+        createBufferSource: () => ({ buffer: null, connect: () => {}, start: () => {} }),
+        destination: {},
+        resume: async () => {},
+      };
+      intern.musicBus = { gain: { value: 1, setTargetAtTime: () => {} } };
+
+      audio.unlock();
+      expect(fakeEl.loop).toBe(true);
+      expect(fakeEl.muted).toBe(false);
+      expect(fakeEl.playsInline).toBe(true);
+      expect(fakeEl.src.startsWith('data:audio/wav;base64,')).toBe(true);
+      expect(attrs.get('x-webkit-airplay')).toBe('deny');
+      expect(playCalls).toBe(1);
+    } finally {
+      if (origNavDesc) Object.defineProperty(globalThis, 'navigator', origNavDesc);
+      else delete (globalThis as { navigator?: unknown }).navigator;
+      if (origDocDesc) Object.defineProperty(globalThis, 'document', origDocDesc);
+      else delete (globalThis as { document?: unknown }).document;
+    }
+  });
 });
