@@ -319,6 +319,18 @@ export class BlockCharacterMesh {
   private meshyBones = new Map<string, THREE.Object3D>();
   private meshyRestQuats = new Map<string, THREE.Quaternion>();
   private meshyRestPositions = new Map<string, THREE.Vector3>();
+  private meshyRightHand: THREE.Object3D | null = null;
+  private meshyLeftHand: THREE.Object3D | null = null;
+  private tmpInvRoot = new THREE.Matrix4();
+  private tmpPalmR = new THREE.Vector3();
+  private tmpPalmL = new THREE.Vector3();
+  private tmpDir = new THREE.Vector3();
+  private tmpX = new THREE.Vector3();
+  private tmpY = new THREE.Vector3();
+  private tmpZ = new THREE.Vector3();
+  private tmpBasis = new THREE.Matrix4();
+  private tmpGripOffset = new THREE.Vector3();
+  private readonly worldUp = new THREE.Vector3(0, 1, 0);
 
   private mixer: THREE.AnimationMixer | null = null;
   private actions = new Map<string, THREE.AnimationAction>();
@@ -375,7 +387,6 @@ export class BlockCharacterMesh {
     this.root.add(charRoot);
     this.root.updateMatrixWorld(true);
 
-    let handBone: THREE.Object3D | null = null;
     const seenMats = new Set<THREE.MeshStandardMaterial>();
     charRoot.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -399,8 +410,11 @@ export class BlockCharacterMesh {
         this.meshyRestQuats.set(o.name, o.quaternion.clone());
         this.meshyRestPositions.set(o.name, o.position.clone());
       }
-      if (!handBone && /mixamorigRightHand$|hand[._-]?r$|right.*hand/i.test(o.name)) {
-        handBone = o;
+      if (!this.meshyRightHand && /mixamorigRightHand$|hand[._-]?r$|right.*hand/i.test(o.name)) {
+        this.meshyRightHand = o;
+      }
+      if (!this.meshyLeftHand && /mixamorigLeftHand$|hand[._-]?l$|left.*hand/i.test(o.name)) {
+        this.meshyLeftHand = o;
       }
     });
 
@@ -411,25 +425,70 @@ export class BlockCharacterMesh {
     }
     this.playLoopClip(1.0, 'idle');
 
+    // Attach weaponMount directly to root so exact dynamic two-hand alignment
+    // between mixamorigRightHand and mixamorigLeftHand stays distortion-free.
+    this.weaponMount.scale.set(1, 1, 1);
     this.weaponMount.add(this.weaponRecoilGroup);
-    if (handBone) {
-      const hb = handBone as THREE.Object3D;
-      const ws = new THREE.Vector3(1, 1, 1);
-      hb.getWorldScale(ws);
-      this.weaponMount.scale.set(
-        1 / Math.max(1e-4, ws.x),
-        1 / Math.max(1e-4, ws.y),
-        1 / Math.max(1e-4, ws.z),
-      );
-      // Place grip neatly in Mixamo right palm pointing along rifle aiming axis.
-      this.weaponMount.position.set(0.0, 7.0, 2.0);
-      this.weaponMount.rotation.set(Math.PI * 0.5, Math.PI, 0);
-      hb.add(this.weaponMount);
-    } else {
-      this.weaponMount.position.set(0.32, 1.18, -0.35);
-      this.root.add(this.weaponMount);
-    }
+    this.weaponMount.position.set(0.32, 1.18, -0.35);
+    this.root.add(this.weaponMount);
     this.buildAndMountWeapon(weaponId, brickBuilder);
+    this.alignMeshyWeaponToHands();
+  }
+
+  /**
+   * Aligns the equipped brick weapon directly between right and left Mixamo palms
+   * in root-local space so every firearm aims forward along the soldier's hands
+   * in showcase poses (JUGAR, EQUIPO) and in combat (idle, walk, run, crouch, shoot).
+   */
+  private alignMeshyWeaponToHands(): void {
+    if (!this.isMeshy || !this.meshyRightHand || !this.weaponMount.visible) return;
+    this.root.updateMatrixWorld(true);
+    this.tmpInvRoot.copy(this.root.matrixWorld).invert();
+
+    this.tmpPalmR
+      .set(0, 5.5, 0)
+      .applyMatrix4(this.meshyRightHand.matrixWorld)
+      .applyMatrix4(this.tmpInvRoot);
+
+    if (this.meshyLeftHand) {
+      this.tmpPalmL
+        .set(0, 5.5, 0)
+        .applyMatrix4(this.meshyLeftHand.matrixWorld)
+        .applyMatrix4(this.tmpInvRoot);
+
+      const bp = WEAPON_BLUEPRINTS[this.weaponId];
+      const ws = bp.worldScale;
+      const gripToForeY = (bp.handLeftLocal.y - bp.handRightLocal.y) * ws;
+
+      this.tmpDir.set(
+        this.tmpPalmL.x - this.tmpPalmR.x,
+        this.tmpPalmL.y - gripToForeY - this.tmpPalmR.y,
+        this.tmpPalmL.z - this.tmpPalmR.z,
+      );
+
+      if (this.tmpDir.lengthSq() > 1e-4) {
+        this.tmpDir.normalize();
+        this.tmpZ.copy(this.tmpDir).negate();
+        this.tmpX.crossVectors(this.worldUp, this.tmpZ);
+        if (this.tmpX.lengthSq() < 1e-4) {
+          this.tmpX.set(1, 0, 0);
+        } else {
+          this.tmpX.normalize();
+        }
+        this.tmpY.crossVectors(this.tmpZ, this.tmpX).normalize();
+        this.tmpBasis.makeBasis(this.tmpX, this.tmpY, this.tmpZ);
+        this.weaponMount.quaternion.setFromRotationMatrix(this.tmpBasis);
+
+        this.tmpGripOffset
+          .set(0, bp.handRightLocal.y * ws, bp.handRightLocal.z * ws)
+          .applyQuaternion(this.weaponMount.quaternion);
+        this.weaponMount.position.copy(this.tmpPalmR).sub(this.tmpGripOffset);
+        return;
+      }
+    }
+
+    this.weaponMount.position.copy(this.tmpPalmR);
+    this.weaponMount.quaternion.identity();
   }
 
   private buildSkeletalTrooper(
@@ -1023,15 +1082,14 @@ export class BlockCharacterMesh {
         const breath = Math.sin(this.idleTime * 1.8);
 
         if (this.weaponVisiblePref) {
-          // Selected center hero: in-place walk-with-rifle holding equipped primary weapon properly.
-          this.weaponMount.position.set(0.0, 7.0, 2.0);
-          this.weaponMount.rotation.set(Math.PI * 0.5, Math.PI, 0);
+          // Selected center hero: aiming rifle walk in-place with weapon aligned across both hands.
           this.weaponRecoilGroup.rotation.set(0, 0, 0);
           this.root.position.set(pos.x, pos.y, pos.z);
           this.root.rotation.order = 'YXZ';
           this.root.rotation.set(0, yaw + pEnv * 0.16, 0);
-          this.playLoopClip(0.95, 'walk_rifle', 'walk', 'idle');
+          this.playLoopClip(0.95, 'walk', 'walk_rifle', 'idle');
           this.mixer.update(dt);
+          this.alignMeshyWeaponToHands();
           return;
         }
 
@@ -1065,21 +1123,15 @@ export class BlockCharacterMesh {
         return;
       }
 
-      // Restore default hand orientation for lobby walk-with-rifle in-place showcase.
-      this.weaponMount.position.set(0.0, 7.0, 2.0);
-      this.weaponMount.rotation.set(Math.PI * 0.5, Math.PI, 0);
+      // Lobby aiming walk in-place with weapon aligned across both hands.
+      this.weaponRecoilGroup.rotation.set(0, 0, 0);
       this.root.position.set(pos.x, pos.y, pos.z);
       this.root.rotation.order = 'YXZ';
       this.root.rotation.set(0, yaw, 0);
-      this.playLoopClip(0.92, 'walk_rifle', 'walk', 'idle');
+      this.playLoopClip(0.90, 'walk', 'walk_rifle', 'idle');
       this.mixer.update(dt);
+      this.alignMeshyWeaponToHands();
       return;
-    }
-
-    // Restore default Meshy combat hand orientation if returning from team showcase.
-    if (this.isMeshy && this.showcasePose === 'combat') {
-      this.weaponMount.position.set(0.0, 7.0, 2.0);
-      this.weaponMount.rotation.set(Math.PI * 0.5, Math.PI, 0);
     }
 
     // Showcase poses (Menu JUGAR lobby & EQUIPO spotlight)
@@ -1254,6 +1306,9 @@ export class BlockCharacterMesh {
       }
 
       this.mixer.update(dt);
+      if (this.isMeshy) {
+        this.alignMeshyWeaponToHands();
+      }
     } else {
       if (this.isDead) {
         const eased = 1 - Math.pow(1 - this.deathProgress, 3);

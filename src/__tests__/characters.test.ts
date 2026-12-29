@@ -430,7 +430,8 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
 
     const mount = trooper.root.getObjectByName('trooper_weapon_mount');
     expect(mount).toBeDefined();
-    expect(mount!.scale.x).toBeGreaterThan(10); // Inverse of ~0.0182 root scale
+    expect(mount!.parent).toBe(trooper.root);
+    expect(mount!.scale.x).toBe(1); // Attached directly to root with dynamic two-hand alignment
 
     const pos = { x: 0, y: 0, z: 0 };
     trooper.updateVisual(0.02, pos, 0, 0, { grounded: true });
@@ -496,6 +497,60 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
     expect(trooper.getActiveClipName()).toBe('death');
     trooper.resetAlive();
     expect(trooper.getActiveClipName()).toBe('idle');
+
+    trooper.dispose();
+    palette.dispose();
+    geom.dispose();
+  });
+
+  it('aligns Meshy two-handed weapon forward from right hand toward left hand', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+
+    const scene = new THREE.Group();
+    // Simulate Mixamo soldier scaled into meters with hands in aiming rifle stance
+    scene.scale.setScalar(0.0182);
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(20, 100, 20),
+      new THREE.MeshStandardMaterial({ color: 0xffffff }),
+    );
+    const rHand = new THREE.Object3D();
+    rHand.name = 'mixamorigRightHand';
+    // Remember charRoot is rotated Y=PI, so local +Z maps to world -Z (forward)!
+    rHand.position.set(-8.2, 69.8, 1.6);
+    const lHand = new THREE.Object3D();
+    lHand.name = 'mixamorigLeftHand';
+    lHand.position.set(-3.3, 72.0, 19.2);
+    scene.add(mesh, rHand, lHand);
+
+    const idleClip = new THREE.AnimationClip('idle', 0.5, [
+      new THREE.NumberKeyframeTrack('mixamorigRightHand.position[y]', [0, 0.5], [69.8, 69.8]),
+    ]);
+    const walkClip = new THREE.AnimationClip('walk', 0.5, [
+      new THREE.NumberKeyframeTrack('mixamorigRightHand.position[y]', [0, 0.5], [69.8, 69.8]),
+    ]);
+    const assets = {
+      cloneMeshyCharacter: () => ({ scene, animations: [idleClip, walkClip] }),
+    } as unknown as AssetLibrary;
+
+    const trooper = new BlockCharacterMesh('red', 'brick8Rail', builder, palette, assets);
+    trooper.setShowcasePose('team');
+    trooper.setWeaponVisible(true);
+    trooper.updateVisual(0.016, { x: 0, y: 0, z: 0 }, 0, 0);
+
+    const mount = trooper.root.getObjectByName('trooper_weapon_mount')!;
+    expect(mount.parent).toBe(trooper.root);
+
+    const barrelDir = new THREE.Vector3(0, 0, -1).applyQuaternion(mount.quaternion).normalize();
+    const pR = new THREE.Vector3(); rHand.getWorldPosition(pR);
+    const pL = new THREE.Vector3(); lHand.getWorldPosition(pL);
+    const expectedDir = pL.clone().sub(pR).normalize();
+    expect(barrelDir.dot(expectedDir)).toBeGreaterThan(0.96);
+    expect(barrelDir.z).toBeLessThan(-0.8);
+
+    const muzzle = trooper.getMuzzleWorldPos();
+    expect(muzzle.z).toBeLessThan(pL.z);
 
     trooper.dispose();
     palette.dispose();
