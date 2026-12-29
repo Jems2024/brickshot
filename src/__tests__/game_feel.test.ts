@@ -625,6 +625,8 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
     expect(audio.isRainAmbienceActive()).toBe(true);
     expect(() => audio.setRainAmbience(false)).not.toThrow();
     expect(audio.isRainAmbienceActive()).toBe(false);
+    expect(() => audio.playTeamSwitch('red')).not.toThrow();
+    expect(() => audio.playTeamSwitch('blue')).not.toThrow();
 
     const engineSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/game/GameEngine.ts'), 'utf8');
     expect(engineSrc).toContain('this.audio.setRainAmbience(isNightRain);');

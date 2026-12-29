@@ -518,6 +518,49 @@ export class ProceduralAudio {
     osc.stop(t + 0.055);
   }
 
+  playTeamSwitch(team: 'red' | 'blue'): void {
+    if (!this.ctx || !this.masterGain || this.uiVolume <= 0.01) return;
+    const t = this.ctx.currentTime;
+    const gainScale = this.uiVolume;
+
+    // Subtle filtered swoosh for the 0.7s spotlight swap
+    if (this.noiseBuffer && typeof this.ctx.createBiquadFilter === 'function') {
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(team === 'red' ? 420 : 580, t);
+      bp.frequency.exponentialRampToValueAtTime(team === 'red' ? 1180 : 1620, t + 0.24);
+      bp.Q.value = 1.4;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.001, t);
+      ng.gain.linearRampToValueAtTime(0.09 * gainScale, t + 0.06);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      noise.connect(bp).connect(ng).connect(this.masterGain);
+      noise.start(t);
+      noise.stop(t + 0.3);
+    }
+
+    // Team-tuned harmonic 2-note confirmation chime
+    const f1 = team === 'red' ? 293.66 : 392.0; // D4 / G4
+    const f2 = team === 'red' ? 440.0 : 587.33; // A4 / D5
+    for (const [freq, delay, dur] of [
+      [f1, 0.0, 0.14],
+      [f2, 0.075, 0.22],
+    ] as const) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t + delay);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, t + delay);
+      g.gain.linearRampToValueAtTime(0.11 * gainScale, t + delay + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + delay + dur);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(t + delay);
+      osc.stop(t + delay + dur + 0.02);
+    }
+  }
+
   /**
    * Switches iOS Safari out of the default 'ambient' audio session (which is muted by
    * the hardware Silent Switch / Silent Mode on built-in speakers) into 'playback'.

@@ -356,8 +356,13 @@ export class GameEngine {
       onUserSettingsChange: (s: UserSettings) => this.applyUserSettings(s),
       onPageChange: (page) => {
         this.menuStage.setPage(page);
+        if (this.phase === 'menu' && this.mapPreviewId === null) {
+          this.scene.environmentIntensity = page === 'team' ? 0.14 : 0.62;
+        }
       },
       onTeamChange: (team) => {
+        this.audio.unlock();
+        this.audio.playTeamSwitch(team);
         this.config.playerTeam = team;
         this.menuStage.setSelectedTeam(team);
       },

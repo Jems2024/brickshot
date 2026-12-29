@@ -4,7 +4,7 @@ import { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import { getTargetPixelRatio } from '../core/RendererFactory.ts';
-import { MenuStage3D } from '../ui/MenuStage3D.ts';
+import { MenuStage3D, TEAM_SWAP_DURATION_SEC } from '../ui/MenuStage3D.ts';
 import {
   DEFAULT_USER_SETTINGS,
   loadUserSettings,
@@ -155,9 +155,35 @@ describe('4-Page Cyberpunk Menu Stage 3D, SettingsStore & Mobile Optimization', 
       expect(Number.isFinite(cam.position.z)).toBe(true);
     }
 
-    // Team turntable drag rotation.
+    // Team spotlight hero center & 0.7s arc swap verification.
     stage.setPage('team');
-    stage.setSelectedTeam('red');
+    stage.setSelectedTeam('blue', false);
+    stage.update(0.016, cam);
+    const blueState = stage.getTeamShowcaseState();
+    expect(TEAM_SWAP_DURATION_SEC).toBeCloseTo(0.7, 4);
+    expect(blueState.selectedTeam).toBe('blue');
+    expect(blueState.heroPos.x).toBeCloseTo(0, 2);
+    expect(blueState.backPos.z).toBeLessThan(-1.0);
+    expect(blueState.heroScale).toBeGreaterThan(blueState.backScale);
+    expect(blueState.heroDim).toBeCloseTo(0, 2);
+    expect(blueState.backDim).toBeGreaterThan(0.6);
+
+    // Trigger animated 0.7s swap to Red soldier
+    stage.setSelectedTeam('red', true);
+    stage.update(0.02, cam);
+    const midStart = stage.getTeamShowcaseState();
+    expect(midStart.selectedTeam).toBe('red');
+    expect(midStart.swapProgress).toBeGreaterThan(0);
+    expect(midStart.swapProgress).toBeLessThan(1);
+
+    // Advance past 0.7s (max clamp dt = 0.05 -> 16 steps = 0.8s)
+    for (let i = 0; i < 16; i++) stage.update(0.05, cam);
+    const redDone = stage.getTeamShowcaseState();
+    expect(redDone.swapProgress).toBe(1);
+    expect(redDone.heroPos.x).toBeCloseTo(0, 2);
+    expect(redDone.heroDim).toBeCloseTo(0, 2);
+    expect(redDone.backDim).toBeGreaterThan(0.6);
+
     const yaw0 = stage.getTeamRotation();
     stage.drag(50, 0);
     expect(stage.getTeamRotation()).toBeGreaterThan(yaw0);

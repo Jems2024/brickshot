@@ -8,6 +8,17 @@ import { BlockCharacterMesh } from '../entities/BlockCharacterMesh.ts';
 import { WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
 
 const STAGE_Y = 14.0;
+export const TEAM_SWAP_DURATION_SEC = 0.7;
+
+const TEAM_HERO_POS = { x: 0.0, y: 0.10, z: 0.55 };
+const TEAM_BACK_RED_POS = { x: -1.68, y: 0.04, z: -1.55 };
+const TEAM_BACK_BLUE_POS = { x: 1.68, y: 0.04, z: -1.55 };
+const TEAM_HERO_SCALE = 1.15;
+const TEAM_BACK_SCALE = 0.72;
+const TEAM_BACK_DIM = 0.76;
+
+const TEAM_RED_HEX = 0xff4e2a;
+const TEAM_BLUE_HEX = 0x00e8ff;
 
 interface CameraPreset {
   pos: THREE.Vector3;
@@ -22,9 +33,10 @@ const CAMERA_PRESETS: Record<MenuPageId, CameraPreset> = {
     fov: 46,
   },
   team: {
-    pos: new THREE.Vector3(0.0, STAGE_Y + 1.22, 4.35),
-    target: new THREE.Vector3(0.0, STAGE_Y + 0.88, 0.0),
-    fov: 44,
+    // Framed so helmet, boots and full glowing floor halo all sit cleanly above bottom cards.
+    pos: new THREE.Vector3(0.0, STAGE_Y + 1.28, 4.95),
+    target: new THREE.Vector3(0.0, STAGE_Y + 0.88, 0.20),
+    fov: 45,
   },
   arsenal: {
     pos: new THREE.Vector3(0.0, STAGE_Y + 1.18, 2.75),
@@ -37,6 +49,11 @@ const CAMERA_PRESETS: Record<MenuPageId, CameraPreset> = {
     fov: 52,
   },
 };
+
+function easeInOutCubic(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
 
 function createHoloRingTexture(
   rCol: number,
@@ -57,27 +74,23 @@ function createHoloRingTexture(
       let alpha = 0;
       let core = 0;
 
-      // Inner soft disk glow
       if (r < 0.9) {
-        alpha = Math.max(alpha, (1 - r / 0.9) * 0.14);
+        alpha = Math.max(alpha, (1 - r / 0.9) * 0.16);
       }
 
-      // Main outer bright ring
       const outer = Math.abs(r - 0.84);
       if (outer < 0.032) {
         const k = 1 - outer / 0.032;
         alpha = Math.max(alpha, k * 0.98);
-        core = Math.max(core, k * 0.7);
+        core = Math.max(core, k * 0.72);
       }
 
-      // Inner precision ring
       const inner = Math.abs(r - 0.69);
       if (inner < 0.016) {
         const k = 1 - inner / 0.016;
         alpha = Math.max(alpha, k * 0.72);
       }
 
-      // Radial tick marks between inner and outer rings
       if (r > 0.72 && r < 0.81) {
         const normAng = (angle + Math.PI) / (Math.PI * 2);
         const tick = Math.abs(((normAng * 48) % 1) - 0.5);
@@ -86,7 +99,6 @@ function createHoloRingTexture(
         }
       }
 
-      // Dual subtle rotating arc segments near 0.92
       const outerArc = Math.abs(r - 0.92);
       if (outerArc < 0.014 && (Math.abs(angle) < 1.1 || Math.abs(Math.abs(angle) - Math.PI) < 0.75)) {
         alpha = Math.max(alpha, 0.52);
@@ -117,7 +129,6 @@ function createHoloStudPadTexture(size = 256): THREE.DataTexture {
       const v = y / (size - 1);
       let alpha = 0;
 
-      // Glowing outer square frame
       const edge = Math.min(u, 1 - u, v, 1 - v);
       if (edge < 0.03) {
         alpha = Math.max(alpha, (1 - edge / 0.03) * 0.95);
@@ -125,7 +136,6 @@ function createHoloStudPadTexture(size = 256): THREE.DataTexture {
         alpha = Math.max(alpha, (1 - edge / 0.07) * 0.25);
       }
 
-      // 4x4 holographic stud circles
       const cellU = (u * 4) % 1 - 0.5;
       const cellV = (v * 4) % 1 - 0.5;
       const cr = Math.hypot(cellU, cellV);
@@ -133,7 +143,6 @@ function createHoloStudPadTexture(size = 256): THREE.DataTexture {
         alpha = Math.max(alpha, 0.72);
       }
 
-      // Subtle inner grid lines
       if (Math.abs(cellU) > 0.47 || Math.abs(cellV) > 0.47) {
         alpha = Math.max(alpha, 0.22);
       }
@@ -154,10 +163,65 @@ function createHoloStudPadTexture(size = 256): THREE.DataTexture {
   return tex;
 }
 
+function createSpotlightBeamTexture(size = 128): THREE.DataTexture {
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    // v = 1 at top narrow aperture, v = 0 at floor base
+    const v = y / (size - 1);
+    const verticalFade = Math.pow(v, 0.65) * Math.min(1, (1 - v) * 6.0 + 0.12);
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = 255;
+      data[idx + 3] = Math.round(Math.max(0, Math.min(1, verticalFade)) * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createSoftBlurDiscTexture(rCol: number, gCol: number, bCol: number, size = 128): THREE.DataTexture {
+  const data = new Uint8Array(size * size * 4);
+  const c = (size - 1) * 0.5;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = Math.hypot((x - c) / c, (y - c) / c);
+      const a = Math.max(0, 1 - Math.pow(Math.min(1, r), 1.65));
+      const idx = (y * size + x) * 4;
+      data[idx] = rCol;
+      data[idx + 1] = gCol;
+      data[idx + 2] = bCol;
+      data[idx + 3] = Math.round(a * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export interface TeamShowcaseState {
+  selectedTeam: TeamId;
+  swapProgress: number;
+  heroScale: number;
+  backScale: number;
+  heroDim: number;
+  backDim: number;
+  heroPos: { x: number; y: number; z: number };
+  backPos: { x: number; y: number; z: number };
+}
+
 /**
  * Single-context 3D live showcase rendered inside the main GameEngine scene
  * while `phase === 'menu'`. Positioned cleanly above the combat arena at y = 14
- * so the Golden Hour skyline frames the soldiers & 360° arsenal without clipping.
+ * so the skyline frames the lobby, dramatic spotlight team selection & 360° arsenal.
  */
 export class MenuStage3D {
   readonly root = new THREE.Group();
@@ -166,16 +230,25 @@ export class MenuStage3D {
   private teamGroup = new THREE.Group();
   private arsenalGroup = new THREE.Group();
 
+  private stageKeyLight: THREE.DirectionalLight;
+  private stageFillLight: THREE.DirectionalLight;
+
   private lobbySoldiers: Record<TeamId, BlockCharacterMesh>;
   private teamSoldiers: Record<TeamId, BlockCharacterMesh>;
-  private redRingMat: THREE.MeshBasicMaterial;
-  private blueRingMat: THREE.MeshBasicMaterial;
-  private redRimLight: THREE.PointLight | null = null;
-  private blueRimLight: THREE.PointLight | null = null;
   private lobbyPadMesh: THREE.Mesh;
-  private redRingMesh: THREE.Mesh;
-  private blueRingMesh: THREE.Mesh;
   private arsenalRingMesh: THREE.Mesh;
+
+  // Dramatic spotlight Team Selection stage nodes
+  private heroHaloMesh: THREE.Mesh;
+  private heroHaloMat: THREE.MeshBasicMaterial;
+  private backHaloMesh: THREE.Mesh;
+  private backHaloMat: THREE.MeshBasicMaterial;
+  private backBlurVeil: THREE.Mesh;
+  private teamSpotLight: THREE.SpotLight;
+  private teamBeamMat: THREE.MeshBasicMaterial;
+  private teamHeroRimLight: THREE.PointLight;
+  private swapFlashMesh: THREE.Mesh;
+  private swapFlashMat: THREE.MeshBasicMaterial;
 
   private weaponPivots = new Map<WeaponId, THREE.Group>();
   private arsenalStagePivot = new THREE.Group();
@@ -188,8 +261,19 @@ export class MenuStage3D {
   private palette: PlasticPalette;
 
   private teamYaw = 0;
-  private teamAutoSpin = true;
   private teamIdleTimer = 0;
+  private swapActive = false;
+  private swapProgress = 1;
+  private swapFromTeam: TeamId = 'red';
+  private swapToTeam: TeamId = 'blue';
+  private presentationTriggered = true;
+
+  private currentTeamColor = new THREE.Color(TEAM_BLUE_HEX);
+  private targetTeamColor = new THREE.Color(TEAM_BLUE_HEX);
+  private redColor = new THREE.Color(TEAM_RED_HEX);
+  private blueColor = new THREE.Color(TEAM_BLUE_HEX);
+  private whiteColor = new THREE.Color(0xffffff);
+  private spotColorScratch = new THREE.Color();
 
   private weaponYaw = 0.62;
   private weaponPitch = 0.08;
@@ -236,7 +320,6 @@ export class MenuStage3D {
     this.root.add(deck);
     this.ownedDisposables.push(deckGeom, deckMat);
 
-    // Real instanced studs across the reflective studio deck (lighter grid on mobile)
     const studGeom = geomFactory.getStudGeometry();
     const studCols = mobile ? 10 : 22;
     const studRows = mobile ? 6 : 14;
@@ -260,7 +343,6 @@ export class MenuStage3D {
     studInst.instanceMatrix.needsUpdate = true;
     this.root.add(studInst);
 
-    // Flanking architectural brick walls with subtle cyan & warm orange trim strips (Refs 3 & 4)
     const wallGeom = new THREE.BoxGeometry(1, 1, 1);
     const cyanStripMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
     const orangeStripMat = new THREE.MeshBasicMaterial({ color: 0xff6a00 });
@@ -286,33 +368,32 @@ export class MenuStage3D {
       this.root.add(m);
     };
 
-    // Left flank brick cover + warm orange strip
     addDecorBlock(-5.6, 0, -2.6, 2.4, 2.0, 1.2, darkWallMat);
     addDecorBlock(-4.8, 0, -1.7, 1.0, 0.9, 0.9, redAccentMat);
     addDecorBlock(-5.6, 1.15, -1.96, 2.0, 0.09, 0.06, orangeStripMat);
-    // Right flank brick cover + electric cyan strip
     addDecorBlock(5.6, 0, -2.6, 2.4, 2.0, 1.2, darkWallMat);
     addDecorBlock(4.8, 0, -1.7, 1.0, 0.9, 0.9, blueAccentMat);
     addDecorBlock(5.6, 1.15, -1.96, 2.0, 0.09, 0.06, cyanStripMat);
-    // Low rear studio parapet keeping skyline wide open
     addDecorBlock(0, 0, -5.6, 15.8, 0.48, 0.42, darkWallMat);
     addDecorBlock(0, 0.49, -5.42, 8.0, 0.05, 0.05, cyanStripMat);
 
-    // Subtle studio key & fill lights dedicated to the showcase
-    const stageKey = new THREE.DirectionalLight(0xffcb99, 1.55);
-    stageKey.position.set(4.5, 6.0, 5.5);
-    this.root.add(stageKey);
+    this.stageKeyLight = new THREE.DirectionalLight(0xffcb99, 1.55);
+    this.stageKeyLight.position.set(4.5, 6.0, 5.5);
+    this.root.add(this.stageKeyLight);
 
-    const stageCoolFill = new THREE.DirectionalLight(0x88b4e6, 0.9);
-    stageCoolFill.position.set(-4.5, 3.8, 4.0);
-    this.root.add(stageCoolFill);
+    this.stageFillLight = new THREE.DirectionalLight(0x88b4e6, 0.9);
+    this.stageFillLight.position.set(-4.5, 3.8, 4.0);
+    this.root.add(this.stageFillLight);
 
     // ==================== HOLOGRAPHIC TEXTURES ====================
     const texSize = mobile ? 128 : 256;
     const cyanRingTex = createHoloRingTexture(0, 232, 255, texSize);
-    const redRingTex = createHoloRingTexture(255, 92, 42, texSize);
+    const whiteRingTex = createHoloRingTexture(255, 255, 255, texSize);
     const padTex = createHoloStudPadTexture(texSize);
-    this.ownedDisposables.push(cyanRingTex, redRingTex, padTex);
+    const beamTex = createSpotlightBeamTexture(128);
+    const flashTex = createSoftBlurDiscTexture(255, 255, 255, 128);
+    const blurVeilTex = createSoftBlurDiscTexture(6, 10, 20, 128);
+    this.ownedDisposables.push(cyanRingTex, whiteRingTex, padTex, beamTex, flashTex, blurVeilTex);
 
     const padGeom = new THREE.PlaneGeometry(1.75, 1.75);
     const padMat = new THREE.MeshBasicMaterial({
@@ -324,22 +405,6 @@ export class MenuStage3D {
       side: THREE.DoubleSide,
     });
     const ringGeom = new THREE.PlaneGeometry(1.9, 1.9);
-    this.redRingMat = new THREE.MeshBasicMaterial({
-      map: redRingTex,
-      transparent: true,
-      opacity: 0.72,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.blueRingMat = new THREE.MeshBasicMaterial({
-      map: cyanRingTex,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
     const arsenalRingMat = new THREE.MeshBasicMaterial({
       map: cyanRingTex,
       transparent: true,
@@ -348,7 +413,7 @@ export class MenuStage3D {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    this.ownedDisposables.push(padGeom, padMat, ringGeom, this.redRingMat, this.blueRingMat, arsenalRingMat);
+    this.ownedDisposables.push(padGeom, padMat, ringGeom, arsenalRingMat);
 
     // ==================== PAGE 1: LOBBY SHOWCASE (JUGAR) ====================
     this.lobbyPadMesh = new THREE.Mesh(padGeom, padMat);
@@ -364,44 +429,127 @@ export class MenuStage3D {
     this.lobbyGroup.add(lobbyRed.root, lobbyBlue.root);
     this.root.add(this.lobbyGroup);
 
-    // ==================== PAGE 2: TEAM SELECTION (EQUIPO) ====================
-    const plinthGeom = new THREE.CylinderGeometry(0.86, 0.94, 0.1, mobile ? 18 : 32);
+    // ==================== PAGE 2: DRAMATIC SPOTLIGHT TEAM SELECTION (EQUIPO) ====================
+    const plinthGeom = new THREE.CylinderGeometry(0.92, 1.04, 0.1, mobile ? 20 : 36);
     const plinthMat = new THREE.MeshStandardMaterial({
-      color: 0x1a202c,
-      roughness: 0.28,
-      metalness: 0.62,
+      color: 0x131823,
+      roughness: 0.24,
+      metalness: 0.68,
     });
     this.ownedDisposables.push(plinthGeom, plinthMat);
 
-    const redPlinth = new THREE.Mesh(plinthGeom, plinthMat);
-    redPlinth.position.set(-1.26, 0.05, 0.0);
-    const bluePlinth = new THREE.Mesh(plinthGeom, plinthMat);
-    bluePlinth.position.set(1.26, 0.05, 0.0);
-    this.teamGroup.add(redPlinth, bluePlinth);
+    // Dark theatre backdrop shroud keeping everything outside the spotlight much darker
+    const shroudGeom = new THREE.PlaneGeometry(24, 12);
+    const shroudMat = new THREE.MeshBasicMaterial({
+      color: 0x04070e,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    });
+    const shroud = new THREE.Mesh(shroudGeom, shroudMat);
+    shroud.position.set(0, 3.2, -3.4);
+    this.teamGroup.add(shroud);
+    this.ownedDisposables.push(shroudGeom, shroudMat);
 
-    this.redRingMesh = new THREE.Mesh(ringGeom, this.redRingMat);
-    this.redRingMesh.rotation.x = -Math.PI * 0.5;
-    this.redRingMesh.position.set(-1.26, 0.108, 0.0);
-    this.blueRingMesh = new THREE.Mesh(ringGeom, this.blueRingMat);
-    this.blueRingMesh.rotation.x = -Math.PI * 0.5;
-    this.blueRingMesh.position.set(1.26, 0.108, 0.0);
-    this.teamGroup.add(this.redRingMesh, this.blueRingMesh);
+    // Hero centered pedestal
+    const heroPlinth = new THREE.Mesh(plinthGeom, plinthMat);
+    heroPlinth.position.set(TEAM_HERO_POS.x, 0.05, TEAM_HERO_POS.z);
+    this.teamGroup.add(heroPlinth);
 
-    const teamRed = new BlockCharacterMesh('red', this.primaryWeaponId, brickBuilder, palette, undefined, false, true);
+    // Tintable hero floor halo + subtle dimmed rear halo
+    this.heroHaloMat = new THREE.MeshBasicMaterial({
+      map: whiteRingTex,
+      color: TEAM_BLUE_HEX,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.heroHaloMesh = new THREE.Mesh(ringGeom, this.heroHaloMat);
+    this.heroHaloMesh.rotation.x = -Math.PI * 0.5;
+    this.heroHaloMesh.position.set(TEAM_HERO_POS.x, 0.112, TEAM_HERO_POS.z);
+    this.heroHaloMesh.scale.setScalar(1.18);
+    this.teamGroup.add(this.heroHaloMesh);
+
+    this.backHaloMat = new THREE.MeshBasicMaterial({
+      map: whiteRingTex,
+      color: TEAM_RED_HEX,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.backHaloMesh = new THREE.Mesh(ringGeom, this.backHaloMat);
+    this.backHaloMesh.rotation.x = -Math.PI * 0.5;
+    this.backHaloMesh.position.set(TEAM_BACK_RED_POS.x, 0.055, TEAM_BACK_RED_POS.z);
+    this.backHaloMesh.scale.setScalar(0.68);
+    this.teamGroup.add(this.backHaloMesh);
+
+    // Subtle swap pulse flash ring centered under the spotlight
+    const flashGeom = new THREE.PlaneGeometry(2.6, 2.6);
+    this.swapFlashMat = new THREE.MeshBasicMaterial({
+      map: flashTex,
+      color: TEAM_BLUE_HEX,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.swapFlashMesh = new THREE.Mesh(flashGeom, this.swapFlashMat);
+    this.swapFlashMesh.rotation.x = -Math.PI * 0.5;
+    this.swapFlashMesh.position.set(TEAM_HERO_POS.x, 0.13, TEAM_HERO_POS.z);
+    this.teamGroup.add(this.swapFlashMesh);
+    this.ownedDisposables.push(this.heroHaloMat, this.backHaloMat, flashGeom, this.swapFlashMat);
+
+    // Overhead hero spotlight + volumetric beam cone
+    this.teamSpotLight = new THREE.SpotLight(0xdff8ff, 26, 11, 0.46, 0.72, 1.3);
+    this.teamSpotLight.position.set(0, 4.35, TEAM_HERO_POS.z + 0.35);
+    this.teamSpotLight.target.position.set(TEAM_HERO_POS.x, 0.95, TEAM_HERO_POS.z);
+    this.teamGroup.add(this.teamSpotLight, this.teamSpotLight.target);
+
+    const beamGeom = new THREE.CylinderGeometry(0.28, 1.48, 4.25, 28, 1, true);
+    this.teamBeamMat = new THREE.MeshBasicMaterial({
+      map: beamTex,
+      color: TEAM_BLUE_HEX,
+      transparent: true,
+      opacity: 0.20,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const beamMesh = new THREE.Mesh(beamGeom, this.teamBeamMat);
+    beamMesh.position.set(TEAM_HERO_POS.x, 2.22, TEAM_HERO_POS.z);
+    this.teamGroup.add(beamMesh);
+    this.ownedDisposables.push(beamGeom, this.teamBeamMat);
+
+    // Team-colored backlight / rim light (enabled on desktop & mobile — single light!)
+    this.teamHeroRimLight = new THREE.PointLight(TEAM_BLUE_HEX, 13.0, 5.8);
+    this.teamHeroRimLight.position.set(TEAM_HERO_POS.x, 1.85, TEAM_HERO_POS.z - 1.25);
+    this.teamGroup.add(this.teamHeroRimLight);
+
+    // Soft depth-blur haze veil hovering just in front of the unselected rear soldier
+    const veilGeom = new THREE.PlaneGeometry(2.0, 2.5);
+    const veilMat = new THREE.MeshBasicMaterial({
+      map: blurVeilTex,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+    });
+    this.backBlurVeil = new THREE.Mesh(veilGeom, veilMat);
+    this.backBlurVeil.position.set(TEAM_BACK_RED_POS.x, 0.95, TEAM_BACK_RED_POS.z + 0.58);
+    this.teamGroup.add(this.backBlurVeil);
+    this.ownedDisposables.push(veilGeom, veilMat);
+
+    // Independent material instances (sharedArmor = false) so dimming never affects lobby or combat!
+    const teamRed = new BlockCharacterMesh('red', this.primaryWeaponId, brickBuilder, palette, undefined, false, false);
     teamRed.setShowcasePose('team');
-    const teamBlue = new BlockCharacterMesh('blue', this.primaryWeaponId, brickBuilder, palette, undefined, false, true);
+    const teamBlue = new BlockCharacterMesh('blue', this.primaryWeaponId, brickBuilder, palette, undefined, false, false);
     teamBlue.setShowcasePose('team');
     this.teamSoldiers = { red: teamRed, blue: teamBlue };
     this.teamGroup.add(teamRed.root, teamBlue.root);
-
-    // Rim lights for Red (orange-red) & Blue (electric cyan) — desktop only to save mobile fragment cost.
-    if (!mobile) {
-      this.redRimLight = new THREE.PointLight(0xff6422, 5.5, 6.0);
-      this.redRimLight.position.set(-2.25, 1.85, -1.15);
-      this.blueRimLight = new THREE.PointLight(0x00e5ff, 5.5, 6.0);
-      this.blueRimLight.position.set(2.25, 1.85, -1.15);
-      this.teamGroup.add(this.redRimLight, this.blueRimLight);
-    }
     this.root.add(this.teamGroup);
 
     // ==================== PAGE 3: ARSENAL 360° WORKBENCH ====================
@@ -420,11 +568,11 @@ export class MenuStage3D {
     this.arsenalStagePivot.position.set(0, 0.96, 0);
     this.arsenalGroup.add(this.arsenalStagePivot);
 
-    // Lazy-build weapon preview models on demand (keeps startup instant on phones!).
     this.ensureWeaponPreview(this.previewWeaponId);
     this.root.add(this.arsenalGroup);
 
     this.applyVisibility();
+    this.syncTeamStageTransforms(1);
   }
 
   private ensureWeaponPreview(id: WeaponId): THREE.Group {
@@ -462,13 +610,17 @@ export class MenuStage3D {
     this.teamGroup.visible = this.page === 'team';
     this.arsenalGroup.visible = this.page === 'arsenal';
 
+    // Darken global stage lights dramatically on Team Selection so the spotlight dominates.
+    if (this.page === 'team') {
+      this.stageKeyLight.intensity = 0.22;
+      this.stageFillLight.intensity = 0.14;
+    } else {
+      this.stageKeyLight.intensity = 1.55;
+      this.stageFillLight.intensity = 0.90;
+    }
+
     this.lobbySoldiers.red.root.visible = this.selectedTeam === 'red';
     this.lobbySoldiers.blue.root.visible = this.selectedTeam === 'blue';
-
-    this.redRingMat.opacity = this.selectedTeam === 'red' ? 0.98 : 0.45;
-    this.blueRingMat.opacity = this.selectedTeam === 'blue' ? 0.98 : 0.45;
-    if (this.redRimLight) this.redRimLight.intensity = this.selectedTeam === 'red' ? 7.2 : 4.2;
-    if (this.blueRimLight) this.blueRimLight.intensity = this.selectedTeam === 'blue' ? 7.2 : 4.2;
 
     if (this.page === 'arsenal') {
       this.ensureWeaponPreview(this.previewWeaponId);
@@ -476,6 +628,81 @@ export class MenuStage3D {
     for (const [id, pivot] of this.weaponPivots.entries()) {
       pivot.visible = id === this.previewWeaponId;
     }
+  }
+
+  private getBackPos(team: TeamId): { x: number; y: number; z: number } {
+    return team === 'red' ? TEAM_BACK_RED_POS : TEAM_BACK_BLUE_POS;
+  }
+
+  private syncTeamStageTransforms(progress: number): void {
+    const e = easeInOutCubic(progress);
+    const arcSin = Math.sin(e * Math.PI);
+
+    const heroTeam = this.selectedTeam;
+    const backTeam: TeamId = heroTeam === 'red' ? 'blue' : 'red';
+    const heroSoldier = this.teamSoldiers[heroTeam];
+    const backSoldier = this.teamSoldiers[backTeam];
+
+    if (this.swapActive && progress < 1) {
+      const fromBack = this.getBackPos(this.swapToTeam);
+      const toBack = this.getBackPos(this.swapFromTeam);
+
+      const heroArcX = arcSin * (this.swapToTeam === 'red' ? -0.72 : 0.72);
+      const heroArcZ = arcSin * 0.48;
+      const hx = THREE.MathUtils.lerp(fromBack.x, TEAM_HERO_POS.x, e) + heroArcX;
+      const hy = THREE.MathUtils.lerp(fromBack.y, TEAM_HERO_POS.y, e);
+      const hz = THREE.MathUtils.lerp(fromBack.z, TEAM_HERO_POS.z, e) + heroArcZ;
+      const hScale = THREE.MathUtils.lerp(TEAM_BACK_SCALE, TEAM_HERO_SCALE, e);
+      const hDim = THREE.MathUtils.lerp(TEAM_BACK_DIM, 0, e);
+
+      const backArcX = arcSin * (this.swapFromTeam === 'red' ? -0.35 : 0.35);
+      const backArcZ = -arcSin * 0.35;
+      const bx = THREE.MathUtils.lerp(TEAM_HERO_POS.x, toBack.x, e) + backArcX;
+      const by = THREE.MathUtils.lerp(TEAM_HERO_POS.y, toBack.y, e);
+      const bz = THREE.MathUtils.lerp(TEAM_HERO_POS.z, toBack.z, e) + backArcZ;
+      const bScale = THREE.MathUtils.lerp(TEAM_HERO_SCALE, TEAM_BACK_SCALE, e);
+      const bDim = THREE.MathUtils.lerp(0, TEAM_BACK_DIM, e);
+
+      heroSoldier.root.position.set(hx, hy, hz);
+      heroSoldier.root.scale.setScalar(hScale);
+      heroSoldier.setStageDim(hDim);
+
+      backSoldier.root.position.set(bx, by, bz);
+      backSoldier.root.scale.setScalar(bScale);
+      backSoldier.setStageDim(bDim);
+
+      this.backHaloMesh.position.set(bx, 0.055, bz);
+      this.backBlurVeil.position.set(bx, 0.95, bz + 0.58);
+    } else {
+      const bSlot = this.getBackPos(backTeam);
+      heroSoldier.root.position.set(TEAM_HERO_POS.x, TEAM_HERO_POS.y, TEAM_HERO_POS.z);
+      heroSoldier.root.scale.setScalar(TEAM_HERO_SCALE);
+      heroSoldier.setStageDim(0);
+
+      backSoldier.root.position.set(bSlot.x, bSlot.y, bSlot.z);
+      backSoldier.root.scale.setScalar(TEAM_BACK_SCALE);
+      backSoldier.setStageDim(TEAM_BACK_DIM);
+
+      this.backHaloMesh.position.set(bSlot.x, 0.055, bSlot.z);
+      this.backBlurVeil.position.set(bSlot.x, 0.95, bSlot.z + 0.58);
+    }
+  }
+
+  getTeamShowcaseState(): TeamShowcaseState {
+    const heroTeam = this.selectedTeam;
+    const backTeam: TeamId = heroTeam === 'red' ? 'blue' : 'red';
+    const hero = this.teamSoldiers[heroTeam];
+    const back = this.teamSoldiers[backTeam];
+    return {
+      selectedTeam: heroTeam,
+      swapProgress: this.swapProgress,
+      heroScale: hero.root.scale.x,
+      backScale: back.root.scale.x,
+      heroDim: hero.getStageDim(),
+      backDim: back.getStageDim(),
+      heroPos: { x: hero.root.position.x, y: hero.root.position.y, z: hero.root.position.z },
+      backPos: { x: back.root.position.x, y: back.root.position.y, z: back.root.position.z },
+    };
   }
 
   applyAssets(assets: AssetLibrary): void {
@@ -508,7 +735,7 @@ export class MenuStage3D {
         this.palette,
         assets,
         false,
-        true,
+        false,
       );
       nextTeam.setShowcasePose('team');
       this.teamSoldiers[team] = nextTeam;
@@ -516,6 +743,10 @@ export class MenuStage3D {
     }
 
     this.applyVisibility();
+    this.syncTeamStageTransforms(this.swapProgress);
+    if (this.page === 'team') {
+      this.teamSoldiers[this.selectedTeam].triggerPresentationPose();
+    }
   }
 
   setVisible(visible: boolean): void {
@@ -523,16 +754,47 @@ export class MenuStage3D {
   }
 
   setPage(page: MenuPageId): void {
+    const enteringTeam = page === 'team' && this.page !== 'team';
     this.page = page;
     this.applyVisibility();
+    if (enteringTeam) {
+      this.teamYaw = 0;
+      this.swapActive = false;
+      this.swapProgress = 1;
+      this.presentationTriggered = true;
+      this.currentTeamColor.copy(this.selectedTeam === 'red' ? this.redColor : this.blueColor);
+      this.targetTeamColor.copy(this.currentTeamColor);
+      this.syncTeamStageTransforms(1);
+      this.teamSoldiers[this.selectedTeam].triggerPresentationPose();
+    }
   }
 
   getPage(): MenuPageId {
     return this.page;
   }
 
-  setSelectedTeam(team: TeamId): void {
+  setSelectedTeam(team: TeamId, animate = true): void {
+    if (team === this.selectedTeam) return;
+    const prev = this.selectedTeam;
     this.selectedTeam = team;
+    this.targetTeamColor.copy(team === 'red' ? this.redColor : this.blueColor);
+
+    if (this.page === 'team' && animate) {
+      this.swapFromTeam = prev;
+      this.swapToTeam = team;
+      this.swapProgress = 0;
+      this.swapActive = true;
+      this.presentationTriggered = false;
+      this.teamYaw = 0;
+      this.teamIdleTimer = 0;
+      this.syncTeamStageTransforms(0);
+    } else {
+      this.swapActive = false;
+      this.swapProgress = 1;
+      this.presentationTriggered = true;
+      this.currentTeamColor.copy(this.targetTeamColor);
+      this.syncTeamStageTransforms(1);
+    }
     this.applyVisibility();
   }
 
@@ -565,8 +827,7 @@ export class MenuStage3D {
   drag(dx: number, dy: number): void {
     if (this.page === 'team') {
       this.teamYaw += dx * 0.011;
-      this.teamAutoSpin = false;
-      this.teamIdleTimer = 2.5;
+      this.teamIdleTimer = 2.6;
     } else if (this.page === 'arsenal') {
       this.weaponYaw += dx * 0.012;
       this.weaponPitch = THREE.MathUtils.clamp(this.weaponPitch + dy * 0.008, -0.65, 0.65);
@@ -576,7 +837,6 @@ export class MenuStage3D {
 
   rotateTeam(deltaYaw: number): void {
     this.teamYaw += deltaYaw;
-    this.teamAutoSpin = false;
     this.teamIdleTimer = 2.2;
   }
 
@@ -600,7 +860,6 @@ export class MenuStage3D {
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
     this.animTime += dt;
 
-    // Smooth camera preset transition
     const preset = CAMERA_PRESETS[this.page];
     const camLerp = 1 - Math.exp(-dt * 7.5);
     this.camPos.lerp(preset.pos, camLerp);
@@ -625,19 +884,73 @@ export class MenuStage3D {
       );
       this.lobbyPadMesh.rotation.z = this.animTime * 0.14;
     } else if (this.page === 'team') {
+      // Advance 0.7s swap animation
+      if (this.swapActive) {
+        this.swapProgress = Math.min(1, this.swapProgress + dt / TEAM_SWAP_DURATION_SEC);
+        if (!this.presentationTriggered && this.swapProgress >= 0.72) {
+          this.presentationTriggered = true;
+          this.teamSoldiers[this.selectedTeam].triggerPresentationPose();
+        }
+        if (this.swapProgress >= 1) {
+          this.swapActive = false;
+        }
+      }
+
+      // Gently recenter hero facing forward when idle (no awkward endless back-turn!)
       if (this.teamIdleTimer > 0) {
         this.teamIdleTimer = Math.max(0, this.teamIdleTimer - dt);
-        if (this.teamIdleTimer === 0) this.teamAutoSpin = true;
+      } else if (Math.abs(this.teamYaw) > 0.002) {
+        this.teamYaw *= Math.exp(-dt * 2.2);
       }
-      if (this.teamAutoSpin) {
-        this.teamYaw += dt * 0.42;
-      }
-      const redFacing = this.teamSoldiers.red.isUsingMeshyRig() ? Math.PI : 0;
-      const blueFacing = this.teamSoldiers.blue.isUsingMeshyRig() ? Math.PI : 0;
-      this.teamSoldiers.red.updateVisual(dt, { x: -1.26, y: 0.1, z: 0.0 }, redFacing + 0.22 + this.teamYaw, 0);
-      this.teamSoldiers.blue.updateVisual(dt, { x: 1.26, y: 0.1, z: 0.0 }, blueFacing - 0.22 + this.teamYaw, 0);
-      this.redRingMesh.rotation.z = this.animTime * 0.35;
-      this.blueRingMesh.rotation.z = -this.animTime * 0.35;
+
+      this.syncTeamStageTransforms(this.swapProgress);
+
+      const heroTeam = this.selectedTeam;
+      const backTeam: TeamId = heroTeam === 'red' ? 'blue' : 'red';
+      const heroSoldier = this.teamSoldiers[heroTeam];
+      const backSoldier = this.teamSoldiers[backTeam];
+
+      const e = easeInOutCubic(this.swapProgress);
+      const swapTurn = this.swapActive ? (1 - e) * (heroTeam === 'red' ? 0.55 : -0.55) : 0;
+      const heroBaseYaw = heroSoldier.isUsingMeshyRig() ? Math.PI : 0;
+      const backBaseYaw = backSoldier.isUsingMeshyRig() ? Math.PI : 0;
+      const backFaceAngle = backTeam === 'red' ? 0.34 : -0.34;
+
+      heroSoldier.updateVisual(
+        dt,
+        { x: heroSoldier.root.position.x, y: heroSoldier.root.position.y, z: heroSoldier.root.position.z },
+        heroBaseYaw + this.teamYaw + swapTurn + Math.sin(this.animTime * 0.55) * 0.04,
+        0,
+      );
+      backSoldier.updateVisual(
+        dt,
+        { x: backSoldier.root.position.x, y: backSoldier.root.position.y, z: backSoldier.root.position.z },
+        backBaseYaw + backFaceAngle,
+        0,
+      );
+
+      // Smooth team color transition across spotlight, beam, rim backlight & floor halos
+      const colorRate = 1 - Math.exp(-dt * 9.0);
+      this.currentTeamColor.lerp(this.targetTeamColor, colorRate);
+      const backTargetCol = heroTeam === 'red' ? this.blueColor : this.redColor;
+
+      this.heroHaloMat.color.copy(this.currentTeamColor);
+      this.backHaloMat.color.copy(backTargetCol);
+      this.teamBeamMat.color.copy(this.currentTeamColor);
+      this.teamHeroRimLight.color.copy(this.currentTeamColor);
+      this.spotColorScratch.copy(this.whiteColor).lerp(this.currentTeamColor, 0.28);
+      this.teamSpotLight.color.copy(this.spotColorScratch);
+
+      const flashEnv = this.swapActive ? Math.pow(Math.sin(this.swapProgress * Math.PI), 1.5) : 0;
+      this.teamSpotLight.intensity = 26 + flashEnv * 12;
+      this.teamBeamMat.opacity = 0.19 + flashEnv * 0.12;
+      this.teamHeroRimLight.intensity = 13 + flashEnv * 6;
+      this.swapFlashMat.color.copy(this.currentTeamColor);
+      this.swapFlashMat.opacity = flashEnv * 0.58;
+      this.swapFlashMesh.scale.setScalar(0.8 + this.swapProgress * 0.95);
+
+      this.heroHaloMesh.rotation.z = this.animTime * 0.32;
+      this.backHaloMesh.rotation.z = -this.animTime * 0.16;
     } else if (this.page === 'arsenal') {
       if (this.weaponIdleTimer > 0) {
         this.weaponIdleTimer = Math.max(0, this.weaponIdleTimer - dt);

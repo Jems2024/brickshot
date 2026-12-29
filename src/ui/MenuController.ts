@@ -205,9 +205,15 @@ export class MenuController {
     }
     if (this.page === 'team') {
       if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
-        this.cbs.onStageRotateKey?.(-0.18);
+        if (this.config.playerTeam !== 'red') {
+          this.selectTeam('red');
+          this.syncTeamCardsUi();
+        }
       } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
-        this.cbs.onStageRotateKey?.(0.18);
+        if (this.config.playerTeam !== 'blue') {
+          this.selectTeam('blue');
+          this.syncTeamCardsUi();
+        }
       }
     }
   };
@@ -596,33 +602,55 @@ export class MenuController {
     return `
       <main class="cm-page cm-page-team">
         <div class="cm-stage-title">SELECCIÓN DE EQUIPO</div>
-        <div class="cm-stage-drag" id="cm-stage-drag" title="Arrastra para rotar"></div>
+        <div class="cm-stage-drag" id="cm-stage-drag" title="Arrastra para rotar o toca el otro equipo"></div>
 
         <div class="cm-team-cards">
-          <div class="cm-team-card team-red ${isRed ? 'selected' : ''}">
-            <div class="cm-team-name">EQUIPO ROJO</div>
-            <div class="cm-team-sub">SOLDADO TÁCTICO DE ASALTO</div>
-            <button type="button" class="cm-team-btn ${isRed ? 'equipped' : ''}" data-select-team="red">
-              ${isRed ? '✓ EQUIPADO' : 'SELECCIONAR'}
-            </button>
-          </div>
+          <button type="button" class="cm-team-card team-red ${isRed ? 'selected' : ''}" data-select-team="red" aria-pressed="${isRed}">
+            <div class="cm-team-card-row">
+              <span class="cm-team-dot"></span>
+              <span class="cm-team-name">EQUIPO ROJO</span>
+            </div>
+            <div class="cm-team-sub">ASALTO TÁCTICO</div>
+            <span class="cm-team-btn ${isRed ? 'equipped' : ''}">
+              ${isRed ? '✓ EQUIPADO' : 'ELEGIR'}
+            </span>
+          </button>
 
-          <div class="cm-team-card team-blue ${!isRed ? 'selected' : ''}">
-            <div class="cm-team-name">EQUIPO AZUL</div>
-            <div class="cm-team-sub">SOLDADO TÁCTICO DE ASALTO</div>
-            <button type="button" class="cm-team-btn ${!isRed ? 'equipped' : ''}" data-select-team="blue">
-              ${!isRed ? '✓ EQUIPADO' : 'SELECCIONAR'}
-            </button>
-          </div>
+          <button type="button" class="cm-team-card team-blue ${!isRed ? 'selected' : ''}" data-select-team="blue" aria-pressed="${!isRed}">
+            <div class="cm-team-card-row">
+              <span class="cm-team-dot"></span>
+              <span class="cm-team-name">EQUIPO AZUL</span>
+            </div>
+            <div class="cm-team-sub">ASALTO TÁCTICO</div>
+            <span class="cm-team-btn ${!isRed ? 'equipped' : ''}">
+              ${!isRed ? '✓ EQUIPADO' : 'ELEGIR'}
+            </span>
+          </button>
         </div>
 
         <footer class="cm-stage-footer">
           <button type="button" class="cm-footer-key" data-nav="play"><kbd>ESC</kbd> VOLVER</button>
-          <span class="cm-rotate-hint">◀ <kbd>A</kbd> / <kbd>D</kbd> · ROTAR ▶</span>
+          <span class="cm-rotate-hint"><kbd>A</kbd> / <kbd>D</kbd> · TOCAR O ARRASTRAR</span>
           <span class="cm-footer-spacer"></span>
         </footer>
       </main>
     `;
+  }
+
+  private syncTeamCardsUi(): void {
+    const isRed = this.config.playerTeam === 'red';
+    this.root.querySelectorAll('[data-select-team]').forEach((el) => {
+      const btn = el as HTMLElement;
+      const team = btn.dataset.selectTeam as TeamId;
+      const selected = team === (isRed ? 'red' : 'blue');
+      btn.classList.toggle('selected', selected);
+      btn.setAttribute('aria-pressed', String(selected));
+      const pill = btn.querySelector('.cm-team-btn');
+      if (pill) {
+        pill.classList.toggle('equipped', selected);
+        pill.textContent = selected ? '✓ EQUIPADO' : 'ELEGIR';
+      }
+    });
   }
 
   private renderSegmentedBar(pct: number): string {
@@ -874,12 +902,14 @@ export class MenuController {
     if (!dragZone) return;
 
     let dragging = false;
+    let movedDist = 0;
     let lastX = 0;
     let lastY = 0;
 
     dragZone.addEventListener('pointerdown', (e) => {
       if (e.target !== dragZone) return;
       dragging = true;
+      movedDist = 0;
       lastX = e.clientX;
       lastY = e.clientY;
       dragZone.setPointerCapture(e.pointerId);
@@ -888,11 +918,23 @@ export class MenuController {
       if (!dragging) return;
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
+      movedDist += Math.hypot(dx, dy);
       lastX = e.clientX;
       lastY = e.clientY;
       this.cbs.onStageDrag?.(dx, dy);
     });
-    const end = (): void => { dragging = false; };
+    const end = (e: PointerEvent): void => {
+      if (dragging && this.page === 'team' && movedDist < 8) {
+        const rect = dragZone.getBoundingClientRect();
+        const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+        const tappedSide: TeamId | null = relX < 0.38 ? 'red' : relX > 0.62 ? 'blue' : null;
+        if (tappedSide && tappedSide !== this.config.playerTeam) {
+          this.selectTeam(tappedSide);
+          this.syncTeamCardsUi();
+        }
+      }
+      dragging = false;
+    };
     dragZone.addEventListener('pointerup', end);
     dragZone.addEventListener('pointercancel', end);
     dragZone.addEventListener(
@@ -1182,9 +1224,13 @@ export class MenuController {
       this.bindStageDragEvents();
       this.root.querySelectorAll('[data-select-team]').forEach((el) => {
         el.addEventListener('click', () => {
-          this.cbs.onUiClick?.(true);
-          this.selectTeam((el as HTMLElement).dataset.selectTeam as TeamId);
-          this.showStartMenu();
+          const nextTeam = (el as HTMLElement).dataset.selectTeam as TeamId;
+          if (nextTeam !== this.config.playerTeam) {
+            this.selectTeam(nextTeam);
+            this.syncTeamCardsUi();
+          } else {
+            this.cbs.onUiClick?.(true);
+          }
         });
       });
     } else if (this.page === 'arsenal') {

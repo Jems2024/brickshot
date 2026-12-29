@@ -305,9 +305,18 @@ export class BlockCharacterMesh {
   private studCount = 0;
 
   private flashMaterials: FlashableMaterial[] = [];
+  private baseColors = new Map<THREE.MeshStandardMaterial, THREE.Color>();
   private ownedMaterials: THREE.Material[] = [];
   private visorMat: THREE.MeshStandardMaterial;
   private sharedArmor = false;
+  private stageDim = 0;
+  private presentationTimer = 0;
+  private readonly presentationDuration = 0.95;
+  private tmpEuler = new THREE.Euler();
+  private tmpQuat = new THREE.Quaternion();
+  private meshyBones = new Map<string, THREE.Object3D>();
+  private meshyRestQuats = new Map<string, THREE.Quaternion>();
+  private meshyRestPositions = new Map<string, THREE.Vector3>();
 
   private mixer: THREE.AnimationMixer | null = null;
   private actions = new Map<string, THREE.AnimationAction>();
@@ -380,7 +389,13 @@ export class BlockCharacterMesh {
             baseEmissiveHex: mat.emissive ? mat.emissive.getHex() : 0x000000,
             baseEmissiveIntensity: mat.emissiveIntensity ?? 0,
           });
+          this.baseColors.set(mat, mat.color.clone());
         }
+      }
+      if (o.name && o.name.startsWith('mixamorig')) {
+        this.meshyBones.set(o.name, o);
+        this.meshyRestQuats.set(o.name, o.quaternion.clone());
+        this.meshyRestPositions.set(o.name, o.position.clone());
       }
       if (!handBone && /mixamorigRightHand$|hand[._-]?r$|right.*hand/i.test(o.name)) {
         handBone = o;
@@ -755,6 +770,44 @@ export class BlockCharacterMesh {
     }
   }
 
+  triggerPresentationPose(): void {
+    this.presentationTimer = this.presentationDuration;
+  }
+
+  getPresentationProgress(): number {
+    return this.presentationTimer > 0 ? 1 - this.presentationTimer / this.presentationDuration : 1;
+  }
+
+  setStageDim(dim: number): void {
+    const clamped = Math.max(0, Math.min(1, dim));
+    this.stageDim = clamped;
+    if (this.hitFlashTimer > 0) return;
+    const bright = 1 - clamped * 0.74;
+    const emBright = 1 - clamped * 0.78;
+    for (const entry of this.flashMaterials) {
+      let baseCol = this.baseColors.get(entry.mat);
+      if (!baseCol) {
+        baseCol = entry.mat.color.clone();
+        this.baseColors.set(entry.mat, baseCol);
+      }
+      entry.mat.color.setRGB(baseCol.r * bright, baseCol.g * bright, baseCol.b * bright);
+      entry.mat.emissiveIntensity = entry.baseEmissiveIntensity * emBright;
+    }
+  }
+
+  getStageDim(): number {
+    return this.stageDim;
+  }
+
+  private applyMeshyBoneDelta(name: string, rx: number, ry: number, rz: number): void {
+    const bone = this.meshyBones.get(name);
+    const rest = this.meshyRestQuats.get(name);
+    if (!bone || !rest) return;
+    this.tmpEuler.set(rx, ry, rz, 'XYZ');
+    this.tmpQuat.setFromEuler(this.tmpEuler);
+    bone.quaternion.copy(rest).multiply(this.tmpQuat);
+  }
+
   getTeam(): TeamId {
     return this.team;
   }
@@ -916,36 +969,89 @@ export class BlockCharacterMesh {
     this.weaponRecoilGroup.position.set(0, 0, this.shootKick * 0.08);
     this.weaponRecoilGroup.rotation.set(this.shootKick * 0.24, 0, 0);
 
-    // Showcase poses for rigged Meshy soldiers (Menu JUGAR lobby & EQUIPO turntable)
+    // Showcase poses for rigged Meshy soldiers (Menu JUGAR lobby & EQUIPO spotlight)
     if (this.isMeshy && this.mixer && this.showcasePose !== 'combat') {
       this.animState = 'idle';
+      this.weaponMount.visible = this.showcasePose !== 'team';
+      if (this.showcasePose === 'team') {
+        if (this.presentationTimer > 0) {
+          this.presentationTimer = Math.max(0, this.presentationTimer - dt);
+        }
+        const pProg = this.getPresentationProgress();
+        const pEnv = this.presentationTimer > 0 ? Math.sin(Math.min(1, pProg) * Math.PI) : 0;
+        const breath = Math.sin(this.idleTime * 1.8);
+
+        this.root.position.set(pos.x, pos.y + breath * 0.006, pos.z);
+        this.root.rotation.order = 'YXZ';
+        this.root.rotation.set(0, yaw, 0);
+
+        // Reset every bone to its clean relaxed bind pose (NO combat rifle-guard idle!).
+        for (const [name, bone] of this.meshyBones.entries()) {
+          const restQ = this.meshyRestQuats.get(name);
+          if (restQ) bone.quaternion.copy(restQ);
+          const restP = this.meshyRestPositions.get(name);
+          if (restP) bone.position.copy(restP);
+        }
+
+        // Mixamo GLB bind pose stores Hips sunk at y=-0.16 and rotated +90° sideways;
+        // lift to exact standing height (48.034 from idle clip) and face straight forward.
+        const hipsBone = this.meshyBones.get('mixamorigHips');
+        if (hipsBone) {
+          hipsBone.position.set(0, 48.034, 0);
+          hipsBone.quaternion.set(0, 0, 0, 1);
+        }
+
+        // Subtle calm breathing + confident presentation flourish on swap/enter.
+        this.applyMeshyBoneDelta('mixamorigSpine', breath * 0.014 - pEnv * 0.04, 0, 0);
+        this.applyMeshyBoneDelta('mixamorigSpine1', breath * 0.016 - pEnv * 0.05, pEnv * 0.05, 0);
+        this.applyMeshyBoneDelta('mixamorigSpine2', breath * 0.012 - pEnv * 0.04, 0, 0);
+        this.applyMeshyBoneDelta('mixamorigNeck', -breath * 0.01 - pEnv * 0.03, Math.sin(this.idleTime * 0.62) * 0.05, 0);
+        this.applyMeshyBoneDelta('mixamorigHead', -pEnv * 0.04, Math.sin(this.idleTime * 0.62) * 0.04, 0);
+
+        // Natural relaxed arms resting by sides; right arm gives a subtle confident presentation lift on arrival.
+        this.applyMeshyBoneDelta('mixamorigLeftArm', 0.04, 0, -0.14 - breath * 0.01);
+        this.applyMeshyBoneDelta('mixamorigLeftForeArm', 0.12, 0, 0.06);
+        this.applyMeshyBoneDelta('mixamorigRightArm', 0.04 + pEnv * 0.30, 0, 0.14 + breath * 0.01 + pEnv * 0.18);
+        this.applyMeshyBoneDelta('mixamorigRightForeArm', 0.12 + pEnv * 0.44, 0, -0.06 - pEnv * 0.12);
+        return;
+      }
+
       this.root.position.set(pos.x, pos.y, pos.z);
       this.root.rotation.order = 'YXZ';
       this.root.rotation.set(0, yaw, 0);
-      this.weaponMount.visible = this.showcasePose !== 'team';
       this.playLoopClip(1.0, 'idle');
       this.mixer.update(dt);
       return;
     }
 
-    // Showcase poses (Menu JUGAR lobby & EQUIPO turntable)
+    // Showcase poses (Menu JUGAR lobby & EQUIPO spotlight)
     if (!this.isSkeletal && this.showcasePose !== 'combat') {
       const breath = Math.sin(this.idleTime * 1.9);
       this.animState = 'idle';
       this.root.position.set(pos.x, pos.y, pos.z);
       this.root.rotation.set(0, yaw, 0);
-      this.torsoGroup.position.set(0, 0.78 + breath * 0.008, 0);
-      this.headGroup.rotation.set(breath * 0.015, Math.sin(this.idleTime * 0.7) * 0.04, 0);
-      this.leftLeg.rotation.set(0.03, 0, 0.045);
-      this.rightLeg.rotation.set(-0.03, 0, -0.045);
 
       if (this.showcasePose === 'team') {
-        // Heroic athletic stance, weapon hidden (matches Ref Image 3).
-        this.leftArm.rotation.set(0.06, 0, 0.14 + breath * 0.014);
-        this.rightArm.rotation.set(0.06, 0, -0.14 - breath * 0.014);
+        if (this.presentationTimer > 0) {
+          this.presentationTimer = Math.max(0, this.presentationTimer - dt);
+        }
+        const pProg = this.getPresentationProgress();
+        const pEnv = this.presentationTimer > 0 ? Math.sin(Math.min(1, pProg) * Math.PI) : 0;
+
+        this.torsoGroup.position.set(0, 0.78 + breath * 0.008 + pEnv * 0.016, 0);
+        this.headGroup.rotation.set(breath * 0.015 - pEnv * 0.06, Math.sin(this.idleTime * 0.65) * 0.05, 0);
+        this.leftLeg.rotation.set(0.03, 0, 0.045);
+        this.rightLeg.rotation.set(-0.03, 0, -0.045);
+        // Relaxed confident stance, weapon hidden.
+        this.leftArm.rotation.set(0.04, 0, 0.10 + breath * 0.012);
+        this.rightArm.rotation.set(0.04 - pEnv * 0.42, 0, -0.10 - breath * 0.012 - pEnv * 0.12);
         this.weaponMount.visible = false;
       } else {
-        // Lobby ready pose: weapon held diagonally across chest (matches Ref Image 4).
+        this.torsoGroup.position.set(0, 0.78 + breath * 0.008, 0);
+        this.headGroup.rotation.set(breath * 0.015, Math.sin(this.idleTime * 0.7) * 0.04, 0);
+        this.leftLeg.rotation.set(0.03, 0, 0.045);
+        this.rightLeg.rotation.set(-0.03, 0, -0.045);
+        // Lobby ready pose: weapon held diagonally across chest.
         this.weaponMount.visible = true;
         this.rightArm.rotation.set(0.68, -0.32, -0.08);
         this.leftArm.rotation.set(0.84, 0.56, 0.16);
