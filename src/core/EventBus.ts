@@ -1,7 +1,7 @@
 import type { PlasticColorName, TeamId, Vec3, WeaponEvolutionLevel, WeaponId } from './Types.ts';
 
 export interface GameEvents {
-  shot: { weaponId: WeaponId; isPlayer: boolean; evolution?: WeaponEvolutionLevel };
+  shot: { weaponId: WeaponId; isPlayer: boolean; evolution?: WeaponEvolutionLevel; position?: Vec3 };
   hit: { headshot: boolean; kill: boolean; distance: number; cracked?: boolean; amount?: number; point?: Vec3 };
   kill: {
     killerId: string;

@@ -8,6 +8,11 @@ import {
   ASSET_PATHS,
   AssetLibrary,
 } from '../assets/AssetLibrary.ts';
+import {
+  GAMEPLAY_SFX_PATHS,
+  MUSIC_AUDIO_PATHS,
+  WEAPON_AUDIO_PATHS,
+} from '../audio/ProceduralAudio.ts';
 import { ALL_WEAPON_IDS } from '../weapons/WeaponBlueprints.ts';
 
 const PUBLIC_ROOT = path.resolve(process.cwd(), 'public');
@@ -94,5 +99,55 @@ describe('Paso 2 — Verified CC0 1.0 GLB, HDRI & PBR Assets', () => {
     expect(lib.getEnvironmentTexture()).toBeNull();
     expect(lib.cloneWeaponModel('snap9')).toBeNull();
     lib.dispose();
+  });
+
+  it('stores every CC0 1.0 weapon audio sample with valid MP3/ID3 headers and license entry', () => {
+    const audioPaths: string[] = [];
+    for (const pair of Object.values(WEAPON_AUDIO_PATHS.shots)) {
+      audioPaths.push(pair[0], pair[1]);
+    }
+    for (const rel of Object.values(WEAPON_AUDIO_PATHS.mechanics)) {
+      audioPaths.push(rel);
+    }
+    expect(audioPaths.length).toBe(26);
+
+    for (const rel of audioPaths) {
+      const full = path.join(PUBLIC_ROOT, rel.replace(/^\//, ''));
+      expect(fs.existsSync(full), `Missing audio asset: ${rel}`).toBe(true);
+      const buf = fs.readFileSync(full);
+      expect(buf.length, `Empty audio asset: ${rel}`).toBeGreaterThan(512);
+      const isId3 = buf.toString('ascii', 0, 3) === 'ID3';
+      const isMpegSync = buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0;
+      expect(isId3 || isMpegSync, `Invalid MP3/ID3 header in ${rel}`).toBe(true);
+    }
+
+    const md = fs.readFileSync(path.join(PUBLIC_ROOT, 'assets', 'LICENSES.md'), 'utf8');
+    expect(md).toContain('The Free Firearm Sound Library');
+    expect(md).toContain('FreeFirearmsSFXLibrary');
+  });
+
+  it('stores every CC0 1.0 music loop and gameplay SFX with valid MP3/ID3 headers and license entry', () => {
+    const extraAudioPaths: string[] = [
+      MUSIC_AUDIO_PATHS.menu,
+      MUSIC_AUDIO_PATHS.combat,
+      GAMEPLAY_SFX_PATHS.steps[0],
+      GAMEPLAY_SFX_PATHS.steps[1],
+      GAMEPLAY_SFX_PATHS.explosion,
+      GAMEPLAY_SFX_PATHS.impact,
+    ];
+    for (const rel of extraAudioPaths) {
+      const full = path.join(PUBLIC_ROOT, rel.replace(/^\//, ''));
+      expect(fs.existsSync(full), `Missing audio asset: ${rel}`).toBe(true);
+      const buf = fs.readFileSync(full);
+      expect(buf.length, `Empty audio asset: ${rel}`).toBeGreaterThan(1024);
+      const isId3 = buf.toString('ascii', 0, 3) === 'ID3';
+      const isMpegSync = buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0;
+      expect(isId3 || isMpegSync, `Invalid MP3/ID3 header in ${rel}`).toBe(true);
+    }
+
+    const md = fs.readFileSync(path.join(PUBLIC_ROOT, 'assets', 'LICENSES.md'), 'utf8');
+    expect(md).toContain('OpenGameArt CC0 Music & Gameplay SFX');
+    expect(md).toContain('cyberpunk-menu-music');
+    expect(md).toContain('cyberpunk-moonlight-sonata');
   });
 });

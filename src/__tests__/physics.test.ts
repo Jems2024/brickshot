@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createArenaBlueprint, MAP_CATALOG } from '../arena/ArenaBlueprint.ts';
 import {
   createCharacterState,
   EYE_HEIGHT_STAND,
@@ -264,5 +265,50 @@ describe('Character Physics & World Collider', () => {
     }
     expect(state.crouching).toBe(true);
     expect(state.height).toBeLessThanOrEqual(1.17);
+  });
+
+  it('builds all 3 selectable maps with clear non-colliding spawns and waypoints', () => {
+    expect(MAP_CATALOG.length).toBe(3);
+    const seenIds = new Set<string>();
+    const seenNames = new Set<string>();
+
+    for (const entry of MAP_CATALOG) {
+      expect(seenIds.has(entry.id)).toBe(false);
+      expect(seenNames.has(entry.name)).toBe(false);
+      seenIds.add(entry.id);
+      seenNames.add(entry.name);
+
+      const bp = createArenaBlueprint(entry.id);
+      expect(bp.id).toBe(entry.id);
+      expect(bp.staticBlocks.length).toBeGreaterThan(20);
+      expect(bp.destructibleBlocks.length).toBeGreaterThan(15);
+      expect(bp.waypoints.length).toBeGreaterThanOrEqual(12);
+
+      const world = new WorldCollider();
+      for (const b of bp.staticBlocks) {
+        if (b.decorOnly) continue;
+        world.addStaticBox({
+          minX: b.x - b.w * 0.5,
+          minY: b.y,
+          minZ: b.z - b.d * 0.5,
+          maxX: b.x + b.w * 0.5,
+          maxY: b.y + b.h,
+          maxZ: b.z + b.d * 0.5,
+        });
+      }
+
+      const allSpawns = [...bp.spawns.red, ...bp.spawns.blue, ...bp.ffaSpawns];
+      for (const sp of allSpawns) {
+        const blocked = world.intersects(
+          sp.x - 0.35,
+          sp.y + 0.05,
+          sp.z - 0.35,
+          sp.x + 0.35,
+          sp.y + 1.75,
+          sp.z + 0.35,
+        );
+        expect(blocked, `Spawn (${sp.x}, ${sp.y}, ${sp.z}) on ${entry.id} intersects static block`).toBe(false);
+      }
+    }
   });
 });

@@ -1,4 +1,4 @@
-import type { Difficulty, GameMode } from '../src/core/Types.ts';
+import type { Difficulty, GameMode, MapId, MatchRule } from '../src/core/Types.ts';
 import {
   generateRoomCode,
   NET_CONFIG,
@@ -12,6 +12,8 @@ export class RoomManager {
 
   createRoom(opts: {
     mode: GameMode;
+    matchRule?: MatchRule;
+    mapId?: MapId;
     difficulty: Difficulty;
     fillBots: boolean;
     roomCode?: string;
@@ -27,7 +29,14 @@ export class RoomManager {
         tries++;
       }
     }
-    const room = new MultiplayerRoom(code, opts.mode, opts.difficulty, opts.fillBots);
+    const room = new MultiplayerRoom(
+      code,
+      opts.mode,
+      opts.difficulty,
+      opts.fillBots,
+      opts.matchRule ?? 'kills',
+      opts.mapId ?? 'neonBlocks',
+    );
     this.rooms.set(code, room);
     return room;
   }

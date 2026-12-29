@@ -1,5 +1,7 @@
 export type TeamId = 'red' | 'blue';
 export type GameMode = 'tdm' | 'ffa';
+export type MatchRule = 'kills' | 'time';
+export type MapId = 'neonBlocks' | 'industrialRoof' | 'warehouseCqb';
 export type Difficulty = 'easy' | 'normal' | 'veteran';
 
 export type WeaponCategory = 'pistol' | 'smg' | 'rifle' | 'shotgun' | 'sniper';
@@ -88,6 +90,8 @@ export type RendererPreference = 'webgpu' | 'webgl2';
 
 export interface MatchConfig {
   mode: GameMode;
+  matchRule?: MatchRule;
+  mapId?: MapId;
   difficulty: Difficulty;
   playerTeam: TeamId;
   loadout: LoadoutPair;
@@ -101,6 +105,7 @@ export interface MatchConfig {
   showReticle?: boolean;
   sfxVolume?: number;
   uiVolume?: number;
+  musicVolume?: number;
   preferredRenderer?: RendererPreference;
   nickname?: string;
   scoreLimit: number;
@@ -171,6 +176,13 @@ export interface DamageNumberPopup {
   age: number;
 }
 
+export interface DamageIndicatorArc {
+  id: number;
+  fromPos: Vec3;
+  intensity: number;
+  life: number;
+}
+
 export interface WorldNameplate {
   id: string;
   name: string;
@@ -221,6 +233,7 @@ export interface HudState {
   hitmarkerKind: 'body' | 'head' | 'kill';
   damageFlash: number;
   damageAngleRad: number;
+  damageIndicators: DamageIndicatorArc[];
   killBannerTimer: number;
   killBannerText: string;
   evoBannerTimer: number;
@@ -229,6 +242,7 @@ export interface HudState {
   blueScore: number;
   scoreLimit: number;
   timeRemainingSec: number;
+  matchRule: MatchRule;
   playerKills: number;
   playerDeaths: number;
   playerTeam: TeamId;

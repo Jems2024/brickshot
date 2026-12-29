@@ -272,6 +272,28 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
     remotes.pushSnapshot([makeSnapshot({ alive: false })], 'local', debris, 1100);
     expect(remotes.getAll()[0].mesh.root.visible).toBe(true);
 
+    // All instanced debris/cube/halo/beam meshes must disable frustum culling so dropped cubes never vanish.
+    const instancedMeshes = debris.group.children.filter(
+      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh,
+    );
+    expect(instancedMeshes.length).toBeGreaterThanOrEqual(4);
+    for (const im of instancedMeshes) {
+      expect(im.frustumCulled).toBe(false);
+    }
+
+    // Spawn local cubes and verify active state, then sync online cubes.
+    debris.spawnEvoCubes({ x: 2, y: 0.5, z: -3 }, 3);
+    expect(debris.getActiveCubes().filter((c) => c.active).length).toBeGreaterThanOrEqual(3);
+
+    debris.syncNetCubes(
+      [
+        { id: 101, pos: { x: 4, y: 0.4, z: -2 }, colorIndex: 0 },
+        { id: 102, pos: { x: -1, y: 0.4, z: 5 }, colorIndex: 2 },
+      ],
+      0.016,
+    );
+    expect(debris.getActiveCubes().filter((c) => c.active).length).toBe(2);
+
     // Dead remote animation regression test (Bug #1).
     for (let i = 0; i < 10; i++) {
       remotes.update(0.03, 1200 + i * 30);

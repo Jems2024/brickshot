@@ -1,20 +1,96 @@
 import type { EventBus } from '../core/EventBus.ts';
-import type { WeaponEvolutionLevel, WeaponId } from '../core/Types.ts';
+import type { Vec3, WeaponEvolutionLevel, WeaponId } from '../core/Types.ts';
 import { WEAPON_STATS } from '../weapons/WeaponStats.ts';
 
 /**
- * Pure procedural Web Audio API synthesizer: category-distinct weapon reports,
- * authentic plastic toy *CLACK* transients, shotgun pump rack, sniper bolt cycle,
- * hitmarkers, cube pickups and evolution fanfares.
+ * Verified CC0 1.0 Public Domain real firearm recordings from
+ * The Free Firearm Sound Library (buddingmonkey/FreeFirearmsSFXLibrary).
+ */
+export const WEAPON_AUDIO_PATHS = {
+  shots: {
+    snap9: ['/assets/audio/weapons/snap9_0.mp3', '/assets/audio/weapons/snap9_1.mp3'],
+    eagle50: ['/assets/audio/weapons/eagle50_0.mp3', '/assets/audio/weapons/eagle50_1.mp3'],
+    arcBlaster: ['/assets/audio/weapons/arcBlaster_0.mp3', '/assets/audio/weapons/arcBlaster_1.mp3'],
+    brickP90: ['/assets/audio/weapons/brickP90_0.mp3', '/assets/audio/weapons/brickP90_1.mp3'],
+    brick8Rail: ['/assets/audio/weapons/brick8Rail_0.mp3', '/assets/audio/weapons/brick8Rail_1.mp3'],
+    ak47: ['/assets/audio/weapons/ak47_0.mp3', '/assets/audio/weapons/ak47_1.mp3'],
+    brickPump12: ['/assets/audio/weapons/brickPump12_0.mp3', '/assets/audio/weapons/brickPump12_1.mp3'],
+    auto12: ['/assets/audio/weapons/auto12_0.mp3', '/assets/audio/weapons/auto12_1.mp3'],
+    boltAwp: ['/assets/audio/weapons/boltAwp_0.mp3', '/assets/audio/weapons/boltAwp_1.mp3'],
+    block50Cal: ['/assets/audio/weapons/block50Cal_0.mp3', '/assets/audio/weapons/block50Cal_1.mp3'],
+  } as Record<WeaponId, readonly [string, string]>,
+  mechanics: {
+    magOut: '/assets/audio/weapons/mag_out.mp3',
+    magIn: '/assets/audio/weapons/mag_in.mp3',
+    boltRelease: '/assets/audio/weapons/bolt_release.mp3',
+    pumpRack: '/assets/audio/weapons/pump_rack.mp3',
+    boltCycle: '/assets/audio/weapons/bolt_cycle.mp3',
+    shellInsert: '/assets/audio/weapons/shell_insert.mp3',
+  },
+} as const;
+
+export const MUSIC_AUDIO_PATHS = {
+  menu: '/assets/audio/music/menu.mp3',
+  combat: '/assets/audio/music/combat.mp3',
+} as const;
+
+export const GAMEPLAY_SFX_PATHS = {
+  steps: ['/assets/audio/sfx/step_0.mp3', '/assets/audio/sfx/step_1.mp3'] as readonly [string, string],
+  explosion: '/assets/audio/sfx/explosion_0.mp3',
+  impact: '/assets/audio/sfx/impact_0.mp3',
+} as const;
+
+/**
+ * Smooth exponential distance air-absorption low-pass cutoff (Hz) for enemy gunshots.
+ * Full bandwidth (14 kHz) within 8 m, rolling down to 1.4 kHz at >= 55 m.
+ */
+export function computeDistanceLowpassHz(distanceMeters: number): number {
+  const near = 8;
+  const far = 55;
+  const maxHz = 14000;
+  const minHz = 1400;
+  if (distanceMeters <= near) return maxHz;
+  if (distanceMeters >= far) return minHz;
+  const t = (distanceMeters - near) / (far - near);
+  return maxHz * Math.pow(minHz / maxHz, t);
+}
+
+/**
+ * Hybrid Web Audio API engine: CC0 1.0 real firearm recordings with round-robin
+ * playback, micro-variation, gentle saturation + dynamics compression, procedural
+ * urban convolution reverb, 3D HRTF enemy spatialization with distance air-absorption,
+ * mechanical reload/pump/bolt samples, plus procedural fallback and Pack-a-Brick
+ * / Omega-Brick evolution audio overlays.
  */
 export class ProceduralAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
+  private musicBus: GainNode | null = null;
+  private reverbSend: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private sampleBuffers = new Map<string, AudioBuffer>();
+  private preloadStarted = false;
+  private visibilityBound = false;
+  private shotVariantCursor = new Map<WeaponId, number>();
+  private stepCursor = 0;
+  private listenerPos: Vec3 = { x: 0, y: 0, z: 0 };
   private volume = 0.7;
   private sfxVolume = 1.0;
   private uiVolume = 0.8;
+  private musicVolume = 0.45;
+  private desiredMusicTrack: 'menu' | 'combat' | null = null;
+  private activeMusicNode: {
+    source: AudioBufferSourceNode;
+    gain: GainNode;
+    track: 'menu' | 'combat';
+  } | null = null;
+  private duckUntilMs = 0;
+  private isLowHpDuck = false;
   private lastBounceMs = 0;
+  private lastBrickSfxMs = 0;
+  private lastHurtMs = 0;
+  private heartbeatCooldown = 0;
 
   setVolume(vol: number): void {
     this.volume = Math.max(0, Math.min(1, vol));
@@ -29,6 +105,65 @@ export class ProceduralAudio {
 
   setUiVolume(vol: number): void {
     this.uiVolume = Math.max(0, Math.min(1, vol));
+  }
+
+  setMusicVolume(vol: number): void {
+    this.musicVolume = Math.max(0, Math.min(1, vol));
+    this.syncMusicBusGain();
+  }
+
+  setMusicState(state: 'menu' | 'combat' | 'silent'): void {
+    const next = state === 'silent' ? null : state;
+    if (this.desiredMusicTrack === next && (next === null || this.activeMusicNode?.track === next)) {
+      return;
+    }
+    this.desiredMusicTrack = next;
+    this.applyMusicTransition();
+  }
+
+  private syncMusicBusGain(): void {
+    if (!this.ctx || !this.musicBus) return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const duck = this.isLowHpDuck || nowMs < this.duckUntilMs ? 0.55 : 1.0;
+    const target = this.musicVolume * duck * 0.55;
+    this.musicBus.gain.setTargetAtTime(target, this.ctx.currentTime, 0.14);
+  }
+
+  private applyMusicTransition(): void {
+    if (!this.ctx || !this.musicBus) return;
+    const t = this.ctx.currentTime;
+    const fadeSec = 0.75;
+
+    if (this.activeMusicNode && this.activeMusicNode.track !== this.desiredMusicTrack) {
+      const old = this.activeMusicNode;
+      this.activeMusicNode = null;
+      try {
+        old.gain.gain.cancelScheduledValues(t);
+        old.gain.gain.setValueAtTime(old.gain.gain.value, t);
+        old.gain.gain.linearRampToValueAtTime(0.0001, t + fadeSec);
+        old.source.stop(t + fadeSec + 0.05);
+      } catch {
+        // Ignore already-stopped source.
+      }
+    }
+
+    if (!this.desiredMusicTrack) return;
+    if (this.activeMusicNode?.track === this.desiredMusicTrack) return;
+
+    const url = MUSIC_AUDIO_PATHS[this.desiredMusicTrack];
+    const buf = this.sampleBuffers.get(url);
+    if (!buf) return;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(1.0, t + fadeSec);
+    src.connect(gain).connect(this.musicBus);
+    src.start(t);
+    this.activeMusicNode = { source: src, gain, track: this.desiredMusicTrack };
+    this.syncMusicBusGain();
   }
 
   playUiClick(accent = false): void {
@@ -55,40 +190,260 @@ export class ProceduralAudio {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.volume;
       this.masterGain.connect(this.ctx.destination);
+
+      // Dedicated looping music bus with gentle ducking during low HP / evolutions.
+      this.musicBus = this.ctx.createGain();
+      this.musicBus.gain.value = this.musicVolume * 0.55;
+      this.musicBus.connect(this.masterGain);
+
+      // SFX bus -> gentle tanh soft-clipper -> dynamics compressor -> masterGain.
+      this.sfxBus = this.ctx.createGain();
+      this.sfxBus.gain.value = 1.0;
+      const shaper = this.ctx.createWaveShaper();
+      shaper.curve = this.createSoftClipCurve(1.45);
+      shaper.oversample = '2x';
+      const compressor = this.ctx.createDynamicsCompressor();
+      compressor.threshold.value = -12;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 5;
+      compressor.attack.value = 0.002;
+      compressor.release.value = 0.14;
+      this.sfxBus.connect(shaper).connect(compressor).connect(this.masterGain);
+
+      // Urban convolution reverb send (outdoor street early reflections + diffused tail).
+      this.reverbSend = this.ctx.createGain();
+      this.reverbSend.gain.value = 1.0;
+      const convolver = this.ctx.createConvolver();
+      convolver.buffer = this.createUrbanImpulseResponse(this.ctx);
+      const reverbReturn = this.ctx.createGain();
+      reverbReturn.gain.value = 0.42;
+      this.reverbSend.connect(convolver).connect(reverbReturn).connect(this.masterGain);
+
       this.noiseBuffer = this.createNoiseBuffer(this.ctx);
+
+      if (!this.visibilityBound && typeof document !== 'undefined') {
+        this.visibilityBound = true;
+        document.addEventListener('visibilitychange', () => {
+          if (!this.ctx) return;
+          if (document.hidden) {
+            this.ctx.suspend().catch(() => {});
+          } else {
+            this.ctx.resume().catch(() => {});
+          }
+        });
+      }
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    this.applyMusicTransition();
+    void this.preloadWeaponSamples();
+  }
+
+  updateListener(pos: Vec3, yaw: number, pitch: number): void {
+    this.listenerPos.x = pos.x;
+    this.listenerPos.y = pos.y;
+    this.listenerPos.z = pos.z;
+    const listener = this.ctx?.listener;
+    if (!listener || !this.ctx) return;
+
+    const cp = Math.cos(pitch);
+    const fx = -Math.sin(yaw) * cp;
+    const fy = Math.sin(pitch);
+    const fz = -Math.cos(yaw) * cp;
+    const t = this.ctx.currentTime;
+
+    if (typeof listener.positionX !== 'undefined') {
+      listener.positionX.setValueAtTime(pos.x, t);
+      listener.positionY.setValueAtTime(pos.y, t);
+      listener.positionZ.setValueAtTime(pos.z, t);
+      listener.forwardX.setValueAtTime(fx, t);
+      listener.forwardY.setValueAtTime(fy, t);
+      listener.forwardZ.setValueAtTime(fz, t);
+      listener.upX.setValueAtTime(0, t);
+      listener.upY.setValueAtTime(1, t);
+      listener.upZ.setValueAtTime(0, t);
+    } else if (typeof (listener as unknown as { setPosition?: unknown }).setPosition === 'function') {
+      const legacy = listener as unknown as {
+        setPosition(x: number, y: number, z: number): void;
+        setOrientation(fx: number, fy: number, fz: number, ux: number, uy: number, uz: number): void;
+      };
+      legacy.setPosition(pos.x, pos.y, pos.z);
+      legacy.setOrientation(fx, fy, fz, 0, 1, 0);
+    }
+  }
+
+  private async preloadWeaponSamples(): Promise<void> {
+    if (this.preloadStarted || !this.ctx || typeof fetch !== 'function') return;
+    this.preloadStarted = true;
+    const ctx = this.ctx;
+    const urls: string[] = [];
+    for (const pair of Object.values(WEAPON_AUDIO_PATHS.shots)) {
+      urls.push(pair[0], pair[1]);
+    }
+    for (const url of Object.values(WEAPON_AUDIO_PATHS.mechanics)) {
+      urls.push(url);
+    }
+    urls.push(
+      GAMEPLAY_SFX_PATHS.steps[0],
+      GAMEPLAY_SFX_PATHS.steps[1],
+      GAMEPLAY_SFX_PATHS.explosion,
+      GAMEPLAY_SFX_PATHS.impact,
+      MUSIC_AUDIO_PATHS.menu,
+      MUSIC_AUDIO_PATHS.combat,
+    );
+    await Promise.all(
+      urls.map(async (url) => {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) return;
+          const arr = await res.arrayBuffer();
+          const buf = await ctx.decodeAudioData(arr);
+          this.sampleBuffers.set(url, buf);
+          if (
+            url === MUSIC_AUDIO_PATHS.menu &&
+            this.desiredMusicTrack === 'menu' &&
+            !this.activeMusicNode
+          ) {
+            this.applyMusicTransition();
+          } else if (
+            url === MUSIC_AUDIO_PATHS.combat &&
+            this.desiredMusicTrack === 'combat' &&
+            !this.activeMusicNode
+          ) {
+            this.applyMusicTransition();
+          }
+        } catch {
+          // Graceful fallback to procedural synthesis if fetch/decode fails.
+        }
+      }),
+    );
+  }
+
+  private createSoftClipCurve(drive: number): Float32Array<ArrayBuffer> {
+    const samples = 256;
+    const curve = new Float32Array(new ArrayBuffer(samples * 4));
+    const norm = Math.tanh(drive);
+    for (let i = 0; i < samples; i++) {
+      const x = (i * 2) / (samples - 1) - 1;
+      curve[i] = Math.tanh(x * drive) / norm;
+    }
+    return curve;
+  }
+
+  private createUrbanImpulseResponse(ctx: AudioContext): AudioBuffer {
+    const duration = 0.85;
+    const len = Math.floor(ctx.sampleRate * duration);
+    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    // Discrete outdoor street building reflections (ms, gain, L/R bias).
+    const reflections: [number, number, number][] = [
+      [0.022, 0.42, -0.35],
+      [0.041, 0.34, 0.45],
+      [0.068, 0.28, -0.55],
+      [0.105, 0.22, 0.35],
+      [0.155, 0.16, -0.25],
+      [0.215, 0.12, 0.5],
+      [0.295, 0.08, -0.4],
+    ];
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      const sign = ch === 0 ? -1 : 1;
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        const sec = i / ctx.sampleRate;
+        // Fast initial decay + smoothed diffuse tail, rolling off harsh high fizz.
+        const env = Math.exp(-sec * 5.6) * Math.min(1, sec / 0.006);
+        const white = Math.random() * 2 - 1;
+        lp += (white - lp) * (sec < 0.08 ? 0.55 : 0.24);
+        data[i] = lp * env * 0.48;
+      }
+      for (const [delaySec, gain, bias] of reflections) {
+        const idx = Math.floor(delaySec * ctx.sampleRate);
+        if (idx > 0 && idx < len) {
+          const chScale = 1 + bias * sign * 0.35;
+          data[idx] += gain * chScale;
+        }
+      }
+      // Gentle high-pass DC removal
+      let prevIn = 0;
+      let prevOut = 0;
+      for (let i = 0; i < len; i++) {
+        const out = data[i] - prevIn + 0.992 * prevOut;
+        prevIn = data[i];
+        prevOut = out;
+        data[i] = out;
+      }
+    }
+    return buf;
   }
 
   attachBus(bus: EventBus): void {
-    bus.on('shot', ({ weaponId, isPlayer, evolution }) => {
-      this.playShot(weaponId, (isPlayer ? 1.0 : 0.25) * this.sfxVolume, evolution ?? 1);
+    bus.on('shot', ({ weaponId, isPlayer, evolution, position }) => {
+      this.playShot(weaponId, isPlayer, evolution ?? 1, position);
     });
     bus.on('hit', ({ headshot, kill, cracked }) => {
       this.playHitmarker(headshot, kill);
-      if (cracked && !kill) {
+      if (kill) {
+        this.playSample(GAMEPLAY_SFX_PATHS.explosion, 0.24, 0.96);
+      } else if (cracked) {
         this.playArmorCrack();
       }
     });
-    bus.on('reloadStart', () => this.playPlasticClack(0.55, 660));
-    bus.on('reloadMagIn', () => this.playPlasticClack(0.68, 960));
-    bus.on('reloadComplete', () => this.playPlasticClack(0.52, 1140));
+    bus.on('reloadStart', () => {
+      if (!this.playSample(WEAPON_AUDIO_PATHS.mechanics.magOut, 0.58)) {
+        this.playPlasticClack(0.55, 660);
+      }
+    });
+    bus.on('reloadMagIn', ({ weaponId }) => {
+      const url =
+        WEAPON_STATS[weaponId].reloadMode === 'shellByShell'
+          ? WEAPON_AUDIO_PATHS.mechanics.shellInsert
+          : WEAPON_AUDIO_PATHS.mechanics.magIn;
+      if (!this.playSample(url, 0.68)) {
+        this.playPlasticClack(0.68, 960);
+      }
+    });
+    bus.on('reloadComplete', ({ weaponId }) => {
+      const isShell = WEAPON_STATS[weaponId].reloadMode === 'shellByShell';
+      const url = isShell
+        ? WEAPON_AUDIO_PATHS.mechanics.pumpRack
+        : WEAPON_AUDIO_PATHS.mechanics.boltRelease;
+      if (!this.playSample(url, isShell ? 0.54 : 0.62)) {
+        this.playPlasticClack(0.52, 1140);
+      }
+    });
     bus.on('weaponCycle', ({ kind }) => {
-      if (kind === 'pump') this.playPumpRack();
-      else this.playBoltAction();
+      if (kind === 'pump') {
+        if (!this.playSample(WEAPON_AUDIO_PATHS.mechanics.pumpRack, 0.72)) {
+          this.playPumpRack();
+        }
+      } else {
+        if (!this.playSample(WEAPON_AUDIO_PATHS.mechanics.boltCycle, 0.76)) {
+          this.playBoltAction();
+        }
+      }
     });
     bus.on('cubePickup', ({ isPlayer }) => {
       if (isPlayer) this.playCubePickup();
     });
     bus.on('weaponEvolve', ({ level, isPlayer }) => {
-      if (isPlayer) this.playEvolutionFanfare(level);
+      if (isPlayer) {
+        this.duckUntilMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + 1200;
+        this.syncMusicBusGain();
+        this.playEvolutionFanfare(level);
+      }
     });
     bus.on('weaponDowngrade', ({ level, isPlayer }) => {
       if (isPlayer) this.playEvolutionReset(level);
     });
-    bus.on('brickBreak', () => this.playPlasticClack(0.65, 520));
+    bus.on('brickBreak', () => {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (now - this.lastBrickSfxMs < 90) return;
+      this.lastBrickSfxMs = now;
+      if (!this.playSample(GAMEPLAY_SFX_PATHS.impact, 0.42)) {
+        this.playPlasticClack(0.65, 520);
+      }
+    });
     bus.on('brickBounce', ({ intensity }) => {
       const now = performance.now();
       if (now - this.lastBounceMs > 95) {
@@ -97,11 +452,98 @@ export class ProceduralAudio {
       }
     });
     bus.on('footstep', ({ sprint, slide }) => {
-      if (slide) this.playSlideWhoosh();
-      else this.playPlasticClack(sprint ? 0.14 : 0.08, sprint ? 360 : 280);
+      if (slide) {
+        this.playSlideWhoosh();
+      } else {
+        const url = GAMEPLAY_SFX_PATHS.steps[this.stepCursor % GAMEPLAY_SFX_PATHS.steps.length];
+        this.stepCursor++;
+        if (!this.playSample(url, sprint ? 0.24 : 0.14, sprint ? 1.12 : 0.96)) {
+          this.playPlasticClack(sprint ? 0.14 : 0.08, sprint ? 360 : 280);
+        }
+      }
     });
     bus.on('slideCancel', () => this.playSlideCancel());
     bus.on('adsChange', ({ active }) => this.playAdsTransition(active));
+    bus.on('playerDamage', ({ amount }) => this.playPlayerHurt(amount));
+  }
+
+  updateLowHealth(hpRatio: number, alive: boolean, dt: number): void {
+    const nextDuck = alive && hpRatio <= 0.3;
+    if (nextDuck !== this.isLowHpDuck) {
+      this.isLowHpDuck = nextDuck;
+      this.syncMusicBusGain();
+    } else if (this.duckUntilMs > 0 && (typeof performance !== 'undefined' ? performance.now() : Date.now()) >= this.duckUntilMs) {
+      this.duckUntilMs = 0;
+      this.syncMusicBusGain();
+    }
+    if (!alive || hpRatio > 0.32) {
+      this.heartbeatCooldown = 0;
+      return;
+    }
+    if (hpRatio > 0.3) return;
+    this.heartbeatCooldown -= dt;
+    if (this.heartbeatCooldown > 0) return;
+
+    const clampedRatio = Math.max(0, hpRatio);
+    const severity = 1 - clampedRatio / 0.3;
+    this.heartbeatCooldown = 0.62 + (clampedRatio / 0.3) * 0.43;
+
+    if (!this.ctx || !this.masterGain || this.sfxVolume <= 0.01) return;
+    const t = this.ctx.currentTime;
+    const peak = (0.09 + severity * 0.11) * this.sfxVolume;
+
+    [0, 0.16].forEach((offset, idx) => {
+      const osc = this.ctx!.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(idx === 0 ? 58 : 52, t + offset);
+      osc.frequency.exponentialRampToValueAtTime(idx === 0 ? 38 : 34, t + offset + 0.11);
+      const g = this.ctx!.createGain();
+      const gain = idx === 0 ? peak : peak * 0.72;
+      g.gain.setValueAtTime(gain, t + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, t + offset + 0.13);
+      osc.connect(g).connect(this.masterGain!);
+      osc.start(t + offset);
+      osc.stop(t + offset + 0.14);
+    });
+  }
+
+  private playPlayerHurt(amount: number): void {
+    if (!this.ctx || !this.masterGain || this.sfxVolume <= 0.01) return;
+    const now = performance.now();
+    if (now - this.lastHurtMs < 70) return;
+    this.lastHurtMs = now;
+
+    const t = this.ctx.currentTime;
+    const scale = Math.min(1, 0.45 + amount / 55) * this.sfxVolume;
+
+    // Punchy low chest-thump.
+    const thump = this.ctx.createOscillator();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(135, t);
+    thump.frequency.exponentialRampToValueAtTime(46, t + 0.13);
+    const tg = this.ctx.createGain();
+    tg.gain.setValueAtTime(0.32 * scale, t);
+    tg.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    thump.connect(tg).connect(this.masterGain);
+    thump.start(t);
+    thump.stop(t + 0.15);
+
+    // Muffled bandpass armor-hit noise burst.
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1650, t);
+      bp.frequency.exponentialRampToValueAtTime(650, t + 0.09);
+      bp.Q.value = 1.4;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.24 * scale, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+      src.connect(bp).connect(ng).connect(this.masterGain);
+      src.start(t);
+      src.stop(t + 0.11);
+    }
   }
 
   private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -114,129 +556,262 @@ export class ProceduralAudio {
     return buf;
   }
 
+  private playSample(url: string, gainScale: number, playbackRate = 1.0): boolean {
+    if (!this.ctx || !this.masterGain) return false;
+    const buf = this.sampleBuffers.get(url);
+    if (!buf) return false;
+    const target = this.sfxBus ?? this.masterGain;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = playbackRate * (0.97 + Math.random() * 0.06);
+    const g = this.ctx.createGain();
+    g.gain.value = gainScale * this.sfxVolume;
+    src.connect(g).connect(target);
+    src.start(this.ctx.currentTime);
+    return true;
+  }
+
+  private pickShotBuffer(weaponId: WeaponId): AudioBuffer | null {
+    const pair = WEAPON_AUDIO_PATHS.shots[weaponId];
+    const cursor = this.shotVariantCursor.get(weaponId) ?? 0;
+    this.shotVariantCursor.set(weaponId, (cursor + 1) % pair.length);
+    const primary = this.sampleBuffers.get(pair[cursor]);
+    if (primary) return primary;
+    for (const url of pair) {
+      const alt = this.sampleBuffers.get(url);
+      if (alt) return alt;
+    }
+    return null;
+  }
+
   private playShot(
     weaponId: WeaponId,
-    volScale: number,
+    isPlayer: boolean,
     evolution: WeaponEvolutionLevel = 1,
+    position?: Vec3,
   ): void {
-    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    if (!this.ctx || !this.masterGain) return;
+    const volScale = (isPlayer ? 1.0 : 0.78) * this.sfxVolume;
+    if (volScale <= 0.01) return;
+
+    const targetBus = this.sfxBus ?? this.masterGain;
     const t = this.ctx.currentTime;
     const cat = WEAPON_STATS[weaponId].category;
+    const sampleBuf = this.pickShotBuffer(weaponId);
 
-    let oscType: OscillatorType = 'triangle';
-    let baseFreq = 240;
-    let endFreq = 48;
-    let bodyDur = 0.12;
-    let bodyVol = 0.34;
-    let noiseFreq = 1400;
-    let noiseQ = 1.1;
-    let noiseDur = 0.1;
-    let noiseVol = 0.3;
+    if (sampleBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = sampleBuf;
+      const microRate = 0.965 + Math.random() * 0.07;
+      src.playbackRate.value = microRate;
+      const microGain = 0.93 + Math.random() * 0.14;
+      const catGain =
+        cat === 'sniper'
+          ? 0.98
+          : cat === 'shotgun'
+            ? 0.94
+            : cat === 'rifle'
+              ? 0.88
+              : cat === 'pistol'
+                ? 0.84
+                : 0.78;
 
-    if (weaponId === 'snap9') {
-      baseFreq = 275;
-      noiseFreq = 1750;
-      bodyDur = 0.1;
-      noiseDur = 0.085;
-    } else if (weaponId === 'eagle50') {
-      oscType = 'sawtooth';
-      baseFreq = 140;
-      endFreq = 38;
-      bodyDur = 0.22;
-      bodyVol = 0.48;
-      noiseFreq = 1050;
-      noiseQ = 0.9;
-      noiseDur = 0.2;
-      noiseVol = 0.42;
-    } else if (weaponId === 'arcBlaster') {
-      oscType = 'sawtooth';
-      baseFreq = 215;
-      noiseFreq = 1380;
-      bodyDur = 0.09;
-      bodyVol = 0.28;
-      noiseDur = 0.08;
-      noiseVol = 0.26;
-    } else if (weaponId === 'brickP90') {
-      oscType = 'triangle';
-      baseFreq = 250;
-      noiseFreq = 1850;
-      bodyDur = 0.075;
-      bodyVol = 0.25;
-      noiseDur = 0.07;
-      noiseVol = 0.24;
-    } else if (weaponId === 'brick8Rail') {
-      baseFreq = 170;
-      noiseFreq = 1120;
-      bodyDur = 0.14;
-      bodyVol = 0.38;
-      noiseDur = 0.13;
-      noiseVol = 0.32;
-    } else if (weaponId === 'ak47') {
-      oscType = 'sawtooth';
-      baseFreq = 132;
-      endFreq = 40;
-      bodyDur = 0.17;
-      bodyVol = 0.42;
-      noiseFreq = 820;
-      noiseQ = 0.95;
-      noiseDur = 0.16;
-      noiseVol = 0.36;
-    } else if (cat === 'shotgun') {
-      oscType = 'sawtooth';
-      baseFreq = weaponId === 'brickPump12' ? 98 : 118;
-      endFreq = 30;
-      bodyDur = weaponId === 'brickPump12' ? 0.28 : 0.21;
-      bodyVol = weaponId === 'brickPump12' ? 0.56 : 0.44;
-      noiseFreq = weaponId === 'brickPump12' ? 620 : 760;
-      noiseQ = 0.7;
-      noiseDur = weaponId === 'brickPump12' ? 0.26 : 0.18;
-      noiseVol = weaponId === 'brickPump12' ? 0.5 : 0.4;
-    } else if (cat === 'sniper') {
-      oscType = 'sawtooth';
-      baseFreq = weaponId === 'block50Cal' ? 84 : 112;
-      endFreq = 26;
-      bodyDur = weaponId === 'block50Cal' ? 0.42 : 0.34;
-      bodyVol = weaponId === 'block50Cal' ? 0.65 : 0.58;
-      noiseFreq = weaponId === 'block50Cal' ? 680 : 940;
-      noiseQ = 0.65;
-      noiseDur = weaponId === 'block50Cal' ? 0.4 : 0.32;
-      noiseVol = weaponId === 'block50Cal' ? 0.55 : 0.48;
+      if (!isPlayer && position) {
+        const dx = position.x - this.listenerPos.x;
+        const dy = position.y - this.listenerPos.y;
+        const dz = position.z - this.listenerPos.z;
+        const dist = Math.hypot(dx, dy, dz);
+
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = computeDistanceLowpassHz(dist);
+        lp.Q.value = 0.7;
+
+        const g = this.ctx.createGain();
+        g.gain.value = volScale * catGain * microGain * 0.9;
+
+        const panner = this.ctx.createPanner();
+        panner.panningModel = 'HRTF';
+        panner.distanceModel = 'inverse';
+        panner.refDistance = 6;
+        panner.maxDistance = 75;
+        panner.rolloffFactor = 1.15;
+        if (typeof panner.positionX !== 'undefined') {
+          panner.positionX.setValueAtTime(position.x, t);
+          panner.positionY.setValueAtTime(position.y, t);
+          panner.positionZ.setValueAtTime(position.z, t);
+        } else if (typeof (panner as unknown as { setPosition?: unknown }).setPosition === 'function') {
+          (panner as unknown as { setPosition(x: number, y: number, z: number): void }).setPosition(
+            position.x,
+            position.y,
+            position.z,
+          );
+        }
+
+        src.connect(lp).connect(g).connect(panner).connect(targetBus);
+
+        if (this.reverbSend) {
+          const wet = this.ctx.createGain();
+          const distWet = 0.22 + Math.min(0.23, (dist / 55) * 0.23);
+          wet.gain.value = distWet * this.sfxVolume;
+          panner.connect(wet).connect(this.reverbSend);
+        }
+      } else {
+        const g = this.ctx.createGain();
+        g.gain.value = (isPlayer ? 1.0 : 0.32) * this.sfxVolume * catGain * microGain;
+        src.connect(g).connect(targetBus);
+
+        if (this.reverbSend) {
+          const wetAmount =
+            cat === 'sniper' ? 0.32 : cat === 'shotgun' ? 0.26 : cat === 'rifle' ? 0.22 : 0.14;
+          const wet = this.ctx.createGain();
+          wet.gain.value = wetAmount * (isPlayer ? 1.0 : 0.45);
+          g.connect(wet).connect(this.reverbSend);
+        }
+
+        // Tactile sub-bass punch on heavy weapons so shots hit cleanly even on laptop speakers.
+        if (
+          isPlayer &&
+          (weaponId === 'eagle50' ||
+            weaponId === 'brickPump12' ||
+            weaponId === 'boltAwp' ||
+            weaponId === 'block50Cal')
+        ) {
+          const sub = this.ctx.createOscillator();
+          sub.type = 'sine';
+          sub.frequency.setValueAtTime(weaponId === 'block50Cal' ? 88 : 96, t);
+          sub.frequency.exponentialRampToValueAtTime(34, t + 0.12);
+          const sg = this.ctx.createGain();
+          const subGain =
+            weaponId === 'block50Cal' ? 0.22 : weaponId === 'boltAwp' ? 0.2 : 0.16;
+          sg.gain.setValueAtTime(subGain * this.sfxVolume, t);
+          sg.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+          sub.connect(sg).connect(targetBus);
+          sub.start(t);
+          sub.stop(t + 0.14);
+        }
+      }
+
+      src.start(t);
+    } else if (this.noiseBuffer) {
+      // Procedural fallback when sample buffer is not yet loaded.
+      const fallbackVol = (isPlayer ? 1.0 : 0.25) * this.sfxVolume;
+      let oscType: OscillatorType = 'triangle';
+      let baseFreq = 240;
+      let endFreq = 48;
+      let bodyDur = 0.12;
+      let bodyVol = 0.34;
+      let noiseFreq = 1400;
+      let noiseQ = 1.1;
+      let noiseDur = 0.1;
+      let noiseVol = 0.3;
+
+      if (weaponId === 'snap9') {
+        baseFreq = 275;
+        noiseFreq = 1750;
+        bodyDur = 0.1;
+        noiseDur = 0.085;
+      } else if (weaponId === 'eagle50') {
+        oscType = 'sawtooth';
+        baseFreq = 140;
+        endFreq = 38;
+        bodyDur = 0.22;
+        bodyVol = 0.48;
+        noiseFreq = 1050;
+        noiseQ = 0.9;
+        noiseDur = 0.2;
+        noiseVol = 0.42;
+      } else if (weaponId === 'arcBlaster') {
+        oscType = 'sawtooth';
+        baseFreq = 215;
+        noiseFreq = 1380;
+        bodyDur = 0.09;
+        bodyVol = 0.28;
+        noiseDur = 0.08;
+        noiseVol = 0.26;
+      } else if (weaponId === 'brickP90') {
+        oscType = 'triangle';
+        baseFreq = 250;
+        noiseFreq = 1850;
+        bodyDur = 0.075;
+        bodyVol = 0.25;
+        noiseDur = 0.07;
+        noiseVol = 0.24;
+      } else if (weaponId === 'brick8Rail') {
+        baseFreq = 170;
+        noiseFreq = 1120;
+        bodyDur = 0.14;
+        bodyVol = 0.38;
+        noiseDur = 0.13;
+        noiseVol = 0.32;
+      } else if (weaponId === 'ak47') {
+        oscType = 'sawtooth';
+        baseFreq = 132;
+        endFreq = 40;
+        bodyDur = 0.17;
+        bodyVol = 0.42;
+        noiseFreq = 820;
+        noiseQ = 0.95;
+        noiseDur = 0.16;
+        noiseVol = 0.36;
+      } else if (cat === 'shotgun') {
+        oscType = 'sawtooth';
+        baseFreq = weaponId === 'brickPump12' ? 98 : 118;
+        endFreq = 30;
+        bodyDur = weaponId === 'brickPump12' ? 0.28 : 0.21;
+        bodyVol = weaponId === 'brickPump12' ? 0.56 : 0.44;
+        noiseFreq = weaponId === 'brickPump12' ? 620 : 760;
+        noiseQ = 0.7;
+        noiseDur = weaponId === 'brickPump12' ? 0.26 : 0.18;
+        noiseVol = weaponId === 'brickPump12' ? 0.5 : 0.4;
+      } else if (cat === 'sniper') {
+        oscType = 'sawtooth';
+        baseFreq = weaponId === 'block50Cal' ? 84 : 112;
+        endFreq = 26;
+        bodyDur = weaponId === 'block50Cal' ? 0.42 : 0.34;
+        bodyVol = weaponId === 'block50Cal' ? 0.65 : 0.58;
+        noiseFreq = weaponId === 'block50Cal' ? 680 : 940;
+        noiseQ = 0.65;
+        noiseDur = weaponId === 'block50Cal' ? 0.4 : 0.32;
+        noiseVol = weaponId === 'block50Cal' ? 0.55 : 0.48;
+      }
+
+      const osc = this.ctx.createOscillator();
+      osc.type = oscType;
+      osc.frequency.setValueAtTime(baseFreq, t);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, t + bodyDur);
+      const og = this.ctx.createGain();
+      og.gain.setValueAtTime(bodyVol * fallbackVol, t);
+      og.gain.exponentialRampToValueAtTime(0.001, t + bodyDur + 0.02);
+      osc.connect(og).connect(targetBus);
+      osc.start(t);
+      osc.stop(t + bodyDur + 0.03);
+
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = noiseFreq;
+      filter.Q.value = noiseQ;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(noiseVol * fallbackVol, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + noiseDur);
+      noise.connect(filter).connect(ng).connect(targetBus);
+      noise.start(t);
+      noise.stop(t + noiseDur + 0.02);
     }
 
-    const osc = this.ctx.createOscillator();
-    osc.type = oscType;
-    osc.frequency.setValueAtTime(baseFreq, t);
-    osc.frequency.exponentialRampToValueAtTime(endFreq, t + bodyDur);
-    const og = this.ctx.createGain();
-    og.gain.setValueAtTime(bodyVol * volScale, t);
-    og.gain.exponentialRampToValueAtTime(0.001, t + bodyDur + 0.02);
-    osc.connect(og).connect(this.masterGain);
-    osc.start(t);
-    osc.stop(t + bodyDur + 0.03);
-
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = this.noiseBuffer;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = noiseFreq;
-    filter.Q.value = noiseQ;
-    const ng = this.ctx.createGain();
-    ng.gain.setValueAtTime(noiseVol * volScale, t);
-    ng.gain.exponentialRampToValueAtTime(0.001, t + noiseDur);
-    noise.connect(filter).connect(ng).connect(this.masterGain);
-    noise.start(t);
-    noise.stop(t + noiseDur + 0.02);
-
-    // Pack-a-Brick audio signature (Call of Duty Zombies Pack-a-Punch style).
+    // Pack-a-Brick audio signature (layered on top of real sample or fallback).
+    const evoVol = (isPlayer ? 1.0 : 0.25) * this.sfxVolume;
     if (evolution === 2) {
       const sub = this.ctx.createOscillator();
       sub.type = 'sine';
       sub.frequency.setValueAtTime(115, t);
       sub.frequency.exponentialRampToValueAtTime(42, t + 0.11);
       const sg = this.ctx.createGain();
-      sg.gain.setValueAtTime(0.14 * volScale, t);
+      sg.gain.setValueAtTime(0.14 * evoVol, t);
       sg.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
-      sub.connect(sg).connect(this.masterGain);
+      sub.connect(sg).connect(targetBus);
       sub.start(t);
       sub.stop(t + 0.13);
 
@@ -245,21 +820,20 @@ export class ProceduralAudio {
       harm.frequency.setValueAtTime(920, t);
       harm.frequency.exponentialRampToValueAtTime(420, t + 0.075);
       const hg = this.ctx.createGain();
-      hg.gain.setValueAtTime(0.12 * volScale, t);
+      hg.gain.setValueAtTime(0.12 * evoVol, t);
       hg.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
-      harm.connect(hg).connect(this.masterGain);
+      harm.connect(hg).connect(targetBus);
       harm.start(t);
       harm.stop(t + 0.09);
     } else if (evolution === 3) {
-      // Iconic Pack-a-Punch laser-infused harmonic sweep + deep cannon thump.
       const sub = this.ctx.createOscillator();
       sub.type = 'sine';
       sub.frequency.setValueAtTime(130, t);
       sub.frequency.exponentialRampToValueAtTime(36, t + 0.16);
       const sg = this.ctx.createGain();
-      sg.gain.setValueAtTime(0.22 * volScale, t);
+      sg.gain.setValueAtTime(0.22 * evoVol, t);
       sg.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
-      sub.connect(sg).connect(this.masterGain);
+      sub.connect(sg).connect(targetBus);
       sub.start(t);
       sub.stop(t + 0.18);
 
@@ -268,9 +842,9 @@ export class ProceduralAudio {
       pew.frequency.setValueAtTime(1620, t);
       pew.frequency.exponentialRampToValueAtTime(340, t + 0.135);
       const pg = this.ctx.createGain();
-      pg.gain.setValueAtTime(0.16 * volScale, t);
+      pg.gain.setValueAtTime(0.16 * evoVol, t);
       pg.gain.exponentialRampToValueAtTime(0.001, t + 0.145);
-      pew.connect(pg).connect(this.masterGain);
+      pew.connect(pg).connect(targetBus);
       pew.start(t);
       pew.stop(t + 0.155);
 
@@ -279,21 +853,20 @@ export class ProceduralAudio {
       det.frequency.setValueAtTime(1180, t);
       det.frequency.exponentialRampToValueAtTime(260, t + 0.12);
       const dg = this.ctx.createGain();
-      dg.gain.setValueAtTime(0.13 * volScale, t);
+      dg.gain.setValueAtTime(0.13 * evoVol, t);
       dg.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
-      det.connect(dg).connect(this.masterGain);
+      det.connect(dg).connect(targetBus);
       det.start(t);
       det.stop(t + 0.14);
     } else if (evolution === 4) {
-      // Mythic OMEGA-BRICK Tier IV Wonder-Weapon report (seismic sub + dual plasma sweeps + ring).
       const sub = this.ctx.createOscillator();
       sub.type = 'sine';
       sub.frequency.setValueAtTime(155, t);
       sub.frequency.exponentialRampToValueAtTime(28, t + 0.22);
       const sg = this.ctx.createGain();
-      sg.gain.setValueAtTime(0.28 * volScale, t);
+      sg.gain.setValueAtTime(0.28 * evoVol, t);
       sg.gain.exponentialRampToValueAtTime(0.001, t + 0.23);
-      sub.connect(sg).connect(this.masterGain);
+      sub.connect(sg).connect(targetBus);
       sub.start(t);
       sub.stop(t + 0.24);
 
@@ -302,9 +875,9 @@ export class ProceduralAudio {
       pew1.frequency.setValueAtTime(2150, t);
       pew1.frequency.exponentialRampToValueAtTime(380, t + 0.16);
       const pg1 = this.ctx.createGain();
-      pg1.gain.setValueAtTime(0.18 * volScale, t);
+      pg1.gain.setValueAtTime(0.18 * evoVol, t);
       pg1.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
-      pew1.connect(pg1).connect(this.masterGain);
+      pew1.connect(pg1).connect(targetBus);
       pew1.start(t);
       pew1.stop(t + 0.18);
 
@@ -316,9 +889,9 @@ export class ProceduralAudio {
       pf.type = 'lowpass';
       pf.frequency.value = 2600;
       const pg2 = this.ctx.createGain();
-      pg2.gain.setValueAtTime(0.14 * volScale, t);
+      pg2.gain.setValueAtTime(0.14 * evoVol, t);
       pg2.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-      pew2.connect(pf).connect(pg2).connect(this.masterGain);
+      pew2.connect(pf).connect(pg2).connect(targetBus);
       pew2.start(t);
       pew2.stop(t + 0.17);
 
@@ -326,9 +899,9 @@ export class ProceduralAudio {
       ring.type = 'triangle';
       ring.frequency.setValueAtTime(2637, t + 0.015);
       const rg = this.ctx.createGain();
-      rg.gain.setValueAtTime(0.08 * volScale, t + 0.015);
+      rg.gain.setValueAtTime(0.08 * evoVol, t + 0.015);
       rg.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
-      ring.connect(rg).connect(this.masterGain);
+      ring.connect(rg).connect(targetBus);
       ring.start(t + 0.015);
       ring.stop(t + 0.19);
     }

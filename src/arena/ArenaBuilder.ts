@@ -15,7 +15,7 @@ import {
 import type { AssetLibrary } from '../assets/AssetLibrary.ts';
 import type { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PLASTIC_HEX, type PlasticPalette } from '../bricks/PlasticPalette.ts';
-import type { GraphicsQuality, PlasticColorName } from '../core/Types.ts';
+import type { GraphicsQuality, MapId, PlasticColorName } from '../core/Types.ts';
 import type { WorldCollider } from '../physics/WorldCollider.ts';
 import type {
   ArenaBlockSpec,
@@ -58,6 +58,7 @@ export class ArenaBuilder {
   private geomFactory: BrickGeometryFactory;
   private palette: PlasticPalette;
   private built = false;
+  private builtMapId: MapId | null = null;
   private ownedResources: { dispose: () => void }[] = [];
 
   constructor(geomFactory: BrickGeometryFactory, palette: PlasticPalette) {
@@ -65,13 +66,17 @@ export class ArenaBuilder {
     this.palette = palette;
   }
 
-  /** Builds the static arena once; subsequent calls just reset destructible bricks cleanly. */
+  /** Builds the static arena once per map; subsequent calls on the same map reset destructibles cleanly. */
   build(blueprint: ArenaBlueprint, world: WorldCollider): void {
-    if (this.built) {
+    if (this.built && this.builtMapId === blueprint.id) {
       this.resetDestructibles(blueprint, world);
       return;
     }
+    if (this.built) {
+      this.dispose();
+    }
     this.built = true;
+    this.builtMapId = blueprint.id;
     this.root.clear();
     this.drones.length = 0;
     world.clear();
@@ -399,6 +404,7 @@ export class ArenaBuilder {
     this.moteMesh = null;
     this.drones.length = 0;
     this.built = false;
+    this.builtMapId = null;
   }
 
   update(dt: number, time: number, focusPos?: { x: number; y: number; z: number }): void {

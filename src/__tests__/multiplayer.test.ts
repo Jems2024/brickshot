@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { createGameServer, type GameServerInstance } from '../../server/index.ts';
-import type { ServerPacket } from '../shared/Protocol.ts';
+import { getMatchRuleLimits, type ServerPacket } from '../shared/Protocol.ts';
 
 function connectClient(port: number): Promise<{
   ws: WebSocket;
@@ -183,5 +183,36 @@ describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
 
     a.ws.close();
     b.ws.close();
+  });
+
+  it('supports both match rules: 50 kills and 3-minute timed countdown', async () => {
+    expect(getMatchRuleLimits('kills')).toEqual({ scoreLimit: 50, timeLimitSec: 0 });
+    expect(getMatchRuleLimits('time')).toEqual({ scoreLimit: 0, timeLimitSec: 180 });
+
+    const c = await connectClient(port);
+    c.ws.send(JSON.stringify({
+      type: 'c:create_room',
+      name: 'TimerTest',
+      team: 'blue',
+      mode: 'tdm',
+      matchRule: 'time',
+      mapId: 'warehouseCqb',
+      difficulty: 'normal',
+      fillBots: false,
+      loadout: ['brick8Rail', 'snap9'],
+    }));
+    const welcome = await c.waitFor((p) => p.type === 's:welcome');
+    expect(welcome.type).toBe('s:welcome');
+    if (welcome.type === 's:welcome') {
+      expect(welcome.matchRule).toBe('time');
+      expect(welcome.mapId).toBe('warehouseCqb');
+    }
+    const snap = await c.waitFor((p) => p.type === 's:snapshot');
+    expect(snap.type).toBe('s:snapshot');
+    if (snap.type === 's:snapshot') {
+      expect(snap.timeRemainingSec).toBeGreaterThan(170);
+      expect(snap.timeRemainingSec).toBeLessThanOrEqual(180);
+    }
+    c.ws.close();
   });
 });

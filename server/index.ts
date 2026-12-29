@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
   isValidDifficulty,
+  isValidMapId,
+  isValidMatchRule,
   isValidMode,
   isValidTeam,
   isValidWeaponId,
@@ -27,6 +29,14 @@ const MIME_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.bin': 'application/octet-stream',
+  '.hdr': 'application/octet-stream',
   '.wasm': 'application/wasm',
   '.ico': 'image/x-icon',
 };
@@ -161,10 +171,12 @@ export function createGameServer(options: { staticDir?: string } = {}): GameServ
           }
           leaveRoom();
           const mode = isValidMode(parsed.mode) ? parsed.mode : 'tdm';
+          const matchRule = isValidMatchRule(parsed.matchRule) ? parsed.matchRule : 'kills';
+          const mapId = isValidMapId(parsed.mapId) ? parsed.mapId : 'neonBlocks';
           const difficulty = isValidDifficulty(parsed.difficulty) ? parsed.difficulty : 'normal';
           const fillBots = typeof parsed.fillBots === 'boolean' ? parsed.fillBots : true;
           const roomCode = typeof parsed.roomCode === 'string' ? parsed.roomCode : undefined;
-          const room = roomManager.createRoom({ mode, difficulty, fillBots, roomCode });
+          const room = roomManager.createRoom({ mode, matchRule, mapId, difficulty, fillBots, roomCode });
           if (!room) {
             sendPacket(ws, { type: 's:error', message: 'Límite de salas alcanzado.' });
             return;

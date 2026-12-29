@@ -46,9 +46,12 @@ export class DebrisPhysics {
   readonly group = new THREE.Group();
   private debrisMesh: THREE.InstancedMesh;
   private cubeMesh: THREE.InstancedMesh;
+  private cubeHaloMesh: THREE.InstancedMesh;
+  private cubeBeamMesh: THREE.InstancedMesh;
   private debris: DebrisParticle[] = [];
   private cubes: EvoCube[] = [];
   private nextCubeId = 1;
+  private netCubePhase = 0;
   private bus: EventBus;
   private dummy = new THREE.Object3D();
   private tmpColor = new THREE.Color();
@@ -64,24 +67,51 @@ export class DebrisPhysics {
     const debrisMat = palette.createInstancedBase(0.24, 0.88);
     this.debrisMesh = new THREE.InstancedMesh(unitGeom, debrisMat, MAX_DEBRIS);
     this.debrisMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.debrisMesh.frustumCulled = false;
     this.debrisMesh.castShadow = false;
     this.debrisMesh.receiveShadow = true;
     this.debrisMesh.count = MAX_DEBRIS;
 
-    const cubeMat = new THREE.MeshPhysicalMaterial({
+    const cubeMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      emissive: 0x164e63,
-      emissiveIntensity: 0.75,
-      roughness: 0.14,
-      metalness: 0.1,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
+      emissive: 0xe8b44c,
+      emissiveIntensity: 0.95,
+      roughness: 0.16,
+      metalness: 0.12,
     });
     this.cubeMesh = new THREE.InstancedMesh(unitGeom, cubeMat, MAX_CUBES);
     this.cubeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.cubeMesh.frustumCulled = false;
     this.cubeMesh.castShadow = false;
     this.cubeMesh.receiveShadow = false;
     this.cubeMesh.count = MAX_CUBES;
+
+    const haloGeom = new THREE.RingGeometry(0.3, 0.54, 24);
+    haloGeom.rotateX(-Math.PI / 2);
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.cubeHaloMesh = new THREE.InstancedMesh(haloGeom, haloMat, MAX_CUBES);
+    this.cubeHaloMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.cubeHaloMesh.frustumCulled = false;
+    this.cubeHaloMesh.count = MAX_CUBES;
+
+    const beamGeom = new THREE.CylinderGeometry(0.05, 0.18, 2.2, 10, 1, true);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.3,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.cubeBeamMesh = new THREE.InstancedMesh(beamGeom, beamMat, MAX_CUBES);
+    this.cubeBeamMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.cubeBeamMesh.frustumCulled = false;
+    this.cubeBeamMesh.count = MAX_CUBES;
 
     for (let i = 0; i < MAX_DEBRIS; i++) {
       this.debris.push({
@@ -119,14 +149,69 @@ export class DebrisPhysics {
       this.dummy.updateMatrix();
       this.cubeMesh.setMatrixAt(i, this.dummy.matrix);
       this.cubeMesh.setColorAt(i, this.tmpColor.setHex(0x22e8ff));
+      this.cubeHaloMesh.setMatrixAt(i, this.dummy.matrix);
+      this.cubeHaloMesh.setColorAt(i, this.tmpColor.setHex(0x22e8ff));
+      this.cubeBeamMesh.setMatrixAt(i, this.dummy.matrix);
+      this.cubeBeamMesh.setColorAt(i, this.tmpColor.setHex(0x22e8ff));
     }
 
-    this.group.add(this.debrisMesh, this.cubeMesh);
+    this.group.add(this.debrisMesh, this.cubeMesh, this.cubeHaloMesh, this.cubeBeamMesh);
+  }
+
+  private setCubeColorAt(index: number, hex: number): void {
+    this.tmpColor.setHex(hex);
+    this.cubeMesh.setColorAt(index, this.tmpColor);
+    this.cubeHaloMesh.setColorAt(index, this.tmpColor);
+    this.cubeBeamMesh.setColorAt(index, this.tmpColor);
+  }
+
+  private hideCubeVisual(index: number): void {
+    this.dummy.position.set(0, -100, 0);
+    this.dummy.scale.setScalar(0);
+    this.dummy.updateMatrix();
+    this.cubeMesh.setMatrixAt(index, this.dummy.matrix);
+    this.cubeHaloMesh.setMatrixAt(index, this.dummy.matrix);
+    this.cubeBeamMesh.setMatrixAt(index, this.dummy.matrix);
+  }
+
+  private writeCubeVisual(index: number, x: number, y: number, z: number, bobPhase: number): void {
+    const pulse = 0.5 + Math.sin(bobPhase * 1.4) * 0.05;
+    this.dummy.position.set(x, y + Math.sin(bobPhase) * 0.16, z);
+    this.dummy.rotation.set(0.35, bobPhase * 0.9, 0.25);
+    this.dummy.scale.setScalar(pulse);
+    this.dummy.updateMatrix();
+    this.cubeMesh.setMatrixAt(index, this.dummy.matrix);
+
+    const haloPulse = 0.92 + Math.sin(bobPhase * 1.6) * 0.14;
+    this.dummy.position.set(x, 0.06, z);
+    this.dummy.rotation.set(0, bobPhase * 0.6, 0);
+    this.dummy.scale.setScalar(haloPulse);
+    this.dummy.updateMatrix();
+    this.cubeHaloMesh.setMatrixAt(index, this.dummy.matrix);
+
+    this.dummy.position.set(x, Math.max(0.95, y + 0.45), z);
+    this.dummy.rotation.set(0, 0, 0);
+    this.dummy.scale.set(1, 0.95 + Math.sin(bobPhase * 1.2) * 0.1, 1);
+    this.dummy.updateMatrix();
+    this.cubeBeamMesh.setMatrixAt(index, this.dummy.matrix);
   }
 
   clear(): void {
-    for (const d of this.debris) d.active = false;
-    for (const c of this.cubes) c.active = false;
+    for (let i = 0; i < MAX_DEBRIS; i++) {
+      this.debris[i].active = false;
+      this.dummy.position.set(0, -100, 0);
+      this.dummy.scale.setScalar(0);
+      this.dummy.updateMatrix();
+      this.debrisMesh.setMatrixAt(i, this.dummy.matrix);
+    }
+    for (let i = 0; i < MAX_CUBES; i++) {
+      this.cubes[i].active = false;
+      this.hideCubeVisual(i);
+    }
+    this.debrisMesh.instanceMatrix.needsUpdate = true;
+    this.cubeMesh.instanceMatrix.needsUpdate = true;
+    this.cubeHaloMesh.instanceMatrix.needsUpdate = true;
+    this.cubeBeamMesh.instanceMatrix.needsUpdate = true;
   }
 
   spawnBrickBurst(
@@ -210,12 +295,48 @@ export class DebrisPhysics {
       const angle = (spawned / count) * Math.PI * 2 + Math.random() * 0.5;
       c.vel.set(Math.cos(angle) * 3.2, 4.4 + Math.random() * 1.4, Math.sin(angle) * 3.2);
       c.colorHex = CUBE_COLORS[spawned % CUBE_COLORS.length];
-      this.cubeMesh.setColorAt(i, this.tmpColor.setHex(c.colorHex));
+      this.setCubeColorAt(i, c.colorHex);
       spawned++;
     }
     if (this.cubeMesh.instanceColor) {
       this.cubeMesh.instanceColor.needsUpdate = true;
     }
+    if (this.cubeHaloMesh.instanceColor) {
+      this.cubeHaloMesh.instanceColor.needsUpdate = true;
+    }
+    if (this.cubeBeamMesh.instanceColor) {
+      this.cubeBeamMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  /** Renders authoritative online Evo Cubes with ground halos and vertical beacons. */
+  syncNetCubes(
+    netCubes: readonly { id: number; pos: Vec3; colorIndex: number }[],
+    dt: number,
+  ): void {
+    this.netCubePhase += dt * 4.2;
+    const count = Math.min(netCubes.length, MAX_CUBES);
+    for (let i = 0; i < count; i++) {
+      const nc = netCubes[i];
+      const c = this.cubes[i];
+      c.active = true;
+      c.id = nc.id;
+      c.pos.set(nc.pos.x, nc.pos.y, nc.pos.z);
+      c.colorHex = CUBE_COLORS[nc.colorIndex % CUBE_COLORS.length];
+      this.setCubeColorAt(i, c.colorHex);
+      const phase = this.netCubePhase + (nc.id % 7) * 0.9;
+      this.writeCubeVisual(i, nc.pos.x, Math.max(0.68, nc.pos.y + 0.35), nc.pos.z, phase);
+    }
+    for (let i = count; i < MAX_CUBES; i++) {
+      this.cubes[i].active = false;
+      this.hideCubeVisual(i);
+    }
+    this.cubeMesh.instanceMatrix.needsUpdate = true;
+    this.cubeHaloMesh.instanceMatrix.needsUpdate = true;
+    this.cubeBeamMesh.instanceMatrix.needsUpdate = true;
+    if (this.cubeMesh.instanceColor) this.cubeMesh.instanceColor.needsUpdate = true;
+    if (this.cubeHaloMesh.instanceColor) this.cubeHaloMesh.instanceColor.needsUpdate = true;
+    if (this.cubeBeamMesh.instanceColor) this.cubeBeamMesh.instanceColor.needsUpdate = true;
   }
 
   getActiveCubes(): readonly EvoCube[] {
@@ -231,6 +352,7 @@ export class DebrisPhysics {
     world: WorldCollider,
     collectors: { id: string; pos: Vec3; isPlayer: boolean; active: boolean }[],
     onPickup: (collectorId: string, isPlayer: boolean) => void,
+    skipCubeSim = false,
   ): void {
     let bouncedThisFrame = false;
 
@@ -299,23 +421,23 @@ export class DebrisPhysics {
       this.bus.emit('brickBounce', { intensity: 0.6 });
     }
 
+    if (skipCubeSim) {
+      this.debrisMesh.instanceMatrix.needsUpdate = true;
+      return;
+    }
+
     // Update floating magnetic Evo Cubes.
     for (let i = 0; i < MAX_CUBES; i++) {
       const c = this.cubes[i];
       if (!c.active) {
-        this.dummy.position.set(0, -100, 0);
-        this.dummy.scale.setScalar(0);
-        this.dummy.updateMatrix();
-        this.cubeMesh.setMatrixAt(i, this.dummy.matrix);
+        this.hideCubeVisual(i);
         continue;
       }
 
       c.age += dt;
       if (c.age >= c.life) {
         c.active = false;
-        this.dummy.scale.setScalar(0);
-        this.dummy.updateMatrix();
-        this.cubeMesh.setMatrixAt(i, this.dummy.matrix);
+        this.hideCubeVisual(i);
         continue;
       }
 
@@ -325,8 +447,8 @@ export class DebrisPhysics {
       c.pos.y += c.vel.y * dt;
       c.pos.z += c.vel.z * dt;
 
-      if (c.pos.y < 0.42) {
-        c.pos.y = 0.42;
+      if (c.pos.y < 0.68) {
+        c.pos.y = 0.68;
         if (Math.abs(c.vel.y) > 1.2) {
           c.vel.y = -c.vel.y * 0.42;
         } else {
@@ -335,6 +457,13 @@ export class DebrisPhysics {
         c.vel.x *= 0.88;
         c.vel.z *= 0.88;
       }
+
+      // Arena perimeter containment.
+      const bound = 18.2;
+      if (c.pos.x < -bound) { c.pos.x = -bound; c.vel.x = Math.abs(c.vel.x) * 0.5; }
+      if (c.pos.x > bound) { c.pos.x = bound; c.vel.x = -Math.abs(c.vel.x) * 0.5; }
+      if (c.pos.z < -bound) { c.pos.z = -bound; c.vel.z = Math.abs(c.vel.z) * 0.5; }
+      if (c.pos.z > bound) { c.pos.z = bound; c.vel.z = -Math.abs(c.vel.z) * 0.5; }
 
       // Simple obstacle containment.
       if (world.intersects(c.pos.x - 0.25, c.pos.y - 0.1, c.pos.z - 0.25, c.pos.x + 0.25, c.pos.y + 0.3, c.pos.z + 0.25)) {
@@ -365,21 +494,16 @@ export class DebrisPhysics {
       }
 
       if (collected) {
-        this.dummy.scale.setScalar(0);
-        this.dummy.updateMatrix();
-        this.cubeMesh.setMatrixAt(i, this.dummy.matrix);
+        this.hideCubeVisual(i);
         continue;
       }
 
-      const pulse = 0.36 + Math.sin(c.bobPhase * 1.4) * 0.04;
-      this.dummy.position.set(c.pos.x, c.pos.y + Math.sin(c.bobPhase) * 0.12, c.pos.z);
-      this.dummy.rotation.set(0.35, c.bobPhase * 0.85, 0.25);
-      this.dummy.scale.setScalar(pulse);
-      this.dummy.updateMatrix();
-      this.cubeMesh.setMatrixAt(i, this.dummy.matrix);
+      this.writeCubeVisual(i, c.pos.x, c.pos.y, c.pos.z, c.bobPhase);
     }
 
     this.debrisMesh.instanceMatrix.needsUpdate = true;
     this.cubeMesh.instanceMatrix.needsUpdate = true;
+    this.cubeHaloMesh.instanceMatrix.needsUpdate = true;
+    this.cubeBeamMesh.instanceMatrix.needsUpdate = true;
   }
 }

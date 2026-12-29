@@ -2,6 +2,8 @@ import type {
   Difficulty,
   GameMode,
   LoadoutPair,
+  MapId,
+  MatchRule,
   PlasticColorName,
   TeamId,
   Vec3,
@@ -20,9 +22,25 @@ export const NET_CONFIG = {
   MAX_PLAYERS_TDM: 8,
   MAX_PLAYERS_FFA: 6,
   EMPTY_ROOM_GRACE_MS: 30_000,
-  SCORE_LIMIT: 30,
-  TIME_LIMIT_SEC: 240,
+  SCORE_LIMIT: 50,
+  TIME_LIMIT_SEC: 180,
 } as const;
+
+export function isValidMatchRule(v: unknown): v is MatchRule {
+  return v === 'kills' || v === 'time';
+}
+
+export const VALID_MAPS: readonly MapId[] = ['neonBlocks', 'industrialRoof', 'warehouseCqb'];
+
+export function isValidMapId(v: unknown): v is MapId {
+  return typeof v === 'string' && (VALID_MAPS as readonly string[]).includes(v);
+}
+
+export function getMatchRuleLimits(rule: MatchRule): { scoreLimit: number; timeLimitSec: number } {
+  return rule === 'time'
+    ? { scoreLimit: 0, timeLimitSec: NET_CONFIG.TIME_LIMIT_SEC }
+    : { scoreLimit: NET_CONFIG.SCORE_LIMIT, timeLimitSec: 0 };
+}
 
 export const VALID_WEAPONS: readonly WeaponId[] = [
   'snap9',
@@ -89,6 +107,8 @@ export function isValidDifficulty(v: unknown): v is Difficulty {
 export interface RoomSummary {
   roomCode: string;
   mode: GameMode;
+  matchRule?: MatchRule;
+  mapId?: MapId;
   difficulty: Difficulty;
   fillBots: boolean;
   humans: number;
@@ -156,6 +176,8 @@ export type ClientPacket =
       name: string;
       team?: TeamId;
       mode: GameMode;
+      matchRule?: MatchRule;
+      mapId?: MapId;
       difficulty: Difficulty;
       fillBots: boolean;
       loadout?: LoadoutPair;
@@ -203,6 +225,8 @@ export type ServerPacket =
       roomCode: string;
       team: TeamId;
       mode: GameMode;
+      matchRule?: MatchRule;
+      mapId?: MapId;
       difficulty: Difficulty;
       fillBots: boolean;
       loadout: LoadoutPair;

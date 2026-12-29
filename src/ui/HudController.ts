@@ -1,5 +1,118 @@
-import type { HudState, WeaponId } from '../core/Types.ts';
+import type { HudState, Vec3, WeaponId } from '../core/Types.ts';
 import { EVO_THRESHOLDS } from '../weapons/WeaponStats.ts';
+
+export type LowHealthTier = 'normal' | 'caution' | 'warning' | 'critical';
+
+export interface LowHealthState {
+  tier: LowHealthTier;
+  severity: number;
+  showBanner: boolean;
+  bannerText: string;
+  tagText: string;
+  criticalLatched: boolean;
+  redOverlayOpacity: number;
+}
+
+/**
+ * Returns the camera-relative horizontal angle (radians) from the player to an attacker.
+ * 0 = straight ahead (top), +π/2 = right, ±π = behind (bottom), -π/2 = left.
+ */
+export function computeRelativeDamageAngleRad(
+  playerPos: Vec3,
+  playerYaw: number,
+  fromPos: Vec3,
+): number {
+  const dx = fromPos.x - playerPos.x;
+  const dz = fromPos.z - playerPos.z;
+  const cos = Math.cos(playerYaw);
+  const sin = Math.sin(playerYaw);
+  const rx = dx * cos - dz * sin;
+  const forward = -(dx * sin + dz * cos);
+  return Math.atan2(rx, forward);
+}
+
+/**
+ * Classifies player HP into HUD warning tiers and visual severity [0..1].
+ * Dropping to <= 20% latches a persistent full-screen red overlay until HP recovers to >= 95%.
+ */
+export function computeLowHealthState(
+  hp: number,
+  maxHp: number,
+  alive: boolean,
+  wasCriticalLatched = false,
+): LowHealthState {
+  if (!alive || maxHp <= 0) {
+    return {
+      tier: 'normal',
+      severity: 0,
+      showBanner: false,
+      bannerText: '',
+      tagText: 'SALUD',
+      criticalLatched: false,
+      redOverlayOpacity: 0,
+    };
+  }
+  const ratio = hp / maxHp;
+  const latched = ratio <= 0.2 ? true : wasCriticalLatched && ratio < 0.95;
+
+  if (ratio <= 0.2) {
+    return {
+      tier: 'critical',
+      severity: Math.min(1, 0.75 + ((0.2 - Math.max(0, ratio)) / 0.2) * 0.25),
+      showBanner: true,
+      bannerText: '¡SALUD CRÍTICA!',
+      tagText: 'CRÍTICO',
+      criticalLatched: true,
+      redOverlayOpacity: 1.0,
+    };
+  }
+  if (latched) {
+    const recoverT = Math.min(1, Math.max(0, (ratio - 0.2) / 0.75));
+    const redOverlayOpacity = 0.88 - recoverT * 0.5;
+    const severity = 0.85 - recoverT * 0.47;
+    const stillLow = ratio <= 0.45;
+    return {
+      tier: stillLow ? 'critical' : 'warning',
+      severity,
+      showBanner: true,
+      bannerText: stillLow ? 'SALUD BAJA · BUSCA COBERTURA' : 'RECUPERANDO SALUD...',
+      tagText: stillLow ? 'SALUD BAJA' : 'RECUPERANDO',
+      criticalLatched: true,
+      redOverlayOpacity,
+    };
+  }
+  if (ratio <= 0.35) {
+    return {
+      tier: 'warning',
+      severity: Math.min(1, Math.max(0, (0.35 - ratio) / 0.35)),
+      showBanner: true,
+      bannerText: 'SALUD BAJA · BUSCA COBERTURA',
+      tagText: 'SALUD BAJA',
+      criticalLatched: false,
+      redOverlayOpacity: 0.42,
+    };
+  }
+  if (ratio <= 0.6) {
+    return {
+      tier: 'caution',
+      severity: 0,
+      showBanner: false,
+      bannerText: '',
+      tagText: 'DAÑADO',
+      criticalLatched: false,
+      redOverlayOpacity: 0,
+    };
+  }
+  return {
+    tier: 'normal',
+    severity: 0,
+    showBanner: false,
+    bannerText: '',
+    tagText: 'SALUD',
+    criticalLatched: false,
+    redOverlayOpacity: 0,
+  };
+}
 
 export class HudController {
   private root: HTMLElement;
@@ -13,6 +126,9 @@ export class HudController {
 
   private els!: {
     vignette: HTMLElement;
+    lowHpOverlay: HTMLElement;
+    damageArcs: HTMLElement;
+    lowHpBanner: HTMLElement;
     sniperScope: HTMLElement;
     dmgLayer: HTMLElement;
     nameplates: HTMLElement;
@@ -38,6 +154,9 @@ export class HudController {
     hpCard: HTMLElement;
     hpAlert: HTMLElement;
     hpVal: HTMLElement;
+    hpDelta: HTMLElement;
+    hpTag: HTMLElement;
+    hpTrail: HTMLElement;
     hpBar: HTMLElement;
     evoLevel: HTMLElement;
     evoCubes: HTMLElement;
@@ -53,6 +172,7 @@ export class HudController {
   };
 
   private dmgPool: HTMLDivElement[] = [];
+  private dmgArcPool: HTMLDivElement[] = [];
   private nameplatePool: { root: HTMLDivElement; nameEl: HTMLDivElement; fillEl: HTMLDivElement }[] = [];
   private lastFeedKey = '';
   private lastSlotsKey = '';
@@ -63,6 +183,14 @@ export class HudController {
   private hitmarkerPeakDuration = 0.17;
   private showFps = true;
   private showReticle = true;
+  private lastHp = 100;
+  private trailHpPct = 100;
+  private trailHoldUntilMs = 0;
+  private recentDmgTotal = 0;
+  private recentDmgExpiresMs = 0;
+  private joltUntilMs = 0;
+  private lastUpdateMs = 0;
+  private criticalLatched = false;
 
   constructor(
     root: HTMLElement,
@@ -105,6 +233,9 @@ export class HudController {
   private renderShell(): void {
     this.root.innerHTML = `
       <div class="hud-damage-vignette" id="hud-vignette"></div>
+      <div class="hud-low-hp-overlay" id="hud-low-hp-overlay"></div>
+      <div class="hud-damage-arcs" id="hud-damage-arcs"></div>
+      <div class="hud-low-hp-banner" id="hud-low-hp-banner"></div>
       <div class="hud-sniper-scope" id="hud-sniper-scope">
         <div class="scope-frame">
           <div class="scope-studs-top"><i></i><i></i><i></i><i></i></div>
@@ -192,10 +323,16 @@ export class HudController {
         <div class="hud-card hud-card-hp" id="hud-hp-card">
           <div class="hp-alert-badge" id="hud-hp-alert">!</div>
           <div class="hp-row">
-            <span class="hp-val" id="hud-hp-val">100</span>
-            <span class="hp-tag">SALUD</span>
+            <div class="hp-val-wrap">
+              <span class="hp-val" id="hud-hp-val">100</span>
+              <span class="hp-delta" id="hud-hp-delta"></span>
+            </div>
+            <span class="hp-tag" id="hud-hp-tag">SALUD</span>
           </div>
-          <div class="bar-bg"><div class="bar-fill-hp" id="hud-hp-bar" style="width:100%"></div></div>
+          <div class="bar-bg">
+            <div class="bar-fill-hp-trail" id="hud-hp-trail" style="width:100%"></div>
+            <div class="bar-fill-hp" id="hud-hp-bar" style="width:100%"></div>
+          </div>
         </div>
         <div class="hud-card">
           <div class="evo-header">
@@ -235,6 +372,9 @@ export class HudController {
 
     this.els = {
       vignette: this.root.querySelector('#hud-vignette')!,
+      lowHpOverlay: this.root.querySelector('#hud-low-hp-overlay')!,
+      damageArcs: this.root.querySelector('#hud-damage-arcs')!,
+      lowHpBanner: this.root.querySelector('#hud-low-hp-banner')!,
       sniperScope: this.root.querySelector('#hud-sniper-scope')!,
       dmgLayer: this.root.querySelector('#hud-dmg-layer')!,
       nameplates: this.root.querySelector('#hud-nameplates')!,
@@ -260,6 +400,9 @@ export class HudController {
       hpCard: this.root.querySelector('#hud-hp-card')!,
       hpAlert: this.root.querySelector('#hud-hp-alert')!,
       hpVal: this.root.querySelector('#hud-hp-val')!,
+      hpDelta: this.root.querySelector('#hud-hp-delta')!,
+      hpTag: this.root.querySelector('#hud-hp-tag')!,
+      hpTrail: this.root.querySelector('#hud-hp-trail')!,
       hpBar: this.root.querySelector('#hud-hp-bar')!,
       evoLevel: this.root.querySelector('#hud-evo-level')!,
       evoCubes: this.root.querySelector('#hud-evo-cubes')!,
@@ -275,6 +418,14 @@ export class HudController {
     };
 
     // Pre-allocate pooled DOM nodes for zero per-frame innerHTML churn.
+    for (let i = 0; i < 6; i++) {
+      const arcEl = document.createElement('div');
+      arcEl.className = 'dmg-arc';
+      arcEl.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true"><path d="M27 16 A40 40 0 0 1 73 16 L69 22 A34 34 0 0 0 31 22 Z" fill="#dc544c"/><path d="M44 10 L50 3 L56 10 Z" fill="#f0a89a"/></svg>`;
+      this.els.damageArcs.appendChild(arcEl);
+      this.dmgArcPool.push(arcEl);
+    }
+
     for (let i = 0; i < 16; i++) {
       const el = document.createElement('div');
       el.className = 'dmg-num dmg-body';
@@ -334,7 +485,15 @@ export class HudController {
     const mm = String(Math.floor(secs / 60)).padStart(2, '0');
     const ss = String(secs % 60).padStart(2, '0');
     this.els.timer.textContent = `${mm}:${ss}`;
-    this.els.goal.textContent = s.mode === 'tdm' ? `OBJ ${s.scoreLimit}` : `SOLO · ${s.scoreLimit}`;
+    this.els.timer.classList.toggle('urgent', s.matchRule === 'time' && secs <= 15 && secs > 0);
+    this.els.goal.textContent =
+      s.matchRule === 'time'
+        ? s.mode === 'tdm'
+          ? 'TIEMPO · 3 MIN'
+          : 'SOLO · 3 MIN'
+        : s.mode === 'tdm'
+          ? `OBJ ${s.scoreLimit} KILLS`
+          : `SOLO · ${s.scoreLimit} KILLS`;
     this.els.kd.textContent = `B ${s.playerKills} · M ${s.playerDeaths}`;
     this.els.fps.textContent = `${Math.round(s.fps)} FPS`;
     this.els.backend.textContent = s.backend;
@@ -347,8 +506,44 @@ export class HudController {
       this.els.onlineBadge.style.display = 'none';
     }
 
-    // Damage vignette
-    this.els.vignette.style.opacity = s.damageFlash > 0 ? String(Math.min(1, s.damageFlash)) : '0';
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const dt = this.lastUpdateMs > 0 ? Math.min(0.1, (nowMs - this.lastUpdateMs) / 1000) : 0.016;
+    this.lastUpdateMs = nowMs;
+
+    // Damage vignette (immediate impact flash)
+    this.els.vignette.style.opacity =
+      s.damageFlash > 0 ? Math.min(1, s.damageFlash * 1.15).toFixed(3) : '0';
+
+    // Directional hit arcs pointing toward attackers
+    for (let i = 0; i < this.dmgArcPool.length; i++) {
+      const el = this.dmgArcPool[i];
+      const arc = s.damageIndicators[i];
+      if (!arc || !s.alive) {
+        if (el.style.display !== 'none') el.style.display = 'none';
+        continue;
+      }
+      const angle = computeRelativeDamageAngleRad(s.playerPos, s.playerYaw, arc.fromPos);
+      const scale = 0.96 + arc.intensity * 0.1;
+      const opacity = Math.max(0, arc.life * Math.min(1, 0.55 + arc.intensity * 0.45));
+      el.style.transform = `translate(-50%, -50%) rotate(${angle.toFixed(4)}rad) scale(${scale.toFixed(3)})`;
+      el.style.opacity = opacity.toFixed(3);
+      if (el.style.display !== 'block') el.style.display = 'block';
+    }
+
+    // Persistent low-health red overlay (latches at <= 20% HP until health returns to >= 95%)
+    const lowState = computeLowHealthState(s.hp, s.maxHp, s.alive, this.criticalLatched);
+    this.criticalLatched = lowState.criticalLatched;
+    this.els.lowHpOverlay.classList.toggle('active', lowState.redOverlayOpacity > 0);
+    this.els.lowHpOverlay.classList.toggle('warning', lowState.tier === 'warning');
+    this.els.lowHpOverlay.classList.toggle('critical', lowState.tier === 'critical');
+    this.els.lowHpOverlay.classList.toggle('latched', lowState.criticalLatched);
+    this.els.lowHpOverlay.style.setProperty('--low-hp-strength', lowState.severity.toFixed(3));
+    this.els.lowHpOverlay.style.setProperty('--low-hp-opacity', lowState.redOverlayOpacity.toFixed(3));
+    this.els.lowHpBanner.classList.toggle('visible', lowState.showBanner);
+    this.els.lowHpBanner.classList.toggle('critical', lowState.tier === 'critical');
+    if (lowState.showBanner && this.els.lowHpBanner.textContent !== lowState.bannerText) {
+      this.els.lowHpBanner.textContent = lowState.bannerText;
+    }
 
     // Respawn
     this.els.respawn.classList.toggle('visible', !s.alive && !s.matchEnded);
@@ -454,15 +649,59 @@ export class HudController {
 
     this.els.lockHint.classList.toggle('visible', !this.touchMode && !s.pointerLocked && !s.matchEnded);
 
-    // Health
+    // Health, trailing damage bar, delta readout, and low-health tiers
     const hpInt = Math.ceil(s.hp);
-    const hpPct = Math.max(0, Math.min(100, (s.hp / s.maxHp) * 100));
-    const isDamaged = hpInt < 95 || s.damageFlash > 0.05;
+    const hpPct = s.maxHp > 0 ? Math.max(0, Math.min(100, (s.hp / s.maxHp) * 100)) : 0;
+    if (!s.alive) {
+      this.trailHpPct = hpPct;
+      this.recentDmgTotal = 0;
+      this.joltUntilMs = 0;
+    } else if (s.hp < this.lastHp - 0.1) {
+      const lost = Math.max(1, Math.round(this.lastHp - s.hp));
+      this.recentDmgTotal = nowMs < this.recentDmgExpiresMs ? this.recentDmgTotal + lost : lost;
+      this.recentDmgExpiresMs = nowMs + 900;
+      this.trailHoldUntilMs = nowMs + 220;
+      this.joltUntilMs = nowMs + 240;
+    } else if (s.hp > this.lastHp + 20) {
+      this.trailHpPct = hpPct;
+      this.recentDmgTotal = 0;
+      this.joltUntilMs = 0;
+    }
+    if (hpPct > this.trailHpPct) {
+      this.trailHpPct = hpPct;
+    } else if (nowMs >= this.trailHoldUntilMs && this.trailHpPct > hpPct) {
+      this.trailHpPct = Math.max(hpPct, this.trailHpPct - dt * 55);
+    }
+    this.lastHp = s.hp;
+
+    const isDamaged = lowState.tier !== 'normal' || s.damageFlash > 0.05;
+    const isLow = lowState.tier === 'warning' || lowState.tier === 'critical';
+    const isCrit = lowState.tier === 'critical';
+    const showDelta = s.alive && nowMs < this.recentDmgExpiresMs && this.recentDmgTotal > 0;
+
     this.els.hpVal.textContent = String(hpInt);
-    this.els.hpBar.style.width = `${hpPct}%`;
-    this.els.hpBar.classList.toggle('low', isDamaged);
+    this.els.hpVal.classList.toggle('critical', isCrit);
+    this.els.hpTag.textContent = lowState.tagText;
+    this.els.hpTag.classList.toggle('low', isLow);
+    this.els.hpTag.classList.toggle('critical', isCrit);
+    this.els.hpDelta.classList.toggle('visible', showDelta);
+    if (showDelta) {
+      const deltaTxt = `-${this.recentDmgTotal}`;
+      if (this.els.hpDelta.textContent !== deltaTxt) {
+        this.els.hpDelta.textContent = deltaTxt;
+      }
+    }
+    this.els.hpTrail.style.width = `${this.trailHpPct.toFixed(1)}%`;
+    this.els.hpBar.style.width = `${hpPct.toFixed(1)}%`;
+    this.els.hpBar.classList.toggle('caution', lowState.tier === 'caution');
+    this.els.hpBar.classList.toggle('low', lowState.tier === 'warning');
+    this.els.hpBar.classList.toggle('critical', isCrit);
     this.els.hpCard.classList.toggle('damaged', isDamaged);
-    this.els.hpAlert.classList.toggle('visible', isDamaged);
+    this.els.hpCard.classList.toggle('low', isLow);
+    this.els.hpCard.classList.toggle('critical', isCrit);
+    this.els.hpCard.classList.toggle('hit-jolt', nowMs < this.joltUntilMs);
+    this.els.hpAlert.classList.toggle('visible', isLow || s.damageFlash > 0.12);
+    this.els.hpAlert.classList.toggle('critical', isCrit);
 
     // Evolution
     this.els.evoLevel.textContent =
@@ -517,7 +756,6 @@ export class HudController {
         .join('');
     }
 
-    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (nowMs - this.lastRadarDrawMs >= 50) {
       this.lastRadarDrawMs = nowMs;
       this.drawRadar(s);

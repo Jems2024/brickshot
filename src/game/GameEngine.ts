@@ -1,5 +1,8 @@
 import * as THREE from 'three/webgpu';
-import { createBrickboxArena, type ArenaBlueprint } from '../arena/ArenaBlueprint.ts';
+import {
+  createArenaBlueprint,
+  type ArenaBlueprint,
+} from '../arena/ArenaBlueprint.ts';
 import { ArenaBuilder } from '../arena/ArenaBuilder.ts';
 import { GOLDEN_HOUR_SUN_DIR } from '../arena/GoldenHourSky.ts';
 import { AssetLibrary } from '../assets/AssetLibrary.ts';
@@ -18,11 +21,13 @@ import {
   resolveDefaultQuality,
 } from '../core/RendererFactory.ts';
 import type {
+  DamageIndicatorArc,
   DamageNumberPopup,
   GraphicsQuality,
   HudState,
   KillFeedEntry,
   LoadoutPair,
+  MapId,
   MatchConfig,
   RadarBlip,
   ScoreboardRow,
@@ -39,7 +44,12 @@ import { RemoteCombatants } from '../net/RemoteCombatants.ts';
 import { createCharacterState, stepCharacterPhysics } from '../physics/CharacterPhysics.ts';
 import { DebrisPhysics } from '../physics/DebrisPhysics.ts';
 import { WorldCollider } from '../physics/WorldCollider.ts';
-import type { NetCubeSnapshot, NetInputCommand, ServerPacket } from '../shared/Protocol.ts';
+import {
+  getMatchRuleLimits,
+  type NetCubeSnapshot,
+  type NetInputCommand,
+  type ServerPacket,
+} from '../shared/Protocol.ts';
 import {
   createShotSeed,
   generatePelletDirections,
@@ -141,18 +151,21 @@ export class GameEngine {
   private phase: GamePhase = 'menu';
   private config: MatchConfig = {
     mode: 'tdm',
+    matchRule: 'kills',
+    mapId: 'neonBlocks',
     difficulty: 'normal',
     playerTeam: 'red',
     loadout: loadSavedLoadout(),
     graphicsQuality: undefined,
     autoFire: loadAutoFirePref(),
-    scoreLimit: 30,
-    timeLimitSec: 240,
+    scoreLimit: 50,
+    timeLimitSec: 0,
     sensitivity: 1.0,
     volume: 0.7,
   };
 
-  private timeRemainingSec = 240;
+  private timeRemainingSec = 0;
+  private matchElapsedSec = 0;
   private accumulator = 0;
   private lastTimeMs = 0;
   private simTime = 0;
@@ -164,6 +177,9 @@ export class GameEngine {
   private hitmarkerKind: 'body' | 'head' | 'kill' = 'body';
   private damageFlash = 0;
   private damageAngleRad = 0;
+  private damageIndicators: DamageIndicatorArc[] = [];
+  private nextDamageIndicatorId = 1;
+  private lastHitPacketDamageMs = 0;
   private killBannerTimer = 0;
   private killBannerText = '';
   private evoBannerTimer = 0;
@@ -209,7 +225,7 @@ export class GameEngine {
     this.canvas = canvas;
     this.isTouch = isTouchDevice();
     this.brickBuilder = new BrickBuilder(this.geomFactory, this.palette);
-    this.arenaBlueprint = createBrickboxArena();
+    this.arenaBlueprint = createArenaBlueprint('neonBlocks');
     this.arenaBuilder = new ArenaBuilder(this.geomFactory, this.palette);
     this.debris = new DebrisPhysics(this.geomFactory, this.palette, this.bus);
     this.weapons = new WeaponSystem(this.brickBuilder, this.bus, this.palette);
@@ -220,6 +236,8 @@ export class GameEngine {
     this.baseFov = savedSettings.fov;
     this.config = {
       mode: 'tdm',
+      matchRule: 'kills',
+      mapId: 'neonBlocks',
       difficulty: 'normal',
       playerTeam: savedSettings.team,
       loadout: loadSavedLoadout(),
@@ -233,10 +251,11 @@ export class GameEngine {
       showReticle: savedSettings.showReticle,
       sfxVolume: savedSettings.sfxVolume,
       uiVolume: savedSettings.uiVolume,
+      musicVolume: savedSettings.musicVolume,
       preferredRenderer: savedSettings.preferredRenderer,
       nickname: savedSettings.nickname,
-      scoreLimit: 30,
-      timeLimitSec: 240,
+      scoreLimit: 50,
+      timeLimitSec: 0,
       sensitivity: savedSettings.sensitivity,
       volume: savedSettings.masterVolume,
     };
@@ -387,6 +406,7 @@ export class GameEngine {
     this.audio.setVolume(s.masterVolume);
     this.audio.setSfxVolume(s.sfxVolume);
     this.audio.setUiVolume(s.uiVolume);
+    this.audio.setMusicVolume(s.musicVolume);
     this.postFx?.setBloomEnabled(s.bloomEnabled);
     this.arenaBuilder.setFloorReflectionsEnabled(s.floorReflections);
     this.hud.setDisplayOptions({
@@ -427,6 +447,11 @@ export class GameEngine {
     this.menu.setBackendStatus(this.backend, this.net.connected);
     this.applyGraphicsQuality(initialQuality);
 
+    this.audio.setVolume(saved.masterVolume);
+    this.audio.setSfxVolume(saved.sfxVolume);
+    this.audio.setUiVolume(saved.uiVolume);
+    this.audio.setMusicVolume(saved.musicVolume);
+    this.audio.setMusicState('menu');
     this.prevPlayerPos = { ...this.entities.player.state.pos };
     this.prevEyeHeight = this.entities.player.state.eyeHeight;
 
@@ -524,13 +549,25 @@ export class GameEngine {
     this.weapons.viewModelRoot.visible = false;
   }
 
-  private buildWorld(): void {
+  private buildWorld(mapId?: MapId): void {
+    const targetId = mapId ?? this.arenaBlueprint.id;
+    const switchedMap = targetId !== this.arenaBlueprint.id;
+    if (switchedMap) {
+      this.arenaBlueprint = createArenaBlueprint(targetId);
+      this.entities.setArena(this.arenaBlueprint);
+    }
     this.world.setBrickDestroyedHandler((brickId, center, color) => {
       this.arenaBuilder.hideDestructibleBrick(brickId);
       this.debris.spawnBrickBurst(center, 7, color, 5.2, 0.28);
       this.bus.emit('brickBreak', { brickId, position: center, color });
     });
     this.arenaBuilder.build(this.arenaBlueprint, this.world);
+    if (switchedMap) {
+      if (this.assets.isLoaded()) {
+        this.arenaBuilder.applyAssets(this.assets);
+      }
+      this.arenaBuilder.setQuality(this.currentQuality);
+    }
   }
 
   private bindBusEvents(): void {
@@ -586,12 +623,49 @@ export class GameEngine {
     });
 
     this.bus.on('playerDamage', ({ amount, fromPos }) => {
-      this.damageFlash = Math.min(0.9, this.damageFlash + amount / 55);
-      this.shake.addTrauma(Math.min(0.46, 0.18 + amount / 110));
+      this.damageFlash = Math.min(1.0, this.damageFlash + Math.max(0.32, amount / 45));
+      this.shake.addTrauma(Math.min(0.8, 0.35 + amount / 65));
       const dx = fromPos.x - this.entities.player.state.pos.x;
       const dz = fromPos.z - this.entities.player.state.pos.z;
       this.damageAngleRad = Math.atan2(dx, dz);
+      const cos = Math.cos(this.entities.player.state.yaw);
+      const sin = Math.sin(this.entities.player.state.yaw);
+      const rx = dx * cos - dz * sin;
+      const sideSign = Math.abs(rx) > 0.25 ? (rx > 0 ? -1 : 1) : (Math.random() < 0.5 ? -1 : 1);
+      this.shake.addHitFlinch(amount, sideSign, this.weapons.getAdsBlend());
+      this.pushDamageIndicator(fromPos, amount);
     });
+  }
+
+  private pushDamageIndicator(fromPos: Vec3, amount: number): void {
+    const pos = this.entities.player.state.pos;
+    const ang = Math.atan2(fromPos.x - pos.x, fromPos.z - pos.z);
+    const intensity = Math.min(1, 0.45 + amount / 50);
+    for (const existing of this.damageIndicators) {
+      const existingAng = Math.atan2(existing.fromPos.x - pos.x, existing.fromPos.z - pos.z);
+      const diff = Math.abs(Math.atan2(Math.sin(ang - existingAng), Math.cos(ang - existingAng)));
+      if (diff <= 0.38) {
+        existing.fromPos = { ...fromPos };
+        existing.life = 1;
+        existing.intensity = Math.max(existing.intensity, intensity);
+        return;
+      }
+    }
+    this.damageIndicators.push({
+      id: this.nextDamageIndicatorId++,
+      fromPos: { ...fromPos },
+      intensity,
+      life: 1,
+    });
+    if (this.damageIndicators.length > 6) {
+      let minIdx = 0;
+      for (let i = 1; i < this.damageIndicators.length; i++) {
+        if (this.damageIndicators[i].life < this.damageIndicators[minIdx].life) {
+          minIdx = i;
+        }
+      }
+      this.damageIndicators.splice(minIdx, 1);
+    }
   }
 
   private bindNetworkEvents(): void {
@@ -625,6 +699,8 @@ export class GameEngine {
         name: opts.name,
         team: opts.team,
         mode: opts.mode,
+        matchRule: opts.matchRule,
+        mapId: opts.mapId,
         difficulty: opts.difficulty,
         fillBots: opts.fillBots,
         loadout: opts.loadout,
@@ -669,12 +745,17 @@ export class GameEngine {
         this.roomCode = pkt.roomCode;
         this.localNetId = pkt.playerId;
         this.config.mode = pkt.mode;
+        this.config.matchRule = pkt.matchRule ?? 'kills';
+        this.config.mapId = pkt.mapId ?? 'neonBlocks';
+        const onlineLimits = getMatchRuleLimits(this.config.matchRule);
+        this.config.scoreLimit = onlineLimits.scoreLimit;
+        this.config.timeLimitSec = onlineLimits.timeLimitSec;
         this.config.difficulty = pkt.difficulty;
         this.config.playerTeam = pkt.team;
         this.config.loadout = pkt.loadout;
 
         // Reuse persistent arena & reset destructible bricks (zero VRAM leak).
-        this.buildWorld();
+        this.buildWorld(this.config.mapId);
         for (const bid of pkt.destroyedBricks) {
           this.arenaBuilder.hideDestructibleBrick(bid);
           this.world.deactivateBrick(bid);
@@ -698,9 +779,15 @@ export class GameEngine {
         this.shake.reset();
         this.weapons.resetForNewMatch(pkt.loadout);
         this.dmgPopups.length = 0;
+        this.damageIndicators.length = 0;
+        this.lastHitPacketDamageMs = 0;
+        this.damageFlash = 0;
+        this.audio.updateLowHealth(1, false, 0);
+        this.netCubes = [];
         this.netKillFeed.length = 0;
 
-        this.timeRemainingSec = 240;
+        this.timeRemainingSec = this.config.matchRule === 'time' ? this.config.timeLimitSec : 0;
+        this.matchElapsedSec = 0;
         this.autoFireLockAccum = 0;
         this.autoFireHoldTimer = 0;
         this.autoFireLocked = false;
@@ -714,6 +801,7 @@ export class GameEngine {
 
         this.audio.unlock();
         this.audio.setVolume(this.config.volume);
+        this.audio.setMusicState('combat');
         this.phase = 'playing';
         this.weapons.viewModelRoot.visible = true;
         this.menu.hide();
@@ -733,7 +821,11 @@ export class GameEngine {
 
         const me = pkt.players.find((pl) => pl.id === this.localNetId);
         if (me) {
-          if (me.hp < this.entities.player.hp && me.alive) {
+          if (
+            me.hp < this.entities.player.hp &&
+            me.alive &&
+            performance.now() - this.lastHitPacketDamageMs > 180
+          ) {
             this.damageFlash = Math.min(0.9, this.damageFlash + 0.45);
           }
           this.entities.player.hp = me.hp;
@@ -834,7 +926,15 @@ export class GameEngine {
             distance: 10,
           });
         } else if (!isMe) {
-          this.bus.emit('shot', { weaponId: pkt.weaponId, isPlayer: false });
+          if (pkt.victimId === this.localNetId && pkt.damage > 0) {
+            this.lastHitPacketDamageMs = performance.now();
+            this.bus.emit('playerDamage', { amount: pkt.damage, fromPos: { ...pkt.origin } });
+          }
+          this.bus.emit('shot', {
+            weaponId: pkt.weaponId,
+            isPlayer: false,
+            position: { ...pkt.origin },
+          });
         }
         break;
       }
@@ -907,12 +1007,23 @@ export class GameEngine {
     this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
 
-    this.config = { ...cfg };
+    const rule = cfg.matchRule ?? 'kills';
+    const ruleLimits = getMatchRuleLimits(rule);
+    const mapId: MapId = cfg.mapId ?? 'neonBlocks';
+    this.config = {
+      ...cfg,
+      matchRule: rule,
+      mapId,
+      scoreLimit: cfg.scoreLimit > 0 && rule === 'kills' ? cfg.scoreLimit : ruleLimits.scoreLimit,
+      timeLimitSec:
+        cfg.timeLimitSec > 0 && rule === 'time' ? cfg.timeLimitSec : ruleLimits.timeLimitSec,
+    };
     this.audio.unlock();
     this.audio.setVolume(cfg.volume);
+    this.audio.setMusicState('combat');
     this.input.setSensitivity(cfg.sensitivity);
 
-    this.buildWorld();
+    this.buildWorld(mapId);
     this.debris.clear();
     this.vfx.clear();
     this.recoil.reset();
@@ -926,10 +1037,17 @@ export class GameEngine {
     this.prevEyeHeight = this.entities.player.state.eyeHeight;
     this.visualCorrectionOffset = { x: 0, y: 0, z: 0 };
     this.dmgPopups.length = 0;
+    this.netCubes = [];
 
-    this.timeRemainingSec = cfg.timeLimitSec;
+    this.timeRemainingSec = rule === 'time' ? this.config.timeLimitSec : 0;
+    this.matchElapsedSec = 0;
     this.hitmarkerTimer = 0;
     this.damageFlash = 0;
+    this.damageIndicators.length = 0;
+    this.lastHitPacketDamageMs = 0;
+    this.netCubes = [];
+    this.audio.updateLowHealth(1, false, 0);
+    this.audio.setMusicState('menu');
     this.killBannerTimer = 0;
     this.evoBannerTimer = 0;
     this.slideCameraRoll = 0;
@@ -960,6 +1078,12 @@ export class GameEngine {
     this.slideCancelFovBoost = 0;
     this.slideCancelPitchKick = 0;
     this.shake.reset();
+    this.damageFlash = 0;
+    this.damageIndicators.length = 0;
+    this.lastHitPacketDamageMs = 0;
+    this.netCubes = [];
+    this.audio.updateLowHealth(1, false, 0);
+    this.audio.setMusicState('menu');
     this.mobileControls?.setVisible(false);
     this.hud.setVisible(false);
     this.weapons.viewModelRoot.visible = false;
@@ -987,6 +1111,12 @@ export class GameEngine {
     this.slideCancelFovBoost = 0;
     this.slideCancelPitchKick = 0;
     this.shake.reset();
+    this.damageFlash = 0;
+    this.damageIndicators.length = 0;
+    this.lastHitPacketDamageMs = 0;
+    this.netCubes = [];
+    this.audio.updateLowHealth(1, false, 0);
+    this.audio.setMusicState('menu');
     this.mobileControls?.setVisible(false);
     this.menu.showPauseMenu(this.isOnline ? this.roomCode : null);
   }
@@ -1013,6 +1143,12 @@ export class GameEngine {
     this.slideCancelFovBoost = 0;
     this.slideCancelPitchKick = 0;
     this.shake.reset();
+    this.damageFlash = 0;
+    this.damageIndicators.length = 0;
+    this.lastHitPacketDamageMs = 0;
+    this.netCubes = [];
+    this.audio.updateLowHealth(1, false, 0);
+    this.audio.setMusicState('menu');
     this.mobileControls?.setVisible(false);
     this.hud.setVisible(false);
     this.weapons.viewModelRoot.visible = false;
@@ -1160,13 +1296,19 @@ export class GameEngine {
       this.shake.update(rawDt, adsBlendNow);
       this.camera.position.set(rx, ry + rEye, rz);
       this.camera.rotation.order = 'YXZ';
-      this.camera.rotation.y = p.state.yaw + this.shake.yaw;
+      this.camera.rotation.y = p.state.yaw + this.shake.yaw + this.shake.flinchYaw;
       this.camera.rotation.x = THREE.MathUtils.clamp(
-        p.state.pitch + this.slideCancelPitchKick + this.shake.pitch,
+        p.state.pitch + this.slideCancelPitchKick + this.shake.pitch + this.shake.flinchPitch,
         -Math.PI * 0.49,
         Math.PI * 0.49,
       );
-      this.camera.rotation.z = this.slideCameraRoll + this.recoil.cameraRoll + this.shake.roll;
+      this.camera.rotation.z =
+        this.slideCameraRoll + this.recoil.cameraRoll + this.shake.roll + this.shake.flinchRoll;
+      this.audio.updateListener(
+        this.camera.position,
+        this.camera.rotation.y,
+        this.camera.rotation.x,
+      );
 
       this.hud.update(this.buildHudState());
     } else if (this.phase === 'menu') {
@@ -1221,11 +1363,30 @@ export class GameEngine {
   private fixedStep(dt: number): void {
     this.simTime += dt;
     if (!this.isOnline) {
-      this.timeRemainingSec -= dt;
+      if ((this.config.matchRule ?? 'kills') === 'time') {
+        this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
+      } else {
+        this.matchElapsedSec += dt;
+      }
     }
 
     this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - dt);
-    this.damageFlash = Math.max(0, this.damageFlash - dt * 1.85);
+    this.damageFlash = Math.max(0, this.damageFlash - dt * (this.entities.player.alive ? 1.65 : 4.0));
+    if (!this.entities.player.alive) {
+      this.damageIndicators.length = 0;
+    } else {
+      for (let i = this.damageIndicators.length - 1; i >= 0; i--) {
+        this.damageIndicators[i].life -= dt / 1.15;
+        if (this.damageIndicators[i].life <= 0) {
+          this.damageIndicators.splice(i, 1);
+        }
+      }
+    }
+    this.audio.updateLowHealth(
+      this.entities.player.maxHp > 0 ? this.entities.player.hp / this.entities.player.maxHp : 1,
+      this.entities.player.alive,
+      dt,
+    );
     this.killBannerTimer = Math.max(0, this.killBannerTimer - dt);
     this.evoBannerTimer = Math.max(0, this.evoBannerTimer - dt);
 
@@ -1472,7 +1633,8 @@ export class GameEngine {
 
     if (this.isOnline) {
       this.remotes.update(dt, this.net.getEstimatedServerTime());
-      this.debris.update(dt, this.world, [], () => {});
+      this.debris.update(dt, this.world, [], () => {}, true);
+      this.debris.syncNetCubes(this.netCubes, dt);
     } else {
       this.entities.updateBots(dt, this.world, this.debris, this.vfx);
       const collectors = [
@@ -1495,12 +1657,21 @@ export class GameEngine {
         }
       });
 
-      if (
-        this.entities.redScore >= this.config.scoreLimit ||
-        this.entities.blueScore >= this.config.scoreLimit ||
-        this.timeRemainingSec <= 0
-      ) {
-        this.finishMatch();
+      const rule = this.config.matchRule ?? 'kills';
+      if (rule === 'time') {
+        if (this.timeRemainingSec <= 0) {
+          this.finishMatch();
+        }
+      } else {
+        const killCapReached =
+          this.config.mode === 'ffa'
+            ? p.kills >= this.config.scoreLimit ||
+              this.entities.bots.some((b) => b.kills >= this.config.scoreLimit)
+            : this.entities.redScore >= this.config.scoreLimit ||
+              this.entities.blueScore >= this.config.scoreLimit;
+        if (killCapReached) {
+          this.finishMatch();
+        }
       }
     }
 
@@ -1728,6 +1899,7 @@ export class GameEngine {
       hitmarkerKind: this.hitmarkerKind,
       damageFlash: this.damageFlash,
       damageAngleRad: this.damageAngleRad,
+      damageIndicators: this.damageIndicators,
       killBannerTimer: this.killBannerTimer,
       killBannerText: this.killBannerText,
       evoBannerTimer: this.evoBannerTimer,
@@ -1735,7 +1907,12 @@ export class GameEngine {
       redScore: this.isOnline ? this.netRedScore : this.entities.redScore,
       blueScore: this.isOnline ? this.netBlueScore : this.entities.blueScore,
       scoreLimit: this.config.scoreLimit,
-      timeRemainingSec: this.timeRemainingSec,
+      timeRemainingSec: this.isOnline
+        ? this.timeRemainingSec
+        : (this.config.matchRule ?? 'kills') === 'time'
+          ? this.timeRemainingSec
+          : this.matchElapsedSec,
+      matchRule: this.config.matchRule ?? 'kills',
       playerKills: p.kills,
       playerDeaths: p.deaths,
       playerTeam: this.config.playerTeam,

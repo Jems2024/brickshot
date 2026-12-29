@@ -35,3 +35,33 @@ Every external asset bundled in `public/assets/` has been individually verified 
     - `characters/quaternius/AnimationLibrary_Godot_Standard.{gltf,bin}` (53 bones, 46 clips: `Idle_Loop`, `Jog_Fwd_Loop`, `Sprint_Loop`, `Crouch_Fwd_Loop`, `Crouch_Idle_Loop`, `Pistol_Idle_Loop`, `Pistol_Shoot`, `Pistol_Reload`, `Hit_Chest`, `Hit_Head`, `Death01`, etc.)
   - **Cyberpunk Pack Props** (via `trebeljahr/quaternius-showcase` GLB mirror of Quaternius CC0 packs):
     - `props/quaternius/{AC,AC_Stacked,Computer,Antenna_1}.glb`
+
+## 4. The Free Firearm Sound Library (CC0 1.0)
+- **Authors:** Ben Jaszczak, Brian Nelson, Kevin Heras, Matthew Nanney
+- **License:** CC0 1.0 Universal — `https://creativecommons.org/publicdomain/zero/1.0/` (verified in `LICENSE` inside `https://github.com/buddingmonkey/FreeFirearmsSFXLibrary`)
+- **Assets (`public/assets/audio/weapons/`, sliced & normalized 44.1 kHz stereo MP3 128 kbps):**
+  - `snap9_{0,1}.mp3` — Walther PPQ 9mm (`Walther PPQ/X_38.wav`)
+  - `eagle50_{0,1}.mp3` — Colt 1911 .45 (`1911/A_35.wav`, subtle low-shelf punch)
+  - `arcBlaster_{0,1}.mp3` — Carl Gustav M45 Swedish K 9mm (`Carl Gustav M45_Swedish K/G_26.wav`)
+  - `brickP90_{0,1}.mp3` — PPSh 7.62×25 (`PPSh/P_25.wav`)
+  - `brick8Rail_{0,1}.mp3` — AR-15 / M4 5.56×45 (`AR-15/D_27.wav`)
+  - `ak47_{0,1}.mp3` — AK-47 7.62×39 (`AK-47/C_39.wav`)
+  - `brickPump12_{0,1}.mp3` — Benelli Nova 12ga (`Nova/O_18.wav`, subtle low-shelf punch)
+  - `auto12_{0,1}.mp3` — Mossberg Model 190 12ga (`Mossberg/N_27.wav`)
+  - `boltAwp_{0,1}.mp3` — Tikka Model T3 .30-06 (`Tikka/W_26.wav`)
+  - `block50Cal_{0,1}.mp3` — Mosin Nagant 7.62×54 (`Mosin Nagant/M_20.wav`, heavy low-shelf punch)
+  - `mag_out.mp3` — AR-15 detach empty mag (`AR-15/D_3.wav`)
+  - `mag_in.mp3` — AR-15 insert loaded mag (`AR-15/D_4.wav`)
+  - `bolt_release.mp3` — AR-15 full rack loaded mag (`AR-15/D_14.wav`)
+  - `pump_rack.mp3` — Benelli Nova full pump cycle (`Nova/O_6.wav`)
+  - `bolt_cycle.mp3` — Tikka Model T3 full bolt cycle (`Tikka/W_16.wav`)
+  - `shell_insert.mp3` — Benelli Nova insert 12ga shell (`Nova/O_7.wav`)
+
+## 5. OpenGameArt CC0 Music & Gameplay SFX (CC0 1.0)
+- **License:** CC0 1.0 Universal — `https://creativecommons.org/publicdomain/zero/1.0/`
+- **Assets (`public/assets/audio/music/` & `public/assets/audio/sfx/`, trimmed & normalized MP3):**
+  - `music/menu.mp3` — *Cyberpunk Menu Music* (`https://opengameart.org/content/cyberpunk-menu-music`)
+  - `music/combat.mp3` — *Cyberpunk Moonlight Sonata v2* by Joth (`https://opengameart.org/content/cyberpunk-moonlight-sonata`)
+  - `sfx/step_{0,1}.mp3` — *Metal Footsteps on Concrete* (`https://opengameart.org/content/metal-footsteps-on-concrete`)
+  - `sfx/explosion_0.mp3` — *Chunky Explosion* (`https://opengameart.org/content/chunky-explosion`)
+  - `sfx/impact_0.mp3` — *Dull Explosion* (`https://opengameart.org/content/dull-explosion`)

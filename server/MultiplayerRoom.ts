@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
-import { createBrickboxArena, type ArenaBlueprint } from '../src/arena/ArenaBlueprint.ts';
+import { createArenaBlueprint, type ArenaBlueprint } from '../src/arena/ArenaBlueprint.ts';
 import type {
   Difficulty,
   GameMode,
   LoadoutPair,
+  MapId,
+  MatchRule,
   PlasticColorName,
   TeamId,
   Vec3,
@@ -20,6 +22,7 @@ import {
 import { WorldCollider } from '../src/physics/WorldCollider.ts';
 import {
   DEFAULT_LOADOUT,
+  getMatchRuleLimits,
   NET_CONFIG,
   sanitizeCallsign,
   sanitizeLoadoutPair,
@@ -122,6 +125,10 @@ const BOT_WEAPONS: WeaponId[] = [
 export class MultiplayerRoom {
   readonly roomCode: string;
   readonly mode: GameMode;
+  readonly matchRule: MatchRule;
+  readonly mapId: MapId;
+  readonly scoreLimit: number;
+  readonly timeLimitSec: number;
   readonly difficulty: Difficulty;
   readonly fillBots: boolean;
   readonly maxPlayers: number;
@@ -150,13 +157,21 @@ export class MultiplayerRoom {
     mode: GameMode,
     difficulty: Difficulty,
     fillBots: boolean,
+    matchRule: MatchRule = 'kills',
+    mapId: MapId = 'neonBlocks',
   ) {
     this.roomCode = roomCode;
     this.mode = mode;
+    this.matchRule = matchRule;
+    this.mapId = mapId;
+    const limits = getMatchRuleLimits(matchRule);
+    this.scoreLimit = limits.scoreLimit;
+    this.timeLimitSec = limits.timeLimitSec;
+    this.timeRemainingSec = matchRule === 'time' ? this.timeLimitSec : 0;
     this.difficulty = difficulty;
     this.fillBots = fillBots;
     this.maxPlayers = mode === 'tdm' ? NET_CONFIG.MAX_PLAYERS_TDM : NET_CONFIG.MAX_PLAYERS_FFA;
-    this.arena = createBrickboxArena();
+    this.arena = createArenaBlueprint(mapId);
     this.buildArenaWorld();
     this.syncBots();
   }
@@ -305,6 +320,8 @@ export class MultiplayerRoom {
       roomCode: this.roomCode,
       team,
       mode: this.mode,
+      matchRule: this.matchRule,
+      mapId: this.mapId,
       difficulty: this.difficulty,
       fillBots: this.fillBots,
       loadout,
@@ -652,7 +669,10 @@ export class MultiplayerRoom {
         headshot,
       });
 
-      if (this.redScore >= NET_CONFIG.SCORE_LIMIT || this.blueScore >= NET_CONFIG.SCORE_LIMIT) {
+      if (
+        this.matchRule === 'kills' &&
+        (this.redScore >= this.scoreLimit || this.blueScore >= this.scoreLimit)
+      ) {
         this.endMatch();
       }
       return { cracked: false, killed: true };
@@ -692,7 +712,7 @@ export class MultiplayerRoom {
     this.winnerTeam = null;
     this.redScore = 0;
     this.blueScore = 0;
-    this.timeRemainingSec = NET_CONFIG.TIME_LIMIT_SEC;
+    this.timeRemainingSec = this.matchRule === 'time' ? this.timeLimitSec : 0;
     this.cubes.length = 0;
     this.buildArenaWorld();
 
@@ -742,10 +762,14 @@ export class MultiplayerRoom {
       return;
     }
 
-    this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
-    if (this.timeRemainingSec <= 0) {
-      this.endMatch();
-      return;
+    if (this.matchRule === 'time') {
+      this.timeRemainingSec = Math.max(0, this.timeRemainingSec - dt);
+      if (this.timeRemainingSec <= 0) {
+        this.endMatch();
+        return;
+      }
+    } else {
+      this.timeRemainingSec += dt;
     }
 
     const candidates: BotTargetCandidate[] = [];
@@ -1042,6 +1066,8 @@ export class MultiplayerRoom {
     return {
       roomCode: this.roomCode,
       mode: this.mode,
+      matchRule: this.matchRule,
+      mapId: this.mapId,
       difficulty: this.difficulty,
       fillBots: this.fillBots,
       humans: this.getHumanCount(),

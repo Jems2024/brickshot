@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { ProceduralAudio } from '../audio/ProceduralAudio.ts';
+import {
+  computeDistanceLowpassHz,
+  ProceduralAudio,
+  WEAPON_AUDIO_PATHS,
+} from '../audio/ProceduralAudio.ts';
 import { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
@@ -47,8 +51,28 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
     expect(shake.roll).toBe(0);
 
     shake.addTrauma(0.5);
+    shake.addHitFlinch(30, 1, 0);
+    expect(shake.flinchPitch).toBeGreaterThan(0.03);
+    expect(shake.flinchYaw).toBeGreaterThan(0.01);
+    expect(shake.flinchRoll).toBeGreaterThan(0.04);
+
+    // Flinch stays strong (65%) even in full ADS and decays cleanly back to 0.
+    const adsFlinch = new CameraShake();
+    adsFlinch.addHitFlinch(30, -1, 1.0);
+    expect(adsFlinch.flinchPitch).toBeCloseTo(shake.flinchPitch * 0.65, 5);
+    expect(adsFlinch.flinchRoll).toBeLessThan(0);
+    for (let i = 0; i < 60; i++) {
+      adsFlinch.update(0.02, 1.0);
+    }
+    expect(adsFlinch.flinchPitch).toBe(0);
+    expect(adsFlinch.flinchYaw).toBe(0);
+    expect(adsFlinch.flinchRoll).toBe(0);
+
     shake.reset();
     expect(shake.getTrauma()).toBe(0);
+    expect(shake.flinchPitch).toBe(0);
+    expect(shake.flinchYaw).toBe(0);
+    expect(shake.flinchRoll).toBe(0);
   });
 
   it('eases ADS smoothly with S-curve and emits adsChange only on state transitions', () => {
@@ -139,6 +163,33 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
       bus.emit('hit', { headshot: true, kill: false, distance: 18 });
       bus.emit('hit', { headshot: true, kill: true, distance: 25 });
       bus.emit('slideCancel', { speed: 11.4 });
+      bus.emit('playerDamage', { amount: 28, fromPos: { x: 4, y: 0, z: -6 } });
+      bus.emit('shot', { weaponId: 'ak47', isPlayer: true, evolution: 1 });
+      bus.emit('shot', { weaponId: 'boltAwp', isPlayer: false, position: { x: 18, y: 1, z: -24 } });
+      bus.emit('reloadStart', { weaponId: 'ak47' });
+      bus.emit('reloadMagIn', { weaponId: 'ak47' });
+      bus.emit('reloadMagIn', { weaponId: 'brickPump12' });
+      bus.emit('reloadComplete', { weaponId: 'brickPump12' });
+      bus.emit('weaponCycle', { weaponId: 'brickPump12', kind: 'pump' });
+      bus.emit('weaponCycle', { weaponId: 'boltAwp', kind: 'bolt' });
+      audio.updateListener({ x: 0, y: 1.7, z: 0 }, 0.3, -0.1);
+      audio.setMusicVolume(0.5);
+      audio.setMusicState('menu');
+      audio.setMusicState('combat');
+      audio.setMusicState('silent');
+      bus.emit('footstep', { sprint: true, slide: false });
+      bus.emit('brickBreak', { brickId: 1, position: { x: 0, y: 1, z: 0 }, color: 'orange' });
+      audio.updateLowHealth(0.18, true, 0.1);
+      audio.updateLowHealth(1, false, 0.1);
     }).not.toThrow();
+
+    expect(WEAPON_AUDIO_PATHS.shots.ak47.length).toBe(2);
+    expect(computeDistanceLowpassHz(4)).toBe(14000);
+    expect(computeDistanceLowpassHz(8)).toBe(14000);
+    const midHz = computeDistanceLowpassHz(25);
+    expect(midHz).toBeGreaterThan(1400);
+    expect(midHz).toBeLessThan(14000);
+    expect(computeDistanceLowpassHz(55)).toBe(1400);
+    expect(computeDistanceLowpassHz(120)).toBe(1400);
   });
 });

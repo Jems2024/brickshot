@@ -1,9 +1,12 @@
+import { getMapMeta, MAP_CATALOG } from '../arena/ArenaBlueprint.ts';
 import type {
   Difficulty,
   GameMode,
   GraphicsQuality,
   LoadoutPair,
+  MapId,
   MatchConfig,
+  MatchRule,
   MatchSummary,
   MenuPageId,
   RendererPreference,
@@ -11,7 +14,12 @@ import type {
   WeaponCategory,
   WeaponId,
 } from '../core/Types.ts';
-import { DEFAULT_LOADOUT, type RoomSummary, sanitizeLoadoutPair } from '../shared/Protocol.ts';
+import {
+  DEFAULT_LOADOUT,
+  getMatchRuleLimits,
+  type RoomSummary,
+  sanitizeLoadoutPair,
+} from '../shared/Protocol.ts';
 import { ALL_WEAPON_IDS } from '../weapons/WeaponBlueprints.ts';
 import { WEAPON_CATEGORIES, WEAPON_STATS } from '../weapons/WeaponStats.ts';
 import {
@@ -96,6 +104,8 @@ export interface OnlineLobbyCreateOptions {
   name: string;
   team: TeamId;
   mode: GameMode;
+  matchRule: MatchRule;
+  mapId: MapId;
   difficulty: Difficulty;
   fillBots: boolean;
   loadout: LoadoutPair;
@@ -133,6 +143,8 @@ export class MenuController {
   private activeCategory: WeaponCategory = 'rifle';
   private previewWeaponId: WeaponId;
   private fillBots = true;
+  private selectedRule: MatchRule | null = null;
+  private ruleWarning = false;
   private joinCode = '';
   private serverUrl = '';
   private rooms: RoomSummary[] = [];
@@ -169,6 +181,9 @@ export class MenuController {
     this.settings = loadUserSettings();
     this.config = {
       ...initialConfig,
+      matchRule: initialConfig.matchRule ?? 'kills',
+      mapId: initialConfig.mapId ?? 'neonBlocks',
+      ...getMatchRuleLimits(initialConfig.matchRule ?? 'kills'),
       playerTeam: initialConfig.playerTeam ?? this.settings.team,
       loadout: sanitizeLoadoutPair(initialConfig.loadout ?? loadSavedLoadout()),
       graphicsQuality: initialConfig.graphicsQuality ?? this.settings.graphicsQuality,
@@ -183,6 +198,7 @@ export class MenuController {
       showReticle: initialConfig.showReticle ?? this.settings.showReticle,
       sfxVolume: initialConfig.sfxVolume ?? this.settings.sfxVolume,
       uiVolume: initialConfig.uiVolume ?? this.settings.uiVolume,
+      musicVolume: initialConfig.musicVolume ?? this.settings.musicVolume,
       preferredRenderer: initialConfig.preferredRenderer ?? this.settings.preferredRenderer,
       nickname: initialConfig.nickname ?? this.settings.nickname,
     };
@@ -283,6 +299,7 @@ export class MenuController {
     this.config.showReticle = this.settings.showReticle;
     this.config.sfxVolume = this.settings.sfxVolume;
     this.config.uiVolume = this.settings.uiVolume;
+    this.config.musicVolume = this.settings.musicVolume;
     this.config.preferredRenderer = this.settings.preferredRenderer;
     this.config.playerTeam = this.settings.team;
     this.config.nickname = this.settings.nickname;
@@ -371,7 +388,7 @@ export class MenuController {
         <div class="room-row">
           <div>
             <b style="color:#00f0ff">${r.roomCode}</b>
-            <span class="room-meta">${r.mode === 'tdm' ? 'TDM' : 'SOLO'} · ${r.difficulty.toUpperCase()} · ${r.humans}J+${r.bots}B</span>
+            <span class="room-meta">${r.mode === 'tdm' ? 'TDM' : 'SOLO'} · ${getMapMeta(r.mapId ?? 'neonBlocks').name} · ${r.matchRule === 'time' ? '3 MIN' : '50 KILLS'} · ${r.humans}J+${r.bots}B</span>
           </div>
           <button type="button" class="cm-chip active" data-join-code="${r.roomCode}">UNIRSE</button>
         </div>`,
@@ -394,10 +411,58 @@ export class MenuController {
     });
   }
 
+  private renderRulePicker(): string {
+    const warn = this.ruleWarning && this.selectedRule === null;
+    const reqTag =
+      this.selectedRule === null
+        ? '<span class="cm-rule-req">OBLIGATORIO</span>'
+        : '';
+    return `
+      <div class="cm-field">
+        <span class="cm-field-lbl">ELIGE TIPO DE PARTIDA${reqTag}</span>
+        <div class="cm-rule-grid">
+          <button type="button" class="cm-rule-card ${this.selectedRule === 'kills' ? 'active' : ''} ${warn ? 'needs-pick' : ''}" data-rule="kills">
+            <span class="cm-rule-top">
+              <span class="cm-rule-title">POR KILLS</span>
+              <span class="cm-rule-badge">50</span>
+            </span>
+            <span class="cm-rule-sub">Primero en 50 bajas</span>
+          </button>
+          <button type="button" class="cm-rule-card ${this.selectedRule === 'time' ? 'active' : ''} ${warn ? 'needs-pick' : ''}" data-rule="time">
+            <span class="cm-rule-top">
+              <span class="cm-rule-title">POR TIEMPO</span>
+              <span class="cm-rule-badge">3 MIN</span>
+            </span>
+            <span class="cm-rule-sub">Más bajas en 03:00</span>
+          </button>
+        </div>
+        <div class="cm-rule-hint ${warn ? 'visible' : ''}" id="cm-rule-hint">Selecciona primero si quieres jugar por 50 Kills o por 3 Minutos.</div>
+      </div>
+    `;
+  }
+
   private renderPlayPage(): string {
     const prim = WEAPON_STATS[this.config.loadout[0]];
     const sec = WEAPON_STATS[this.config.loadout[1]];
     const teamLabel = this.config.playerTeam === 'red' ? 'ROJO' : 'AZUL';
+    const currentMap = this.config.mapId ?? 'neonBlocks';
+    const mapMeta = getMapMeta(currentMap);
+    const mapChipsHtml = MAP_CATALOG.map(
+      (m) =>
+        `<button type="button" class="cm-chip ${currentMap === m.id ? 'active' : ''}" data-map="${m.id}" title="${m.subtitle}">${m.name}</button>`,
+    ).join('');
+    const ruleSummary =
+      this.selectedRule === 'time'
+        ? '3 MIN'
+        : this.selectedRule === 'kills'
+          ? '50 KILLS'
+          : 'ELIGE KILLS O TIEMPO';
+    const playCtaLabel =
+      this.selectedRule === 'time'
+        ? '▶ JUGAR · 3 MINUTOS'
+        : this.selectedRule === 'kills'
+          ? '▶ JUGAR · 50 KILLS'
+          : 'ELIGE KILLS O TIEMPO PARA JUGAR';
 
     const modeBody =
       this.tab === 'local'
@@ -419,16 +484,18 @@ export class MenuController {
             </div>
           </div>
 
+          ${this.renderRulePicker()}
+
           <div class="cm-field">
-            <span class="cm-field-lbl">MAPA</span>
-            <div class="cm-static-row">NEON BLOCKS <span class="cm-tag">ARENA 3D</span></div>
+            <span class="cm-field-lbl">MAPA <span class="cm-tag">${mapMeta.tag}</span></span>
+            <div class="cm-seg-inline">${mapChipsHtml}</div>
           </div>
 
           <div class="cm-summary-line">
-            EQUIPO <b>${teamLabel}</b> · ${prim.displayName} / ${sec.displayName} · NEON BLOCKS
+            EQUIPO <b>${teamLabel}</b> · ${mapMeta.name} · ${ruleSummary} · ${prim.displayName} / ${sec.displayName}
           </div>
 
-          <button type="button" class="cm-btn-cta" id="btn-play">▶ JUGAR PARTIDA</button>
+          <button type="button" class="cm-btn-cta ${this.selectedRule === null ? 'locked' : ''}" id="btn-play">${playCtaLabel}</button>
         `
         : `
           <div class="cm-field-row">
@@ -442,8 +509,13 @@ export class MenuController {
             <button type="button" class="cm-chip ${this.config.difficulty === 'normal' ? 'active' : ''}" data-diff="normal">NORM</button>
             <button type="button" class="cm-chip ${this.config.difficulty === 'veteran' ? 'active' : ''}" data-diff="veteran">VET</button>
           </div>
+          ${this.renderRulePicker()}
+          <div class="cm-field">
+            <span class="cm-field-lbl">MAPA</span>
+            <div class="cm-seg-inline">${mapChipsHtml}</div>
+          </div>
           <div class="cm-online-actions">
-            <button type="button" class="cm-btn-cta cm-btn-sm" id="btn-create-room">CREAR SALA</button>
+            <button type="button" class="cm-btn-cta cm-btn-sm ${this.selectedRule === null ? 'locked' : ''}" id="btn-create-room">CREAR SALA</button>
             <input id="lobby-code" class="cm-input cm-code-input" maxlength="6" value="${this.joinCode}" placeholder="CÓDIGO" />
             <button type="button" class="cm-btn-ghost" id="btn-join-room">UNIRSE</button>
           </div>
@@ -721,6 +793,13 @@ export class MenuController {
             <b id="set-ui-val">${Math.round(s.uiVolume * 100)}%</b>
           </div>
         </div>
+        <div class="cm-set-row">
+          <span>MÚSICA</span>
+          <div class="cm-slider-wrap">
+            <input type="range" class="cm-slider" id="set-music" min="0" max="1" step="0.05" value="${s.musicVolume}" />
+            <b id="set-music-val">${Math.round(s.musicVolume * 100)}%</b>
+          </div>
+        </div>
       `;
     }
 
@@ -839,6 +918,29 @@ export class MenuController {
         });
       });
 
+      this.root.querySelectorAll('[data-map]').forEach((el) => {
+        el.addEventListener('click', () => {
+          this.cbs.onUiClick?.();
+          this.config.mapId = (el as HTMLElement).dataset.map as MapId;
+          this.showStartMenu();
+        });
+      });
+
+      this.root.querySelectorAll('[data-rule]').forEach((el) => {
+        el.addEventListener('click', () => {
+          this.cbs.onUiClick?.();
+          const rule = ((el as HTMLElement).dataset.rule === 'time' ? 'time' : 'kills') as MatchRule;
+          this.selectedRule = rule;
+          this.ruleWarning = false;
+          this.lobbyError = '';
+          this.config.matchRule = rule;
+          const limits = getMatchRuleLimits(rule);
+          this.config.scoreLimit = limits.scoreLimit;
+          this.config.timeLimitSec = limits.timeLimitSec;
+          this.showStartMenu();
+        });
+      });
+
       this.root.querySelectorAll('[data-diff]').forEach((el) => {
         el.addEventListener('click', () => {
           this.cbs.onUiClick?.();
@@ -849,8 +951,19 @@ export class MenuController {
 
       if (this.tab === 'local') {
         this.root.querySelector('#btn-play')?.addEventListener('click', () => {
+          if (!this.selectedRule) {
+            this.ruleWarning = true;
+            this.cbs.onUiClick?.();
+            this.showStartMenu();
+            return;
+          }
           this.cbs.onUiClick?.(true);
-          this.cbs.onStart({ ...this.config, loadout: [...this.config.loadout] as LoadoutPair });
+          this.cbs.onStart({
+            ...this.config,
+            matchRule: this.selectedRule,
+            ...getMatchRuleLimits(this.selectedRule),
+            loadout: [...this.config.loadout] as LoadoutPair,
+          });
         });
       } else {
         const nickInput = this.root.querySelector('#lobby-nick') as HTMLInputElement | null;
@@ -899,6 +1012,13 @@ export class MenuController {
 
         this.root.querySelector('#btn-create-room')?.addEventListener('click', () => {
           syncServerUrl();
+          if (!this.selectedRule) {
+            this.ruleWarning = true;
+            this.lobbyError = 'Selecciona primero si la sala es por 50 Kills o por 3 Minutos.';
+            this.cbs.onUiClick?.();
+            this.showStartMenu();
+            return;
+          }
           this.cbs.onUiClick?.(true);
           saveUserSettings(this.settings);
           this.lobbyError = '';
@@ -906,6 +1026,8 @@ export class MenuController {
             name: this.settings.nickname,
             team: this.config.playerTeam,
             mode: this.config.mode,
+            matchRule: this.selectedRule,
+            mapId: this.config.mapId ?? 'neonBlocks',
             difficulty: this.config.difficulty,
             fillBots: this.fillBots,
             loadout: [...this.config.loadout] as LoadoutPair,
@@ -1036,6 +1158,7 @@ export class MenuController {
       bindSlider('#set-master', '#set-master-val', (v) => `${Math.round(v * 100)}%`, (v) => { this.settings.masterVolume = v; });
       bindSlider('#set-sfx', '#set-sfx-val', (v) => `${Math.round(v * 100)}%`, (v) => { this.settings.sfxVolume = v; });
       bindSlider('#set-ui', '#set-ui-val', (v) => `${Math.round(v * 100)}%`, (v) => { this.settings.uiVolume = v; });
+      bindSlider('#set-music', '#set-music-val', (v) => `${Math.round(v * 100)}%`, (v) => { this.settings.musicVolume = v; });
 
       this.root.querySelector('#btn-set-reset')?.addEventListener('click', () => {
         this.cbs.onUiClick?.();

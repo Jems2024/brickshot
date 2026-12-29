@@ -20,6 +20,7 @@ export interface UserSettings {
   masterVolume: number;
   sfxVolume: number;
   uiVolume: number;
+  musicVolume: number;
   team: TeamId;
   nickname: string;
 }
@@ -39,6 +40,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   masterVolume: 0.7,
   sfxVolume: 1.0,
   uiVolume: 0.8,
+  musicVolume: 0.45,
   team: 'blue',
   nickname: 'JUGADOR_01',
 };
@@ -109,6 +111,7 @@ export function loadUserSettings(): UserSettings {
       masterVolume: Number(clampNum(p.masterVolume, 0, 1, base.masterVolume).toFixed(2)),
       sfxVolume: Number(clampNum(p.sfxVolume, 0, 1, base.sfxVolume).toFixed(2)),
       uiVolume: Number(clampNum(p.uiVolume, 0, 1, base.uiVolume).toFixed(2)),
+      musicVolume: Number(clampNum(p.musicVolume, 0, 1, base.musicVolume).toFixed(2)),
       team: p.team === 'red' ? 'red' : 'blue',
       nickname: sanitizeNickname(p.nickname),
     };

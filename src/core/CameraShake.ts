@@ -13,10 +13,27 @@ export class CameraShake {
   pitch = 0;
   yaw = 0;
   roll = 0;
+  flinchPitch = 0;
+  flinchYaw = 0;
+  flinchRoll = 0;
 
   addTrauma(amount: number): void {
     if (!Number.isFinite(amount) || amount <= 0) return;
     this.trauma = Math.min(1, this.trauma + amount);
+  }
+
+  /**
+   * Adds a sharp directional camera kick (aim punch) when the player takes damage.
+   * Keeps 65% strength in ADS so incoming hits are unmistakably felt.
+   */
+  addHitFlinch(amount: number, sideSign: number, adsBlend = 0): void {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    const strength = Math.min(1, 0.45 + Math.max(0, amount) / 45);
+    const adsScale = 1 - Math.max(0, Math.min(1, adsBlend)) * 0.35;
+    const dir = sideSign >= 0 ? 1 : -1;
+    this.flinchPitch = Math.max(-0.12, Math.min(0.12, this.flinchPitch + (0.036 + 0.038 * strength) * adsScale));
+    this.flinchYaw = Math.max(-0.09, Math.min(0.09, this.flinchYaw + dir * (0.02 + 0.024 * strength) * adsScale));
+    this.flinchRoll = Math.max(-0.15, Math.min(0.15, this.flinchRoll + dir * (0.048 + 0.056 * strength) * adsScale));
   }
 
   getTrauma(): number {
@@ -28,10 +45,23 @@ export class CameraShake {
     this.pitch = 0;
     this.yaw = 0;
     this.roll = 0;
+    this.flinchPitch = 0;
+    this.flinchYaw = 0;
+    this.flinchRoll = 0;
   }
 
   update(rawDt: number, adsBlend = 0): void {
     const dt = Math.min(0.05, Math.max(0, Number.isFinite(rawDt) ? rawDt : 0));
+
+    // Smooth exponential recovery for directional hit flinch (independent of trauma).
+    const flinchDecay = Math.exp(-dt * 10.5);
+    this.flinchPitch *= flinchDecay;
+    this.flinchYaw *= flinchDecay;
+    this.flinchRoll *= flinchDecay;
+    if (Math.abs(this.flinchPitch) < 1e-4) this.flinchPitch = 0;
+    if (Math.abs(this.flinchYaw) < 1e-4) this.flinchYaw = 0;
+    if (Math.abs(this.flinchRoll) < 1e-4) this.flinchRoll = 0;
+
     this.trauma = Math.max(0, this.trauma - TRAUMA_DECAY_RATE * dt);
     if (this.trauma <= 1e-4) {
       this.trauma = 0;

@@ -139,6 +139,10 @@ export class EntityManager {
     this.assets = assets;
   }
 
+  setArena(arena: ArenaBlueprint): void {
+    this.arena = arena;
+  }
+
   setupMatch(mode: GameMode, difficulty: Difficulty, playerTeam: TeamId, world?: WorldCollider): void {
     this.clearBots();
     this.mode = mode;
@@ -447,7 +451,11 @@ export class EntityManager {
     bot.mesh.triggerShoot();
     vfx.flashMuzzle(muzzlePos, tracerCol, dir, vfxProfile.flashSize, false);
     vfx.spawnTracer(muzzlePos, endPoint, tracerCol, 0.085, vfxProfile.streakLen);
-    this.bus.emit('shot', { weaponId: bot.weaponId, isPlayer: false });
+    this.bus.emit('shot', {
+      weaponId: bot.weaponId,
+      isPlayer: false,
+      position: { x: muzzlePos.x, y: muzzlePos.y, z: muzzlePos.z },
+    });
 
     if (hitPlayer) {
       this.damagePlayer(botDmg, bot, debris);
