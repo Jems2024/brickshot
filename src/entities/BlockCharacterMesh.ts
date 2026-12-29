@@ -17,7 +17,10 @@ export interface CharacterMotionState {
   grounded?: boolean;
   crouching?: boolean;
   sprinting?: boolean;
+  sliding?: boolean;
   velY?: number;
+  localFwd?: number;
+  localRight?: number;
 }
 
 export type CharacterAnimState =
@@ -311,6 +314,7 @@ export class BlockCharacterMesh {
   private activeOverlay: { action: THREE.AnimationAction; remaining: number } | null = null;
   private isDead = false;
   private isSkeletal = false;
+  private isMeshy = false;
 
   constructor(
     team: TeamId,
@@ -329,6 +333,13 @@ export class BlockCharacterMesh {
     const shared = getSharedTrooperMats();
     this.visorMat = shared.visor[team];
 
+    // Primary character path: user-owned rigged Meshy+Mixamo soldiers (red & blue).
+    const meshy = !preferSkeletal ? assets?.cloneMeshyCharacter?.(team, sharedArmor) : null;
+    if (meshy) {
+      this.buildMeshyTrooper(meshy, weaponId, brickBuilder);
+      return;
+    }
+
     // Optional Quaternius CC0 skeletal path when explicitly requested.
     const ual = preferSkeletal ? assets?.cloneAnimatedCharacter(team) : null;
     if (ual) {
@@ -337,6 +348,70 @@ export class BlockCharacterMesh {
     }
 
     this.buildModularBrickTrooper(weaponId, brickBuilder);
+  }
+
+  private buildMeshyTrooper(
+    meshy: { scene: THREE.Object3D; animations: THREE.AnimationClip[] },
+    weaponId: WeaponId,
+    brickBuilder: BrickBuilder,
+  ): void {
+    this.isSkeletal = true;
+    this.isMeshy = true;
+    const charRoot = meshy.scene;
+    // Mixamo exports face +Z; BRICKSHOT characters face -Z at yaw = 0.
+    charRoot.rotation.y = Math.PI;
+    this.root.add(charRoot);
+    this.root.updateMatrixWorld(true);
+
+    let handBone: THREE.Object3D | null = null;
+    const seenMats = new Set<THREE.MeshStandardMaterial>();
+    charRoot.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh && mesh.material && !Array.isArray(mesh.material)) {
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        if (!seenMats.has(mat)) {
+          seenMats.add(mat);
+          if (!this.sharedArmor) {
+            this.ownedMaterials.push(mat);
+          }
+          this.flashMaterials.push({
+            mat,
+            baseEmissiveHex: mat.emissive ? mat.emissive.getHex() : 0x000000,
+            baseEmissiveIntensity: mat.emissiveIntensity ?? 0,
+          });
+        }
+      }
+      if (!handBone && /mixamorigRightHand$|hand[._-]?r$|right.*hand/i.test(o.name)) {
+        handBone = o;
+      }
+    });
+
+    this.mixer = new THREE.AnimationMixer(charRoot);
+    for (const clip of meshy.animations) {
+      const act = this.mixer.clipAction(clip);
+      this.actions.set(clip.name, act);
+    }
+    this.playLoopClip(1.0, 'idle');
+
+    this.weaponMount.add(this.weaponRecoilGroup);
+    if (handBone) {
+      const hb = handBone as THREE.Object3D;
+      const ws = new THREE.Vector3(1, 1, 1);
+      hb.getWorldScale(ws);
+      this.weaponMount.scale.set(
+        1 / Math.max(1e-4, ws.x),
+        1 / Math.max(1e-4, ws.y),
+        1 / Math.max(1e-4, ws.z),
+      );
+      // Place grip neatly in Mixamo right palm pointing along rifle aiming axis.
+      this.weaponMount.position.set(0.0, 7.0, 2.0);
+      this.weaponMount.rotation.set(Math.PI * 0.5, Math.PI, 0);
+      hb.add(this.weaponMount);
+    } else {
+      this.weaponMount.position.set(0.32, 1.18, -0.35);
+      this.root.add(this.weaponMount);
+    }
+    this.buildAndMountWeapon(weaponId, brickBuilder);
   }
 
   private buildSkeletalTrooper(
@@ -720,7 +795,7 @@ export class BlockCharacterMesh {
   triggerShoot(): void {
     this.shootKick = 1.0;
     if (!this.isDead && this.isSkeletal) {
-      this.playOneShotClip('Pistol_Shoot', 0.16);
+      this.playOneShotClip(this.isMeshy ? 'shoot' : 'Pistol_Shoot', this.isMeshy ? 0.22 : 0.16);
     }
   }
 
@@ -732,12 +807,13 @@ export class BlockCharacterMesh {
     if (this.isSkeletal && this.mixer) {
       const prev = this.actions.get(this.currentClipName);
       if (prev) prev.fadeOut(0.1);
-      const d = this.actions.get('Death01');
+      const deathClip = this.isMeshy ? 'death' : 'Death01';
+      const d = this.actions.get(deathClip);
       if (d) {
         d.reset().setLoop(THREE.LoopOnce, 1);
         d.clampWhenFinished = true;
         d.fadeIn(0.08).play();
-        this.currentClipName = 'Death01';
+        this.currentClipName = deathClip;
       }
     }
   }
@@ -759,7 +835,11 @@ export class BlockCharacterMesh {
     this.weaponRecoilGroup.rotation.set(0, 0, 0);
     if (this.isSkeletal && this.mixer) {
       this.currentClipName = '';
-      this.playLoopClip(1.0, 'Pistol_Idle_Loop', 'Idle_Loop');
+      if (this.isMeshy) {
+        this.playLoopClip(1.0, 'idle');
+      } else {
+        this.playLoopClip(1.0, 'Pistol_Idle_Loop', 'Idle_Loop');
+      }
     }
   }
 
@@ -768,7 +848,7 @@ export class BlockCharacterMesh {
     this.flinchDir = -this.flinchDir;
     this.flinchPitch = headshot ? -0.26 : -0.13;
     this.flinchRoll = this.flinchDir * (headshot ? 0.14 : 0.07);
-    if (this.isSkeletal && !this.isDead) {
+    if (this.isSkeletal && !this.isMeshy && !this.isDead) {
       this.playOneShotClip(headshot ? 'Hit_Head' : 'Hit_Chest', 0.3);
     }
     for (const entry of this.flashMaterials) {
@@ -801,6 +881,14 @@ export class BlockCharacterMesh {
     return this.isSkeletal;
   }
 
+  isUsingMeshyRig(): boolean {
+    return this.isMeshy;
+  }
+
+  getActiveClipName(): string {
+    return this.currentClipName;
+  }
+
   updateVisual(
     rawDt: number,
     pos: { x: number; y: number; z: number },
@@ -825,6 +913,18 @@ export class BlockCharacterMesh {
 
     this.weaponRecoilGroup.position.set(0, 0, this.shootKick * 0.08);
     this.weaponRecoilGroup.rotation.set(this.shootKick * 0.24, 0, 0);
+
+    // Showcase poses for rigged Meshy soldiers (Menu JUGAR lobby & EQUIPO turntable)
+    if (this.isMeshy && this.mixer && this.showcasePose !== 'combat') {
+      this.animState = 'idle';
+      this.root.position.set(pos.x, pos.y, pos.z);
+      this.root.rotation.order = 'YXZ';
+      this.root.rotation.set(0, yaw, 0);
+      this.weaponMount.visible = this.showcasePose !== 'team';
+      this.playLoopClip(1.0, 'idle');
+      this.mixer.update(dt);
+      return;
+    }
 
     // Showcase poses (Menu JUGAR lobby & EQUIPO turntable)
     if (!this.isSkeletal && this.showcasePose !== 'combat') {
@@ -860,16 +960,19 @@ export class BlockCharacterMesh {
     }
 
     const grounded = motion?.grounded ?? true;
+    const sliding = motion?.sliding ?? false;
     const crouching = motion?.crouching ?? false;
     const sprinting = motion?.sprinting ?? speed > 6.9;
     const velY = motion?.velY ?? 0;
+    const localFwd = motion?.localFwd ?? speed;
+    const localRight = motion?.localRight ?? 0;
 
     if (this.isDead) {
       this.animState = 'dead';
       this.deathProgress = Math.min(1, this.deathProgress + dt / 0.42);
     } else if (!grounded) {
       this.animState = 'jump';
-    } else if (crouching) {
+    } else if (sliding || crouching) {
       this.animState = speed > 0.55 ? 'crouch_move' : 'crouch_idle';
     } else if (sprinting && speed > 5.0) {
       this.animState = 'sprint';
@@ -890,31 +993,66 @@ export class BlockCharacterMesh {
       this.root.rotation.x = this.flinchPitch;
 
       if (!this.isDead) {
-        if (!grounded) {
-          if (this.wasGrounded && velY > 1.2) {
-            this.playOneShotClip('Jump_Start', 0.22);
-          }
-          this.playLoopClip(1.0, 'Jump_Loop', 'Idle_Loop');
-        } else {
-          if (!this.wasGrounded) {
-            this.playOneShotClip('Jump_Land', 0.22);
-            this.landDip = 0.09;
-          }
-          if (this.animState === 'crouch_move') {
-            this.playLoopClip(THREE.MathUtils.clamp(speed / 3.4, 0.7, 1.5), 'Crouch_Fwd_Loop', 'Walk_Loop');
-          } else if (this.animState === 'crouch_idle') {
-            this.playLoopClip(1.0, 'Crouch_Idle_Loop', 'Pistol_Idle_Loop');
-          } else if (this.animState === 'sprint') {
-            this.playLoopClip(THREE.MathUtils.clamp(speed / 8.5, 0.85, 1.35), 'Sprint_Loop', 'Jog_Fwd_Loop', 'Walk_Loop');
-          } else if (this.animState === 'jog') {
-            this.playLoopClip(THREE.MathUtils.clamp(speed / 5.4, 0.78, 1.35), 'Jog_Fwd_Loop', 'Walk_Loop');
-          } else if (this.animState === 'walk') {
-            this.playLoopClip(THREE.MathUtils.clamp(speed / 2.6, 0.75, 1.45), 'Walk_Loop', 'Jog_Fwd_Loop');
+        if (this.isMeshy) {
+          if (!grounded) {
+            this.playLoopClip(1.0, 'jump', 'idle');
           } else {
-            this.playLoopClip(1.0, 'Pistol_Idle_Loop', 'Idle_Loop');
+            if (!this.wasGrounded) {
+              this.landDip = 0.08;
+            }
+            if (sliding) {
+              this.playLoopClip(1.0, 'slide', 'run', 'idle');
+            } else if (crouching && speed <= 0.55) {
+              this.playLoopClip(0.85, 'idle');
+            } else if (speed > 0.55) {
+              if (Math.abs(localRight) > Math.abs(localFwd) * 1.15 && Math.abs(localRight) > 0.55) {
+                const strafeClip = localRight > 0 ? 'strafe_right' : 'strafe_left';
+                this.playLoopClip(THREE.MathUtils.clamp(speed / 5.2, 0.78, 1.38), strafeClip, 'run', 'walk');
+              } else if (localFwd < -0.55) {
+                if (speed > 4.2) {
+                  this.playLoopClip(THREE.MathUtils.clamp(speed / 6.2, 0.8, 1.35), 'run_back', 'walk_back');
+                } else {
+                  this.playLoopClip(THREE.MathUtils.clamp(speed / 3.0, 0.75, 1.35), 'walk_back', 'run_back');
+                }
+              } else if (crouching) {
+                this.playLoopClip(THREE.MathUtils.clamp(speed / 3.4, 0.75, 1.35), 'walk', 'run');
+              } else if (this.animState === 'sprint' || this.animState === 'jog') {
+                this.playLoopClip(THREE.MathUtils.clamp(speed / 6.5, 0.85, 1.4), 'run', 'walk');
+              } else {
+                this.playLoopClip(THREE.MathUtils.clamp(speed / 3.0, 0.75, 1.4), 'walk', 'run');
+              }
+            } else {
+              this.playLoopClip(1.0, 'idle');
+            }
           }
+          this.wasGrounded = grounded;
+        } else {
+          if (!grounded) {
+            if (this.wasGrounded && velY > 1.2) {
+              this.playOneShotClip('Jump_Start', 0.22);
+            }
+            this.playLoopClip(1.0, 'Jump_Loop', 'Idle_Loop');
+          } else {
+            if (!this.wasGrounded) {
+              this.playOneShotClip('Jump_Land', 0.22);
+              this.landDip = 0.09;
+            }
+            if (this.animState === 'crouch_move') {
+              this.playLoopClip(THREE.MathUtils.clamp(speed / 3.4, 0.7, 1.5), 'Crouch_Fwd_Loop', 'Walk_Loop');
+            } else if (this.animState === 'crouch_idle') {
+              this.playLoopClip(1.0, 'Crouch_Idle_Loop', 'Pistol_Idle_Loop');
+            } else if (this.animState === 'sprint') {
+              this.playLoopClip(THREE.MathUtils.clamp(speed / 8.5, 0.85, 1.35), 'Sprint_Loop', 'Jog_Fwd_Loop', 'Walk_Loop');
+            } else if (this.animState === 'jog') {
+              this.playLoopClip(THREE.MathUtils.clamp(speed / 5.4, 0.78, 1.35), 'Jog_Fwd_Loop', 'Walk_Loop');
+            } else if (this.animState === 'walk') {
+              this.playLoopClip(THREE.MathUtils.clamp(speed / 2.6, 0.75, 1.45), 'Walk_Loop', 'Jog_Fwd_Loop');
+            } else {
+              this.playLoopClip(1.0, 'Pistol_Idle_Loop', 'Idle_Loop');
+            }
+          }
+          this.wasGrounded = grounded;
         }
-        this.wasGrounded = grounded;
       }
 
       if (this.activeOverlay) {

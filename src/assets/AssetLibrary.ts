@@ -61,6 +61,8 @@ export const ASSET_PATHS = {
     ualRig: '/assets/characters/quaternius/AnimationLibrary_Godot_Standard.gltf',
     kenneyRed: '/assets/characters/kenney/character-a.glb',
     kenneyBlue: '/assets/characters/kenney/character-d.glb',
+    meshyRed: '/assets/characters/meshy/soldier_red.glb',
+    meshyBlue: '/assets/characters/meshy/soldier_blue.glb',
   },
   props: {
     crateSmall: '/assets/props/kenney/crate-small.glb',
@@ -314,6 +316,7 @@ export class AssetLibrary {
   private sharedPropMats = new Map<string, THREE.MeshStandardMaterial>();
   private ualCharacter: LoadedCharacterAsset | null = null;
   private kenneyCharacters = new Map<TeamId, LoadedCharacterAsset>();
+  private meshyCharacters = new Map<TeamId, LoadedCharacterAsset>();
   private ownedResources: { dispose: () => void }[] = [];
   private loaded = false;
 
@@ -335,6 +338,41 @@ export class AssetLibrary {
 
   getKenneyCharacter(team: TeamId): LoadedCharacterAsset | null {
     return this.kenneyCharacters.get(team) ?? null;
+  }
+
+  getMeshyCharacter(team: TeamId): LoadedCharacterAsset | null {
+    return this.meshyCharacters.get(team) ?? null;
+  }
+
+  /**
+   * Clones the rigged Meshy+Mixamo soldier for the requested team while preserving
+   * its embedded 1024x1024 albedo texture. When `shareMaterials` is false, clones
+   * each material (reusing the GPU texture map) so per-bot hit flashes stay isolated.
+   */
+  cloneMeshyCharacter(team: TeamId, shareMaterials = false): LoadedCharacterAsset | null {
+    const asset = this.meshyCharacters.get(team);
+    if (!asset) return null;
+    const cloned = SkeletonUtils.clone(asset.scene);
+    const matMap = new Map<THREE.Material, THREE.Material>();
+
+    cloned.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+
+      if (!shareMaterials && mesh.material && !Array.isArray(mesh.material)) {
+        let nextMat = matMap.get(mesh.material);
+        if (!nextMat) {
+          nextMat = mesh.material.clone();
+          matMap.set(mesh.material, nextMat);
+        }
+        mesh.material = nextMat;
+      }
+    });
+
+    return { scene: cloned, animations: asset.animations };
   }
 
   cloneWeaponModel(id: WeaponId): NormalizedWeaponModel | null {
@@ -405,18 +443,47 @@ export class AssetLibrary {
   }
 
   /**
-   * Loads only actively rendered CC0 1.0 assets in parallel (HDRI, PBR maps & arena props).
-   * Weapons, attachments, and characters are 100% modular brick models so their 17 unused GLBs
-   * are no longer fetched. Mobile skips heavy 1K PBR textures & prop GLBs for fast, stable 60 FPS.
+   * Loads actively rendered assets in parallel. Always loads the rigged Meshy+Mixamo
+   * red & blue soldiers on both desktop and mobile; mobile skips heavy 1K HDRI/PBR
+   * environment maps & building props to keep startup fast and 60 FPS stable.
    */
   async loadAll(opts?: { mobile?: boolean }): Promise<void> {
     if (this.loaded || typeof window === 'undefined') return;
+
+    const gltfLoader = new GLTFLoader();
+    const loadGltf = (url: string): Promise<GLTF> =>
+      new Promise((resolve, reject) => {
+        gltfLoader.load(url, resolve, undefined, reject);
+      });
+
+    const tasks: Promise<void>[] = [];
+
+    // 0. Rigged Meshy + Mixamo tactical soldiers (red & blue, loaded on both PC & mobile)
+    const meshyEntries: Array<[TeamId, string]> = [
+      ['red', ASSET_PATHS.characters.meshyRed],
+      ['blue', ASSET_PATHS.characters.meshyBlue],
+    ];
+    for (const [team, url] of meshyEntries) {
+      tasks.push(
+        loadGltf(url)
+          .then((gltf) => {
+            this.meshyCharacters.set(team, {
+              scene: gltf.scene,
+              animations: gltf.animations,
+            });
+          })
+          .catch(() => {
+            // Keep modular brick soldier fallback if GLB fails to load.
+          }),
+      );
+    }
+
     if (opts?.mobile) {
+      await Promise.allSettled(tasks);
       this.loaded = true;
       return;
     }
 
-    const gltfLoader = new GLTFLoader();
     const hdrLoader = new HDRLoader();
     const texLoader = new THREE.TextureLoader();
 
@@ -436,13 +503,6 @@ export class AssetLibrary {
           reject,
         );
       });
-
-    const loadGltf = (url: string): Promise<GLTF> =>
-      new Promise((resolve, reject) => {
-        gltfLoader.load(url, resolve, undefined, reject);
-      });
-
-    const tasks: Promise<void>[] = [];
 
     // 1. Poly Haven Golden Hour HDRI
     tasks.push(
@@ -507,6 +567,7 @@ export class AssetLibrary {
     this.attachments.clear();
     this.props.clear();
     this.kenneyCharacters.clear();
+    this.meshyCharacters.clear();
     this.ualCharacter = null;
     this.envTex = null;
     this.loaded = false;

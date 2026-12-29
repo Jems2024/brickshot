@@ -137,6 +137,24 @@ export class EntityManager {
 
   setAssetLibrary(assets: AssetLibrary): void {
     this.assets = assets;
+    if (!assets.getMeshyCharacter('red') && !assets.getMeshyCharacter('blue')) return;
+    // Upgrade any already-spawned fallback bots to the rigged Meshy soldiers.
+    for (const bot of this.bots) {
+      if (bot.mesh.isUsingMeshyRig()) continue;
+      this.botRoot.remove(bot.mesh.root);
+      bot.mesh.dispose();
+      const nextMesh = new BlockCharacterMesh(
+        bot.team,
+        bot.weaponId,
+        this.brickBuilder,
+        this.palette,
+        assets,
+      );
+      nextMesh.setEvolutionVisual(getEvolutionLevel(bot.cubes));
+      nextMesh.updateVisual(0.016, bot.state.pos, bot.state.yaw, 0);
+      bot.mesh = nextMesh;
+      this.botRoot.add(nextMesh.root);
+    }
   }
 
   setArena(arena: ArenaBlueprint): void {
@@ -368,11 +386,18 @@ export class EntityManager {
       );
 
       const speed = Math.hypot(bot.state.vel.x, bot.state.vel.z);
+      const sinY = Math.sin(bot.state.yaw);
+      const cosY = Math.cos(bot.state.yaw);
+      const localFwd = -bot.state.vel.x * sinY - bot.state.vel.z * cosY;
+      const localRight = bot.state.vel.x * cosY - bot.state.vel.z * sinY;
       bot.mesh.updateVisual(dt, bot.state.pos, bot.state.yaw, speed, {
         grounded: bot.state.grounded,
         crouching: bot.state.crouching || bot.state.sliding,
+        sliding: bot.state.sliding,
         sprinting: bot.state.sprinting,
         velY: bot.state.vel.y,
+        localFwd,
+        localRight,
       });
 
       if (dec.shouldFire) {

@@ -476,8 +476,12 @@ export class GameEngine {
   }
 
   private async loadBackgroundAssets(): Promise<void> {
+    await this.assets.loadAll({ mobile: this.isMobileRenderer });
+    this.entities.setAssetLibrary(this.assets);
+    this.remotes.setAssetLibrary(this.assets);
+    this.menuStage.applyAssets(this.assets);
     if (this.isMobileRenderer) return;
-    await this.assets.loadAll({ mobile: false });
+
     const hdri = this.assets.getEnvironmentTexture();
     if (hdri) {
       this.scene.environment = hdri;
@@ -492,8 +496,6 @@ export class GameEngine {
     });
     this.arenaBuilder.applyAssets(this.assets);
     this.weapons.applyGlbAssets(this.assets);
-    this.entities.setAssetLibrary(this.assets);
-    this.remotes.setAssetLibrary(this.assets);
   }
 
   private applyGraphicsQuality(quality: GraphicsQuality): void {

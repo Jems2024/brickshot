@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import type { AssetLibrary } from '../assets/AssetLibrary.ts';
 import type { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import type { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import type { PlasticPalette } from '../bricks/PlasticPalette.ts';
@@ -184,6 +185,7 @@ export class MenuStage3D {
   private previewWeaponId: WeaponId = 'brick8Rail';
   private primaryWeaponId: WeaponId = 'brick8Rail';
   private brickBuilder: BrickBuilder;
+  private palette: PlasticPalette;
 
   private teamYaw = 0;
   private teamAutoSpin = true;
@@ -208,6 +210,7 @@ export class MenuStage3D {
     mobile = false,
   ) {
     this.brickBuilder = brickBuilder;
+    this.palette = palette;
     this.root.name = 'menu_stage_3d';
     this.root.position.set(0, STAGE_Y, 0);
 
@@ -246,10 +249,10 @@ export class MenuStage3D {
       for (let iz = 0; iz < studRows; iz++) {
         dummy.position.set(
           (ix - (studCols - 1) * 0.5) * studStep,
-          0.0,
+          -0.01,
           (iz - (studRows - 1) * 0.5) * studStep - 0.5,
         );
-        dummy.scale.set(mobile ? 1.65 : 1.5, 0.55, mobile ? 1.65 : 1.5);
+        dummy.scale.set(mobile ? 1.55 : 1.4, 0.16, mobile ? 1.55 : 1.4);
         dummy.updateMatrix();
         studInst.setMatrixAt(si++, dummy.matrix);
       }
@@ -475,6 +478,46 @@ export class MenuStage3D {
     }
   }
 
+  applyAssets(assets: AssetLibrary): void {
+    if (!assets.getMeshyCharacter('red') && !assets.getMeshyCharacter('blue')) return;
+
+    for (const team of ['red', 'blue'] as const) {
+      const prevLobby = this.lobbySoldiers[team];
+      this.lobbyGroup.remove(prevLobby.root);
+      prevLobby.dispose();
+      const nextLobby = new BlockCharacterMesh(
+        team,
+        this.primaryWeaponId,
+        this.brickBuilder,
+        this.palette,
+        assets,
+        false,
+        true,
+      );
+      nextLobby.setShowcasePose('lobby');
+      this.lobbySoldiers[team] = nextLobby;
+      this.lobbyGroup.add(nextLobby.root);
+
+      const prevTeam = this.teamSoldiers[team];
+      this.teamGroup.remove(prevTeam.root);
+      prevTeam.dispose();
+      const nextTeam = new BlockCharacterMesh(
+        team,
+        this.primaryWeaponId,
+        this.brickBuilder,
+        this.palette,
+        assets,
+        false,
+        true,
+      );
+      nextTeam.setShowcasePose('team');
+      this.teamSoldiers[team] = nextTeam;
+      this.teamGroup.add(nextTeam.root);
+    }
+
+    this.applyVisibility();
+  }
+
   setVisible(visible: boolean): void {
     this.root.visible = visible;
   }
@@ -573,10 +616,11 @@ export class MenuStage3D {
 
     if (this.page === 'play') {
       const activeSoldier = this.lobbySoldiers[this.selectedTeam];
+      const baseYaw = activeSoldier.isUsingMeshyRig() ? Math.PI - 0.28 : -0.28;
       activeSoldier.updateVisual(
         dt,
         { x: 0.62, y: 0.02, z: 0.0 },
-        -0.28 + Math.sin(this.animTime * 0.55) * 0.06,
+        baseYaw + Math.sin(this.animTime * 0.55) * 0.06,
         0,
       );
       this.lobbyPadMesh.rotation.z = this.animTime * 0.14;
@@ -588,8 +632,10 @@ export class MenuStage3D {
       if (this.teamAutoSpin) {
         this.teamYaw += dt * 0.42;
       }
-      this.teamSoldiers.red.updateVisual(dt, { x: -1.26, y: 0.1, z: 0.0 }, 0.22 + this.teamYaw, 0);
-      this.teamSoldiers.blue.updateVisual(dt, { x: 1.26, y: 0.1, z: 0.0 }, -0.22 + this.teamYaw, 0);
+      const redFacing = this.teamSoldiers.red.isUsingMeshyRig() ? Math.PI : 0;
+      const blueFacing = this.teamSoldiers.blue.isUsingMeshyRig() ? Math.PI : 0;
+      this.teamSoldiers.red.updateVisual(dt, { x: -1.26, y: 0.1, z: 0.0 }, redFacing + 0.22 + this.teamYaw, 0);
+      this.teamSoldiers.blue.updateVisual(dt, { x: 1.26, y: 0.1, z: 0.0 }, blueFacing - 0.22 + this.teamYaw, 0);
       this.redRingMesh.rotation.z = this.animTime * 0.35;
       this.blueRingMesh.rotation.z = -this.animTime * 0.35;
     } else if (this.page === 'arsenal') {

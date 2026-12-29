@@ -65,3 +65,9 @@ Every external asset bundled in `public/assets/` has been individually verified 
   - `sfx/step_{0,1}.mp3` — *Metal Footsteps on Concrete* (`https://opengameart.org/content/metal-footsteps-on-concrete`)
   - `sfx/explosion_0.mp3` — *Chunky Explosion* (`https://opengameart.org/content/chunky-explosion`)
   - `sfx/impact_0.mp3` — *Dull Explosion* (`https://opengameart.org/content/dull-explosion`)
+
+## 6. User-Owned Character Models (Meshy AI + Mixamo)
+- **Owner:** Project author (explicitly supplied Meshy AI mesh/texture + Mixamo rig & animations, merged programmatically into self-contained glTF 2.0 `.glb` files)
+- **Assets (`public/assets/characters/meshy/`):**
+  - `soldier_red.glb` — Red Team tactical brick soldier (`34` Mixamo bones, `1024×1024` embedded PNG albedo, `11` clips: `idle`, `walk`, `walk_back`, `run`, `run_back`, `shoot`, `jump`, `strafe_left`, `strafe_right`, `death`, procedural `slide`)
+  - `soldier_blue.glb` — Blue Team variant (identical rig & animations, selectively recolored cobalt blue armor + electric cyan visor)

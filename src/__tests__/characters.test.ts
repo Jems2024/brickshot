@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three/webgpu';
 import type { AssetLibrary } from '../assets/AssetLibrary.ts';
@@ -327,5 +329,140 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
     );
     expect(bodyHit.hit).toBe(true);
     expect(bodyHit.headshot).toBe(false);
+  });
+
+  it('ships valid red & blue Meshy+Mixamo GLBs with 34 joints and 11 animations', () => {
+    const expectedClips = [
+      'idle',
+      'walk',
+      'walk_back',
+      'run',
+      'run_back',
+      'shoot',
+      'jump',
+      'strafe_right',
+      'strafe_left',
+      'death',
+      'slide',
+    ];
+    for (const file of ['soldier_red.glb', 'soldier_blue.glb']) {
+      const fullPath = path.resolve(process.cwd(), 'public/assets/characters/meshy', file);
+      expect(fs.existsSync(fullPath), `Missing ${file}`).toBe(true);
+      const buf = fs.readFileSync(fullPath);
+      expect(buf.toString('ascii', 0, 4)).toBe('glTF');
+      expect(buf.readUInt32LE(4)).toBe(2);
+      const jsonLen = buf.readUInt32LE(12);
+      const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as {
+        meshes?: unknown[];
+        skins?: { joints?: unknown[] }[];
+        images?: unknown[];
+        animations?: { name: string }[];
+      };
+      expect(gltf.meshes?.length).toBe(1);
+      expect(gltf.skins?.length).toBe(1);
+      expect(gltf.skins?.[0]?.joints?.length).toBe(34);
+      expect(gltf.images?.length).toBe(1);
+      const animNames = (gltf.animations ?? []).map((a) => a.name);
+      for (const name of expectedClips) {
+        expect(animNames, `${file} missing clip ${name}`).toContain(name);
+      }
+    }
+  });
+
+  it('wires Meshy+Mixamo mock rig animations, weapon mount, hit flash, and directional movement', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+
+    const makeMockMeshy = () => {
+      const scene = new THREE.Group();
+      scene.scale.setScalar(0.0182);
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(20, 100, 20),
+        new THREE.MeshStandardMaterial({ color: 0xffffff }),
+      );
+      const hand = new THREE.Object3D();
+      hand.name = 'mixamorigRightHand';
+      hand.position.set(-10, 40, 10);
+      scene.add(mesh, hand);
+      const clips = [
+        'idle',
+        'walk',
+        'walk_back',
+        'run',
+        'run_back',
+        'shoot',
+        'jump',
+        'strafe_left',
+        'strafe_right',
+        'slide',
+        'death',
+      ].map(
+        (name) =>
+          new THREE.AnimationClip(name, 0.6, [
+            new THREE.NumberKeyframeTrack('mixamorigRightHand.position[y]', [0, 0.3, 0.6], [40, 42, 40]),
+          ]),
+      );
+      return { scene, animations: clips };
+    };
+
+    const mockAssets = {
+      cloneMeshyCharacter: () => makeMockMeshy(),
+    } as unknown as AssetLibrary;
+
+    const trooper = new BlockCharacterMesh('blue', 'ak47', builder, palette, mockAssets, false);
+    expect(trooper.isUsingMeshyRig()).toBe(true);
+    expect(trooper.isUsingSkeletalRig()).toBe(true);
+
+    const mount = trooper.root.getObjectByName('trooper_weapon_mount');
+    expect(mount).toBeDefined();
+    expect(mount!.scale.x).toBeGreaterThan(10); // Inverse of ~0.0182 root scale
+
+    const pos = { x: 0, y: 0, z: 0 };
+    trooper.updateVisual(0.02, pos, 0, 0, { grounded: true });
+    expect(trooper.getActiveClipName()).toBe('idle');
+
+    trooper.updateVisual(0.02, pos, 0, 3.0, { grounded: true, localFwd: 3.0, localRight: 0 });
+    expect(trooper.getActiveClipName()).toBe('walk');
+
+    trooper.updateVisual(0.02, pos, 0, 6.0, { grounded: true, localFwd: 6.0, localRight: 0, sprinting: true });
+    expect(trooper.getActiveClipName()).toBe('run');
+
+    trooper.updateVisual(0.02, pos, 0, 5.0, { grounded: true, localFwd: -5.0, localRight: 0 });
+    expect(trooper.getActiveClipName()).toBe('run_back');
+
+    trooper.updateVisual(0.02, pos, 0, 2.5, { grounded: true, localFwd: -2.5, localRight: 0 });
+    expect(trooper.getActiveClipName()).toBe('walk_back');
+
+    trooper.updateVisual(0.02, pos, 0, 5.0, { grounded: true, localFwd: 0, localRight: 5.0 });
+    expect(trooper.getActiveClipName()).toBe('strafe_right');
+
+    trooper.updateVisual(0.02, pos, 0, 5.0, { grounded: true, localFwd: 0, localRight: -5.0 });
+    expect(trooper.getActiveClipName()).toBe('strafe_left');
+
+    trooper.updateVisual(0.02, pos, 0, 9.0, { grounded: true, sliding: true });
+    expect(trooper.getActiveClipName()).toBe('slide');
+
+    trooper.updateVisual(0.02, pos, 0, 3.0, { grounded: false, velY: 4.0 });
+    expect(trooper.getActiveClipName()).toBe('jump');
+
+    trooper.triggerShoot();
+    expect(trooper.getShootKick()).toBe(1.0);
+
+    const meshMat = ((trooper.root.children[0] as THREE.Group).children[0] as THREE.Mesh)
+      .material as THREE.MeshStandardMaterial;
+    trooper.triggerHitFlash(true);
+    expect(meshMat.emissive.getHex()).toBe(0xffffff);
+    for (let i = 0; i < 10; i++) trooper.updateVisual(0.02, pos, 0, 0, { grounded: true });
+    expect(meshMat.emissive.getHex()).toBe(0x000000);
+
+    trooper.triggerDeath();
+    expect(trooper.getActiveClipName()).toBe('death');
+    trooper.resetAlive();
+    expect(trooper.getActiveClipName()).toBe('idle');
+
+    trooper.dispose();
+    palette.dispose();
+    geom.dispose();
   });
 });

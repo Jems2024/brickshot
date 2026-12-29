@@ -134,11 +134,18 @@ export class RemoteCombatants {
         this.scratchPos.y = last.state.pos.y + last.state.vel.y * extSec;
         this.scratchPos.z = last.state.pos.z + last.state.vel.z * extSec;
         const speed = Math.hypot(last.state.vel.x, last.state.vel.z);
+        const sinY = Math.sin(last.state.yaw);
+        const cosY = Math.cos(last.state.yaw);
+        const localFwd = -last.state.vel.x * sinY - last.state.vel.z * cosY;
+        const localRight = last.state.vel.x * cosY - last.state.vel.z * sinY;
         entry.mesh.updateVisual(dt, this.scratchPos, last.state.yaw, speed, {
           grounded: last.state.grounded,
           crouching: last.state.sliding || last.state.height < 1.5,
+          sliding: last.state.sliding,
           sprinting: last.state.sprinting,
           velY: last.state.vel.y,
+          localFwd,
+          localRight,
         });
         continue;
       }
@@ -160,11 +167,18 @@ export class RemoteCombatants {
       this.scratchPos.z = older.state.pos.z + (newer.state.pos.z - older.state.pos.z) * t;
       const yaw = lerpAngle(older.state.yaw, newer.state.yaw, t);
       const speed = Math.hypot(newer.state.vel.x, newer.state.vel.z);
+      const sinY = Math.sin(yaw);
+      const cosY = Math.cos(yaw);
+      const localFwd = -newer.state.vel.x * sinY - newer.state.vel.z * cosY;
+      const localRight = newer.state.vel.x * cosY - newer.state.vel.z * sinY;
       entry.mesh.updateVisual(dt, this.scratchPos, yaw, speed, {
         grounded: newer.state.grounded,
         crouching: newer.state.sliding || newer.state.height < 1.5,
+        sliding: newer.state.sliding,
         sprinting: newer.state.sprinting,
         velY: newer.state.vel.y,
+        localFwd,
+        localRight,
       });
     }
   }
