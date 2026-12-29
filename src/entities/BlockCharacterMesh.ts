@@ -339,6 +339,7 @@ export class BlockCharacterMesh {
   private isDead = false;
   private isSkeletal = false;
   private isMeshy = false;
+  private lastMoveSpeed = 0;
 
   constructor(
     team: TeamId,
@@ -922,8 +923,8 @@ export class BlockCharacterMesh {
       }
       const prev = this.actions.get(this.currentClipName);
       if (prev) {
-        prev.fadeOut(0.14);
-        act.reset().setLoop(THREE.LoopRepeat, Infinity).setEffectiveTimeScale(timeScale).fadeIn(0.14).play();
+        prev.fadeOut(0.18);
+        act.reset().setLoop(THREE.LoopRepeat, Infinity).setEffectiveTimeScale(timeScale).fadeIn(0.18).play();
       } else {
         // First clip on startup plays directly without fading from sunk bind-pose Hips.y.
         act.reset().setLoop(THREE.LoopRepeat, Infinity).setEffectiveTimeScale(timeScale).play();
@@ -946,9 +947,46 @@ export class BlockCharacterMesh {
     this.activeOverlay = { action: act, remaining: duration };
   }
 
+  /**
+   * Counteracts Mixamo's downward-bowed head (-24°..-36°) and forward sprint hunch
+   * after AnimationMixer evaluation so standing soldiers keep upright human gaze.
+   */
+  private applyMeshyUprightPosture(isRun: boolean): void {
+    const neck = this.meshyBones.get('mixamorigNeck');
+    if (neck) {
+      this.tmpEuler.set(-0.2, 0, 0, 'XYZ');
+      this.tmpQuat.setFromEuler(this.tmpEuler);
+      neck.quaternion.multiply(this.tmpQuat);
+    }
+    const head = this.meshyBones.get('mixamorigHead');
+    if (head) {
+      this.tmpEuler.set(-0.2, 0, 0, 'XYZ');
+      this.tmpQuat.setFromEuler(this.tmpEuler);
+      head.quaternion.multiply(this.tmpQuat);
+    }
+    if (isRun) {
+      const spine1 = this.meshyBones.get('mixamorigSpine1');
+      if (spine1) {
+        this.tmpEuler.set(-0.1, 0, 0, 'XYZ');
+        this.tmpQuat.setFromEuler(this.tmpEuler);
+        spine1.quaternion.multiply(this.tmpQuat);
+      }
+    }
+    if (this.shootKick > 0.01) {
+      const spine2 = this.meshyBones.get('mixamorigSpine2');
+      if (spine2) {
+        this.tmpEuler.set(-this.shootKick * 0.06, 0, 0, 'XYZ');
+        this.tmpQuat.setFromEuler(this.tmpEuler);
+        spine2.quaternion.multiply(this.tmpQuat);
+      }
+    }
+  }
+
   triggerShoot(): void {
     this.shootKick = 1.0;
     if (!this.isDead && this.isSkeletal) {
+      // Avoid full-body shoot overlay fighting moving leg locomotion on Meshy rigs.
+      if (this.isMeshy && (this.lastMoveSpeed > 0.65 || this.wasCrouching)) return;
       this.playOneShotClip(this.isMeshy ? 'shoot' : 'Pistol_Shoot', this.isMeshy ? 0.22 : 0.16);
     }
   }
@@ -1053,6 +1091,7 @@ export class BlockCharacterMesh {
   ): void {
     const dt = Math.min(0.05, Math.max(0, rawDt));
     this.idleTime += dt;
+    this.lastMoveSpeed = speed;
 
     const decay = Math.exp(-dt * 18);
     this.flinchPitch *= decay;
@@ -1089,6 +1128,7 @@ export class BlockCharacterMesh {
           this.root.rotation.set(0, yaw + pEnv * 0.16, 0);
           this.playLoopClip(0.95, 'walk', 'walk_rifle', 'idle');
           this.mixer.update(dt);
+          this.applyMeshyUprightPosture(false);
           this.alignMeshyWeaponToHands();
           return;
         }
@@ -1130,6 +1170,7 @@ export class BlockCharacterMesh {
       this.root.rotation.set(0, yaw, 0);
       this.playLoopClip(0.90, 'walk', 'walk_rifle', 'idle');
       this.mixer.update(dt);
+      this.applyMeshyUprightPosture(false);
       this.alignMeshyWeaponToHands();
       return;
     }
@@ -1247,19 +1288,19 @@ export class BlockCharacterMesh {
               } else if (crouching && speed > 0.55) {
                 this.playLoopClip(THREE.MathUtils.clamp(speed / 3.4, 0.78, 1.38), 'crouch_walk', 'walk', 'run');
               } else if (speed > 0.55) {
-                if (Math.abs(localRight) > Math.abs(localFwd) * 1.15 && Math.abs(localRight) > 0.55) {
+                if (Math.abs(localRight) > Math.abs(localFwd) * 1.35 && Math.abs(localRight) > 0.85) {
                   const strafeClip = localRight > 0 ? 'strafe_right' : 'strafe_left';
-                  this.playLoopClip(THREE.MathUtils.clamp(speed / 5.2, 0.78, 1.38), strafeClip, 'run', 'walk');
+                  this.playLoopClip(THREE.MathUtils.clamp(speed / 5.0, 0.78, 1.35), strafeClip, 'walk', 'run');
                 } else if (localFwd < -0.55) {
                   if (speed > 4.2) {
                     this.playLoopClip(THREE.MathUtils.clamp(speed / 6.2, 0.8, 1.35), 'run_back', 'walk_back');
                   } else {
                     this.playLoopClip(THREE.MathUtils.clamp(speed / 3.0, 0.75, 1.35), 'walk_back', 'run_back');
                   }
-                } else if (this.animState === 'sprint' || this.animState === 'jog') {
-                  this.playLoopClip(THREE.MathUtils.clamp(speed / 6.5, 0.85, 1.4), 'run', 'walk');
+                } else if (sprinting && speed > 5.8 && localFwd > 3.5) {
+                  this.playLoopClip(THREE.MathUtils.clamp(speed / 7.2, 0.85, 1.32), 'run', 'walk');
                 } else {
-                  this.playLoopClip(THREE.MathUtils.clamp(speed / 3.0, 0.75, 1.4), 'walk', 'run');
+                  this.playLoopClip(THREE.MathUtils.clamp(speed / 3.4, 0.82, 1.48), 'walk', 'run');
                 }
               } else {
                 this.playLoopClip(1.0, 'idle');
@@ -1307,6 +1348,9 @@ export class BlockCharacterMesh {
 
       this.mixer.update(dt);
       if (this.isMeshy) {
+        if (!this.isDead && grounded && !crouching && !sliding) {
+          this.applyMeshyUprightPosture(this.currentClipName === 'run');
+        }
         this.alignMeshyWeaponToHands();
       }
     } else {

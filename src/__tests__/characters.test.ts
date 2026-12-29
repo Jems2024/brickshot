@@ -440,7 +440,16 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
     trooper.updateVisual(0.02, pos, 0, 3.0, { grounded: true, localFwd: 3.0, localRight: 0 });
     expect(trooper.getActiveClipName()).toBe('walk');
 
+    // Non-sprinting combat jog uses upright 'walk' instead of hunched 'run'.
+    trooper.updateVisual(0.02, pos, 0, 4.8, { grounded: true, localFwd: 4.8, localRight: 0, sprinting: false });
+    expect(trooper.getActiveClipName()).toBe('walk');
+
     trooper.updateVisual(0.02, pos, 0, 6.0, { grounded: true, localFwd: 6.0, localRight: 0, sprinting: true });
+    expect(trooper.getActiveClipName()).toBe('run');
+
+    // Shooting while moving triggers recoil kick without interrupting leg locomotion.
+    trooper.triggerShoot();
+    expect(trooper.getShootKick()).toBe(1.0);
     expect(trooper.getActiveClipName()).toBe('run');
 
     trooper.updateVisual(0.02, pos, 0, 5.0, { grounded: true, localFwd: -5.0, localRight: 0 });
