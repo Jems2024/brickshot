@@ -213,6 +213,7 @@ export class GameEngine {
   private autoFireHoldTimer = 0;
   private autoFireLocked = false;
   private debugEl: HTMLDivElement | null = null;
+  private firstGestureUnlockHandler: (() => void) | null = null;
   private lastPhysSteps = 0;
   private lastFrameMs = 0;
   private debugAccum = 0;
@@ -253,6 +254,8 @@ export class GameEngine {
       sfxVolume: savedSettings.sfxVolume,
       uiVolume: savedSettings.uiVolume,
       musicVolume: savedSettings.musicVolume,
+      sfxMuted: savedSettings.sfxMuted,
+      musicMuted: savedSettings.musicMuted,
       preferredRenderer: savedSettings.preferredRenderer,
       nickname: savedSettings.nickname,
       scoreLimit: 50,
@@ -283,6 +286,9 @@ export class GameEngine {
     this.audio.setVolume(this.config.volume);
     this.audio.setSfxVolume(savedSettings.sfxVolume);
     this.audio.setUiVolume(savedSettings.uiVolume);
+    this.audio.setMusicVolume(savedSettings.musicVolume);
+    this.audio.setSfxMuted(savedSettings.sfxMuted);
+    this.audio.setMusicMuted(savedSettings.musicMuted);
 
     this.hud = new HudController(
       hudRoot,
@@ -408,6 +414,8 @@ export class GameEngine {
     this.audio.setSfxVolume(s.sfxVolume);
     this.audio.setUiVolume(s.uiVolume);
     this.audio.setMusicVolume(s.musicVolume);
+    this.audio.setSfxMuted(s.sfxMuted);
+    this.audio.setMusicMuted(s.musicMuted);
     this.postFx?.setBloomEnabled(s.bloomEnabled);
     this.arenaBuilder.setFloorReflectionsEnabled(s.floorReflections);
     this.hud.setDisplayOptions({
@@ -452,7 +460,12 @@ export class GameEngine {
     this.audio.setSfxVolume(saved.sfxVolume);
     this.audio.setUiVolume(saved.uiVolume);
     this.audio.setMusicVolume(saved.musicVolume);
+    this.audio.setSfxMuted(saved.sfxMuted);
+    this.audio.setMusicMuted(saved.musicMuted);
+    this.audio.setMusicPaused(false);
     this.audio.setMusicState('menu');
+    this.audio.prefetchAudioBuffers();
+    this.bindFirstGestureAudioUnlock();
     this.prevPlayerPos = { ...this.entities.player.state.pos };
     this.prevEyeHeight = this.entities.player.state.eyeHeight;
 
@@ -472,6 +485,7 @@ export class GameEngine {
     if (previewSummary === 'win' || previewSummary === 'loss' || previewSummary === 'draw') {
       const isWin = previewSummary === 'win';
       const isDraw = previewSummary === 'draw';
+      this.audio.setMusicState(isWin ? 'victory' : 'menu');
       this.menu.showMatchSummary({
         winnerText: isDraw ? '¡EMPATE!' : isWin ? '¡VICTORIA!' : '¡DERROTA!',
         winnerTeam: isDraw ? 'draw' : isWin ? 'blue' : 'red',
@@ -836,7 +850,8 @@ export class GameEngine {
 
         this.audio.unlock();
         this.audio.setVolume(this.config.volume);
-        this.audio.setMusicState('combat');
+        this.audio.setMusicPaused(false);
+        this.audio.setMusicState('combat', true);
         this.phase = 'playing';
         this.weapons.viewModelRoot.visible = true;
         this.menu.hide();
@@ -1060,7 +1075,8 @@ export class GameEngine {
     };
     this.audio.unlock();
     this.audio.setVolume(cfg.volume);
-    this.audio.setMusicState('combat');
+    this.audio.setMusicPaused(false);
+    this.audio.setMusicState('combat', true);
     this.input.setSensitivity(cfg.sensitivity);
 
     this.buildWorld(mapId);
@@ -1123,6 +1139,7 @@ export class GameEngine {
     this.lastHitPacketDamageMs = 0;
     this.netCubes = [];
     this.audio.updateLowHealth(1, false, 0);
+    this.audio.setMusicPaused(false);
     this.audio.setMusicState('menu');
     this.mobileControls?.setVisible(false);
     this.hud.setVisible(false);
@@ -1156,7 +1173,8 @@ export class GameEngine {
     this.lastHitPacketDamageMs = 0;
     this.netCubes = [];
     this.audio.updateLowHealth(1, false, 0);
-    this.audio.setMusicState('menu');
+    // Lower active combat music volume by half while paused (keep track playing!).
+    this.audio.setMusicPaused(true);
     this.mobileControls?.setVisible(false);
     this.menu.showPauseMenu(this.isOnline ? this.roomCode : null);
   }
@@ -1164,6 +1182,7 @@ export class GameEngine {
   private resumeMatch(): void {
     if (this.phase !== 'paused') return;
     this.audio.unlock();
+    this.audio.setMusicPaused(false);
     this.phase = 'playing';
     this.menu.hide();
     this.mobileControls?.setVisible(this.isTouch);
@@ -1188,7 +1207,7 @@ export class GameEngine {
     this.lastHitPacketDamageMs = 0;
     this.netCubes = [];
     this.audio.updateLowHealth(1, false, 0);
-    this.audio.setMusicState('menu');
+    this.audio.setMusicPaused(false);
     this.mobileControls?.setVisible(false);
     this.hud.setVisible(false);
     this.weapons.viewModelRoot.visible = false;
@@ -1201,6 +1220,8 @@ export class GameEngine {
     const winnerText = winnerTeam === 'draw' ? '¡EMPATE!' : won ? '¡VICTORIA!' : '¡DERROTA!';
     const mapName = getMapMeta(this.config.mapId ?? 'neonBlocks').name;
     const scoreboard = this.buildCurrentScoreboard();
+
+    this.audio.setMusicState(won ? 'victory' : 'menu');
 
     this.bus.emit('matchEnd', { winnerTeam, playerWon: won });
     this.menu.showMatchSummary({
@@ -2032,9 +2053,32 @@ export class GameEngine {
     };
   }
 
+  private bindFirstGestureAudioUnlock(): void {
+    if (this.firstGestureUnlockHandler || typeof window === 'undefined') return;
+    const handler = (): void => {
+      this.audio.unlock();
+      if (this.firstGestureUnlockHandler) {
+        window.removeEventListener('pointerdown', this.firstGestureUnlockHandler);
+        window.removeEventListener('keydown', this.firstGestureUnlockHandler);
+        window.removeEventListener('touchstart', this.firstGestureUnlockHandler);
+        this.firstGestureUnlockHandler = null;
+      }
+    };
+    this.firstGestureUnlockHandler = handler;
+    window.addEventListener('pointerdown', handler, { passive: true });
+    window.addEventListener('keydown', handler, { passive: true });
+    window.addEventListener('touchstart', handler, { passive: true });
+  }
+
   dispose(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResize);
+    if (this.firstGestureUnlockHandler) {
+      window.removeEventListener('pointerdown', this.firstGestureUnlockHandler);
+      window.removeEventListener('keydown', this.firstGestureUnlockHandler);
+      window.removeEventListener('touchstart', this.firstGestureUnlockHandler);
+      this.firstGestureUnlockHandler = null;
+    }
     this.debugEl?.remove();
     this.mobileControls?.dispose();
     this.menu.dispose();

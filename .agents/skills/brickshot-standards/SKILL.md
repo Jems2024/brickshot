@@ -43,8 +43,9 @@ Authoritative rules for developing and improving **BRICKSHOT** (`juego cubos`). 
 - Selectable maps (`MapId` in `ArenaBlueprint.ts` + `Protocol.ts`): `neonBlocks`, `industrialRoof`, `warehouseCqb` — playable in both Local and Online.
 - When switching maps in `ArenaBuilder.build()`, dispose previous map resources cleanly and re-apply loaded assets + quality tier. Every spawn point must remain clear of static colliders.
 
-## 7. Hosting & Godot 4 Readiness
+## 7. Hosting, Git Workflow & Godot 4 Readiness
 - Repo: `https://github.com/Jems2024/brickshot.git` (`main`).
+- **Always commit and push verified changes to `origin/main`** once `npm run typecheck`, `npm test`, and `npm run build` pass, and confirm zero uncommitted/unpushed files (`git status -sb`).
 - Hosting: **Vercel** static frontend (`dist/`), **Render** Node WS + SPA (`render.yaml`, `/ws`, `/api/rooms`, `/healthz`), optional **Cloud Run** (`Dockerfile`).
 - Serve audio/3D MIME types explicitly in `server/index.ts` (`.mp3`, `.ogg`, `.wav`, `.glb`, `.gltf`, `.webp`).
 - Keep external assets in open standard formats (`.glb`, PBR `.png/.jpg`, `.mp3/.ogg`) so future migration to **Godot 4** reuses every asset directly.

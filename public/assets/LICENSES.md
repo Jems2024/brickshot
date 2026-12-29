@@ -57,16 +57,22 @@ Every external asset bundled in `public/assets/` has been individually verified 
   - `bolt_cycle.mp3` — Tikka Model T3 full bolt cycle (`Tikka/W_16.wav`)
   - `shell_insert.mp3` — Benelli Nova insert 12ga shell (`Nova/O_7.wav`)
 
-## 5. OpenGameArt CC0 Music & Gameplay SFX (CC0 1.0)
+## 5. OpenGameArt CC0 Gameplay SFX (CC0 1.0)
 - **License:** CC0 1.0 Universal — `https://creativecommons.org/publicdomain/zero/1.0/`
-- **Assets (`public/assets/audio/music/` & `public/assets/audio/sfx/`, trimmed & normalized MP3):**
-  - `music/menu.mp3` — *Cyberpunk Menu Music* (`https://opengameart.org/content/cyberpunk-menu-music`)
-  - `music/combat.mp3` — *Cyberpunk Moonlight Sonata v2* by Joth (`https://opengameart.org/content/cyberpunk-moonlight-sonata`)
+- **Assets (`public/assets/audio/sfx/`, trimmed & normalized MP3):**
   - `sfx/step_{0,1}.mp3` — *Metal Footsteps on Concrete* (`https://opengameart.org/content/metal-footsteps-on-concrete`)
   - `sfx/explosion_0.mp3` — *Chunky Explosion* (`https://opengameart.org/content/chunky-explosion`)
   - `sfx/impact_0.mp3` — *Dull Explosion* (`https://opengameart.org/content/dull-explosion`)
 
-## 6. User-Owned Character Models (Meshy AI + Mixamo)
+## 6. User-Owned Music Soundtrack (Google Drive)
+- **Owner:** Project author (explicitly supplied MP3 tracks processed into beat-aligned gapless Web Audio loops at 128 kbps 44.1 kHz stereo MP3)
+- **Assets (`public/assets/audio/music/`):**
+  - `docks_at_dusk.mp3` — Menú, Equipo, Arsenal y Ajustes (`107.6 BPM`, loop `0.299s -> 53.8235s`)
+  - `neon_noir_drop.mp3` — Combate A (`139.7 BPM`, loop `0.2978s -> 41.5028s`)
+  - `fps_wobble.mp3` — Combate B (`139.6 BPM`, loop `0.2974s -> 48.4411s`)
+  - `victory_protocol.mp3` — Pantalla de victoria (`132.6 BPM`, loop `0.3005s -> 29.2335s`)
+
+## 7. User-Owned Character Models (Meshy AI + Mixamo)
 - **Owner:** Project author (explicitly supplied Meshy AI mesh/texture + Mixamo rig & animations, merged programmatically into self-contained glTF 2.0 `.glb` files)
 - **Assets (`public/assets/characters/meshy/`):**
   - `soldier_red.glb` — Red Team tactical brick soldier (`34` Mixamo bones, `1024×1024` embedded PNG albedo, `15` clips: `idle`, `walk`, `walk_back`, `run`, `run_back`, `shoot`, `jump`, `strafe_left`, `strafe_right`, `death`, procedural `slide`, `crouch_idle`, `crouch_walk`, `crouch_to_stand`, `stand_to_crouch`)

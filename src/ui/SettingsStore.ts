@@ -21,6 +21,8 @@ export interface UserSettings {
   sfxVolume: number;
   uiVolume: number;
   musicVolume: number;
+  sfxMuted: boolean;
+  musicMuted: boolean;
   team: TeamId;
   nickname: string;
 }
@@ -40,7 +42,9 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   masterVolume: 0.7,
   sfxVolume: 1.0,
   uiVolume: 0.8,
-  musicVolume: 0.45,
+  musicVolume: 1.0,
+  sfxMuted: false,
+  musicMuted: false,
   team: 'blue',
   nickname: 'JUGADOR_01',
 };
@@ -112,6 +116,8 @@ export function loadUserSettings(): UserSettings {
       sfxVolume: Number(clampNum(p.sfxVolume, 0, 1, base.sfxVolume).toFixed(2)),
       uiVolume: Number(clampNum(p.uiVolume, 0, 1, base.uiVolume).toFixed(2)),
       musicVolume: Number(clampNum(p.musicVolume, 0, 1, base.musicVolume).toFixed(2)),
+      sfxMuted: p.sfxMuted === true,
+      musicMuted: p.musicMuted === true,
       team: p.team === 'red' ? 'red' : 'blue',
       nickname: sanitizeNickname(p.nickname),
     };

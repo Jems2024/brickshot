@@ -11,6 +11,7 @@ import {
 import {
   GAMEPLAY_SFX_PATHS,
   MUSIC_AUDIO_PATHS,
+  MUSIC_LOOP_SPECS,
   WEAPON_AUDIO_PATHS,
 } from '../audio/ProceduralAudio.ts';
 import { ALL_WEAPON_IDS } from '../weapons/WeaponBlueprints.ts';
@@ -126,10 +127,12 @@ describe('Paso 2 — Verified CC0 1.0 GLB, HDRI & PBR Assets', () => {
     expect(md).toContain('FreeFirearmsSFXLibrary');
   });
 
-  it('stores every CC0 1.0 music loop and gameplay SFX with valid MP3/ID3 headers and license entry', () => {
+  it('stores all 4 gapless music loops and CC0 gameplay SFX with valid MP3/ID3 headers and loop specs', () => {
     const extraAudioPaths: string[] = [
       MUSIC_AUDIO_PATHS.menu,
-      MUSIC_AUDIO_PATHS.combat,
+      MUSIC_AUDIO_PATHS.combatNeon,
+      MUSIC_AUDIO_PATHS.combatWobble,
+      MUSIC_AUDIO_PATHS.victory,
       GAMEPLAY_SFX_PATHS.steps[0],
       GAMEPLAY_SFX_PATHS.steps[1],
       GAMEPLAY_SFX_PATHS.explosion,
@@ -145,9 +148,17 @@ describe('Paso 2 — Verified CC0 1.0 GLB, HDRI & PBR Assets', () => {
       expect(isId3 || isMpegSync, `Invalid MP3/ID3 header in ${rel}`).toBe(true);
     }
 
+    for (const [trackId, spec] of Object.entries(MUSIC_LOOP_SPECS)) {
+      expect(spec.loopStart, `${trackId} loopStart`).toBeGreaterThanOrEqual(0);
+      expect(spec.loopEnd, `${trackId} loopEnd`).toBeGreaterThan(spec.loopStart + 15);
+      expect(spec.bpm, `${trackId} bpm`).toBeGreaterThan(80);
+    }
+
     const md = fs.readFileSync(path.join(PUBLIC_ROOT, 'assets', 'LICENSES.md'), 'utf8');
-    expect(md).toContain('OpenGameArt CC0 Music & Gameplay SFX');
-    expect(md).toContain('cyberpunk-menu-music');
-    expect(md).toContain('cyberpunk-moonlight-sonata');
+    expect(md).toContain('OpenGameArt CC0 Gameplay SFX');
+    expect(md).toContain('docks_at_dusk.mp3');
+    expect(md).toContain('neon_noir_drop.mp3');
+    expect(md).toContain('fps_wobble.mp3');
+    expect(md).toContain('victory_protocol.mp3');
   });
 });

@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeDistanceLowpassHz,
+  MUSIC_AUDIO_PATHS,
+  MUSIC_FADE_SEC,
+  MUSIC_HEADROOM,
+  MUSIC_LOOP_SPECS,
+  MUSIC_STATE_MIX,
   ProceduralAudio,
   WEAPON_AUDIO_PATHS,
 } from '../audio/ProceduralAudio.ts';
+import {
+  loadUserSettings,
+  resetUserSettings,
+  saveUserSettings,
+} from '../ui/SettingsStore.ts';
 import { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
@@ -191,5 +201,168 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
     expect(midHz).toBeLessThan(14000);
     expect(computeDistanceLowpassHz(55)).toBe(1400);
     expect(computeDistanceLowpassHz(120)).toBe(1400);
+  });
+
+  it('loops 4 music tracks with loopStart/loopEnd, 0.5s transitions, non-repeating combat, pause halving & mute persistence', () => {
+    const audio = new ProceduralAudio();
+    const sources: Array<{
+      loop: boolean;
+      loopStart: number;
+      loopEnd: number;
+      startedOffset: number | null;
+      stoppedAt: number | null;
+      gainRamps: Array<{ value: number; time: number }>;
+    }> = [];
+
+    const makeParam = (init = 1) => {
+      const ramps: Array<{ value: number; time: number }> = [];
+      return {
+        value: init,
+        ramps,
+        setValueAtTime: (v: number) => { ramps.push({ value: v, time: 0 }); },
+        linearRampToValueAtTime: (v: number, t: number) => { ramps.push({ value: v, time: t }); },
+        setTargetAtTime: (v: number) => { /* track via target getter */ void v; },
+        cancelScheduledValues: () => {},
+      };
+    };
+
+    const fakeCtx = {
+      currentTime: 10,
+      sampleRate: 44100,
+      createBufferSource: () => {
+        const gRamps: Array<{ value: number; time: number }> = [];
+        const node = {
+          buffer: null as unknown,
+          loop: false,
+          loopStart: 0,
+          loopEnd: 0,
+          onended: null as (() => void) | null,
+          connect: (g: { gain: { ramps: Array<{ value: number; time: number }> } }) => {
+            node.gainRamps = g.gain.ramps;
+            return g;
+          },
+          disconnect: () => {},
+          start: (_when?: number, offset?: number) => {
+            node.startedOffset = offset ?? 0;
+          },
+          stop: (when?: number) => {
+            node.stoppedAt = when ?? fakeCtx.currentTime;
+          },
+          startedOffset: null as number | null,
+          stoppedAt: null as number | null,
+          gainRamps: gRamps,
+        };
+        sources.push(node);
+        return node;
+      },
+      createGain: () => ({
+        gain: makeParam(1),
+        connect: function () { return this; },
+        disconnect: () => {},
+      }),
+    };
+
+    const bufMap = new Map<string, { duration: number }>();
+    for (const url of [
+      MUSIC_AUDIO_PATHS.menu,
+      MUSIC_AUDIO_PATHS.combatNeon,
+      MUSIC_AUDIO_PATHS.combatWobble,
+      MUSIC_AUDIO_PATHS.victory,
+    ]) {
+      bufMap.set(url, { duration: 60 });
+    }
+
+    // Inject mock Web Audio graph for deterministic headless verification.
+    const intern = audio as unknown as {
+      ctx: unknown;
+      musicBus: { gain: { value: number; setTargetAtTime: (v: number) => void } };
+      sfxBus: { gain: { value: number } };
+      sampleBuffers: Map<string, { duration: number }>;
+    };
+    intern.ctx = fakeCtx;
+    intern.musicBus = { gain: { value: 1, setTargetAtTime: () => {} } };
+    intern.sfxBus = { gain: { value: 1 } };
+    intern.sampleBuffers = bufMap;
+
+    // 1. Menu starts at loopStart with 60% mix and does NOT restart on tab switches.
+    audio.setMusicVolume(1.0);
+    audio.setMusicState('menu');
+    expect(sources.length).toBe(1);
+    expect(sources[0].loop).toBe(true);
+    expect(sources[0].loopStart).toBeCloseTo(MUSIC_LOOP_SPECS.menu.loopStart, 4);
+    expect(sources[0].loopEnd).toBeCloseTo(MUSIC_LOOP_SPECS.menu.loopEnd, 4);
+    expect(sources[0].startedOffset).toBeCloseTo(MUSIC_LOOP_SPECS.menu.loopStart, 4);
+    expect(audio.getTargetMusicBusGain()).toBeCloseTo(MUSIC_STATE_MIX.menu * MUSIC_HEADROOM, 4);
+    // Repeated menu calls (switching tabs) keep same source alive.
+    audio.setMusicState('menu');
+    audio.setMusicState('menu');
+    expect(sources.length).toBe(1);
+
+    // 2. Menu -> Combat uses 0.5s fade & 40% mix & starts instantly at loopStart.
+    audio.setMusicState('combat', true);
+    expect(sources.length).toBe(2);
+    expect(sources[0].stoppedAt).toBeCloseTo(10 + MUSIC_FADE_SEC + 0.03, 2);
+    expect(sources[0].gainRamps.some((r) => Math.abs(r.time - (10 + MUSIC_FADE_SEC)) < 0.01)).toBe(true);
+    expect(audio.getTargetMusicBusGain()).toBeCloseTo(MUSIC_STATE_MIX.combat * MUSIC_HEADROOM, 4);
+    const firstCombatTrack = audio.getCurrentCombatTrackId();
+    expect(firstCombatTrack === 'combatNeon' || firstCombatTrack === 'combatWobble').toBe(true);
+
+    // 3. Pause halves combat music gain without switching tracks; resume restores.
+    audio.setMusicPaused(true);
+    expect(sources.length).toBe(2);
+    expect(audio.getTargetMusicBusGain()).toBeCloseTo(MUSIC_STATE_MIX.combat * 0.5 * MUSIC_HEADROOM, 4);
+    audio.setMusicPaused(false);
+    expect(audio.getTargetMusicBusGain()).toBeCloseTo(MUSIC_STATE_MIX.combat * MUSIC_HEADROOM, 4);
+
+    // 4. Combat -> Victory uses 0.5s fade & 60% mix.
+    audio.setMusicState('victory');
+    expect(sources.length).toBe(3);
+    expect(audio.getActiveTrackId()).toBe('victory');
+    expect(sources[2].loopStart).toBeCloseTo(MUSIC_LOOP_SPECS.victory.loopStart, 4);
+    expect(audio.getTargetMusicBusGain()).toBeCloseTo(MUSIC_STATE_MIX.victory * MUSIC_HEADROOM, 4);
+
+    // 5. Next 8 combat matches NEVER repeat previous combat track.
+    let prev = firstCombatTrack!;
+    for (let i = 0; i < 8; i++) {
+      const next = audio.pickNextCombatTrack();
+      expect(next).not.toBe(prev);
+      prev = next;
+    }
+
+    // 6. Mute toggles silence music & SFX independently without erasing volumes.
+    audio.setMusicMuted(true);
+    expect(audio.getTargetMusicBusGain()).toBe(0);
+    audio.setMusicMuted(false);
+    expect(audio.getTargetMusicBusGain()).toBeCloseTo(MUSIC_STATE_MIX.victory * MUSIC_HEADROOM, 4);
+
+    audio.setSfxMuted(true);
+    expect(intern.sfxBus.gain.value).toBe(0);
+    audio.setSfxMuted(false);
+    expect(intern.sfxBus.gain.value).toBe(1);
+
+    // 7. SettingsStore persists musicMuted & sfxMuted.
+    const store = new Map<string, string>();
+    const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => { store.set(k, v); },
+        removeItem: (k: string) => { store.delete(k); },
+      },
+    });
+    try {
+      const base = resetUserSettings();
+      expect(base.musicMuted).toBe(false);
+      expect(base.sfxMuted).toBe(false);
+      saveUserSettings({ ...base, musicVolume: 0.65, sfxVolume: 0.85, musicMuted: true, sfxMuted: true });
+      const loaded = loadUserSettings();
+      expect(loaded.musicVolume).toBe(0.65);
+      expect(loaded.sfxVolume).toBe(0.85);
+      expect(loaded.musicMuted).toBe(true);
+      expect(loaded.sfxMuted).toBe(true);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prevStorage });
+    }
   });
 });

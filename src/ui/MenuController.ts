@@ -226,6 +226,8 @@ export class MenuController {
       sfxVolume: initialConfig.sfxVolume ?? this.settings.sfxVolume,
       uiVolume: initialConfig.uiVolume ?? this.settings.uiVolume,
       musicVolume: initialConfig.musicVolume ?? this.settings.musicVolume,
+      sfxMuted: initialConfig.sfxMuted ?? this.settings.sfxMuted,
+      musicMuted: initialConfig.musicMuted ?? this.settings.musicMuted,
       preferredRenderer: initialConfig.preferredRenderer ?? this.settings.preferredRenderer,
       nickname: initialConfig.nickname ?? this.settings.nickname,
     };
@@ -327,6 +329,8 @@ export class MenuController {
     this.config.sfxVolume = this.settings.sfxVolume;
     this.config.uiVolume = this.settings.uiVolume;
     this.config.musicVolume = this.settings.musicVolume;
+    this.config.sfxMuted = this.settings.sfxMuted;
+    this.config.musicMuted = this.settings.musicMuted;
     this.config.preferredRenderer = this.settings.preferredRenderer;
     this.config.playerTeam = this.settings.team;
     this.config.nickname = this.settings.nickname;
@@ -807,10 +811,11 @@ export class MenuController {
           </div>
         </div>
         <div class="cm-set-row">
-          <span>ARMAS Y BLOQUES</span>
-          <div class="cm-slider-wrap">
+          <span>EFECTOS (SFX)</span>
+          <div class="cm-slider-wrap cm-audio-ctrl${s.sfxMuted ? ' is-muted' : ''}">
             <input type="range" class="cm-slider" id="set-sfx" min="0" max="1" step="0.05" value="${s.sfxVolume}" />
-            <b id="set-sfx-val">${Math.round(s.sfxVolume * 100)}%</b>
+            <b id="set-sfx-val">${s.sfxMuted ? 'MUTE' : `${Math.round(s.sfxVolume * 100)}%`}</b>
+            <button type="button" class="cm-mute-btn${s.sfxMuted ? ' active' : ''}" id="btn-mute-sfx" aria-pressed="${s.sfxMuted}" title="Silenciar efectos">${s.sfxMuted ? 'SILENCIADO' : 'SILENCIAR'}</button>
           </div>
         </div>
         <div class="cm-set-row">
@@ -822,9 +827,10 @@ export class MenuController {
         </div>
         <div class="cm-set-row">
           <span>MÚSICA</span>
-          <div class="cm-slider-wrap">
+          <div class="cm-slider-wrap cm-audio-ctrl${s.musicMuted ? ' is-muted' : ''}">
             <input type="range" class="cm-slider" id="set-music" min="0" max="1" step="0.05" value="${s.musicVolume}" />
-            <b id="set-music-val">${Math.round(s.musicVolume * 100)}%</b>
+            <b id="set-music-val">${s.musicMuted ? 'MUTE' : `${Math.round(s.musicVolume * 100)}%`}</b>
+            <button type="button" class="cm-mute-btn${s.musicMuted ? ' active' : ''}" id="btn-mute-music" aria-pressed="${s.musicMuted}" title="Silenciar música">${s.musicMuted ? 'SILENCIADO' : 'SILENCIAR'}</button>
           </div>
         </div>
       `;
@@ -1182,10 +1188,26 @@ export class MenuController {
 
       bindSlider('#set-fov', '#set-fov-val', (v) => `${Math.round(v)}°`, (v) => { this.settings.fov = Math.round(v); });
       bindSlider('#set-sens', '#set-sens-val', (v) => v.toFixed(1), (v) => { this.settings.sensitivity = v; });
-      bindSlider('#set-master', '#set-master-val', (v) => `${Math.round(v * 100)}%`, (v) => { this.settings.masterVolume = v; });
-      bindSlider('#set-sfx', '#set-sfx-val', (v) => `${Math.round(v * 100)}%`, (v) => { this.settings.sfxVolume = v; });
-      bindSlider('#set-ui', '#set-ui-val', (v) => `${Math.round(v * 100)}%`, (v) => { this.settings.uiVolume = v; });
-      bindSlider('#set-music', '#set-music-val', (v) => `${Math.round(v * 100)}%`, (v) => { this.settings.musicVolume = v; });
+      bindSlider('#set-master', '#set-master-val', (v) => `${Math.round(v * 100)}%`, (v) => { this.settings.masterVolume = v; saveUserSettings(this.settings); });
+      bindSlider('#set-sfx', '#set-sfx-val', (v) => (this.settings.sfxMuted ? 'MUTE' : `${Math.round(v * 100)}%`), (v) => { this.settings.sfxVolume = v; if (v > 0 && this.settings.sfxMuted) { this.settings.sfxMuted = false; } saveUserSettings(this.settings); });
+      bindSlider('#set-ui', '#set-ui-val', (v) => `${Math.round(v * 100)}%`, (v) => { this.settings.uiVolume = v; saveUserSettings(this.settings); });
+      bindSlider('#set-music', '#set-music-val', (v) => (this.settings.musicMuted ? 'MUTE' : `${Math.round(v * 100)}%`), (v) => { this.settings.musicVolume = v; if (v > 0 && this.settings.musicMuted) { this.settings.musicMuted = false; } saveUserSettings(this.settings); });
+
+      this.root.querySelector('#btn-mute-sfx')?.addEventListener('click', () => {
+        this.settings.sfxMuted = !this.settings.sfxMuted;
+        saveUserSettings(this.settings);
+        this.emitConfigSync();
+        this.cbs.onUiClick?.();
+        this.showStartMenu();
+      });
+
+      this.root.querySelector('#btn-mute-music')?.addEventListener('click', () => {
+        this.settings.musicMuted = !this.settings.musicMuted;
+        saveUserSettings(this.settings);
+        this.emitConfigSync();
+        this.cbs.onUiClick?.();
+        this.showStartMenu();
+      });
 
       this.root.querySelector('#btn-set-reset')?.addEventListener('click', () => {
         this.cbs.onUiClick?.();

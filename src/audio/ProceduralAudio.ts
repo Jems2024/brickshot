@@ -29,10 +29,69 @@ export const WEAPON_AUDIO_PATHS = {
   },
 } as const;
 
+export type MusicTrackId = 'menu' | 'combatNeon' | 'combatWobble' | 'victory';
+export type MusicState = 'menu' | 'combat' | 'victory' | 'silent';
+
+export interface MusicLoopSpec {
+  loopStart: number;
+  loopEnd: number;
+  origStart: number;
+  origEnd: number;
+  bpm: number;
+  crossfadeSec: number;
+}
+
 export const MUSIC_AUDIO_PATHS = {
-  menu: '/assets/audio/music/menu.mp3',
-  combat: '/assets/audio/music/combat.mp3',
+  menu: '/assets/audio/music/docks_at_dusk.mp3',
+  combat: '/assets/audio/music/neon_noir_drop.mp3',
+  combatNeon: '/assets/audio/music/neon_noir_drop.mp3',
+  combatWobble: '/assets/audio/music/fps_wobble.mp3',
+  victory: '/assets/audio/music/victory_protocol.mp3',
 } as const;
+
+export const MUSIC_LOOP_SPECS: Record<MusicTrackId, MusicLoopSpec> = {
+  menu: {
+    loopStart: 0.299,
+    loopEnd: 53.8235,
+    origStart: 26.07,
+    origEnd: 79.60,
+    bpm: 107.6,
+    crossfadeSec: 0.25,
+  },
+  combatNeon: {
+    loopStart: 0.2978,
+    loopEnd: 41.5028,
+    origStart: 8.95,
+    origEnd: 50.15,
+    bpm: 139.7,
+    crossfadeSec: 0.25,
+  },
+  combatWobble: {
+    loopStart: 0.2974,
+    loopEnd: 48.4411,
+    origStart: 17.44,
+    origEnd: 65.58,
+    bpm: 139.6,
+    crossfadeSec: 0.25,
+  },
+  victory: {
+    loopStart: 0.3005,
+    loopEnd: 29.2335,
+    origStart: 14.70,
+    origEnd: 43.64,
+    bpm: 132.6,
+    crossfadeSec: 0.25,
+  },
+};
+
+export const MUSIC_STATE_MIX = {
+  menu: 0.60,
+  combat: 0.40,
+  victory: 0.60,
+} as const;
+
+export const MUSIC_FADE_SEC = 0.5;
+export const MUSIC_HEADROOM = 0.62;
 
 export const GAMEPLAY_SFX_PATHS = {
   steps: ['/assets/audio/sfx/step_0.mp3', '/assets/audio/sfx/step_1.mp3'] as readonly [string, string],
@@ -70,6 +129,8 @@ export class ProceduralAudio {
   private reverbSend: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private sampleBuffers = new Map<string, AudioBuffer>();
+  private prefetchedBytes = new Map<string, ArrayBuffer>();
+  private prefetchStarted = false;
   private preloadStarted = false;
   private visibilityBound = false;
   private shotVariantCursor = new Map<WeaponId, number>();
@@ -78,19 +139,32 @@ export class ProceduralAudio {
   private volume = 0.7;
   private sfxVolume = 1.0;
   private uiVolume = 0.8;
-  private musicVolume = 0.45;
-  private desiredMusicTrack: 'menu' | 'combat' | null = null;
+  private musicVolume = 1.0;
+  private musicMuted = false;
+  private sfxMuted = false;
+  private isMusicPaused = false;
+  private desiredMusicState: MusicState = 'silent';
+  private lastCombatTrack: 'combatNeon' | 'combatWobble' | null = null;
+  private currentCombatTrack: 'combatNeon' | 'combatWobble' | null = null;
   private activeMusicNode: {
     source: AudioBufferSourceNode;
     gain: GainNode;
-    track: 'menu' | 'combat';
+    track: MusicTrackId;
   } | null = null;
+  private fadingOutNodes: Array<{
+    source: AudioBufferSourceNode;
+    gain: GainNode;
+  }> = [];
   private duckUntilMs = 0;
   private isLowHpDuck = false;
   private lastBounceMs = 0;
   private lastBrickSfxMs = 0;
   private lastHurtMs = 0;
   private heartbeatCooldown = 0;
+
+  private get effectiveSfxVolume(): number {
+    return this.sfxMuted ? 0 : this.sfxVolume;
+  }
 
   setVolume(vol: number): void {
     this.volume = Math.max(0, Math.min(1, vol));
@@ -101,6 +175,24 @@ export class ProceduralAudio {
 
   setSfxVolume(vol: number): void {
     this.sfxVolume = Math.max(0, Math.min(1, vol));
+    this.syncSfxBusGain();
+  }
+
+  setSfxMuted(muted: boolean): void {
+    this.sfxMuted = muted;
+    this.syncSfxBusGain();
+  }
+
+  isSfxMuted(): boolean {
+    return this.sfxMuted;
+  }
+
+  private syncSfxBusGain(): void {
+    if (!this.sfxBus) return;
+    this.sfxBus.gain.value = this.sfxMuted ? 0 : 1.0;
+    if (this.reverbSend) {
+      this.reverbSend.gain.value = this.sfxMuted ? 0 : 1.0;
+    }
   }
 
   setUiVolume(vol: number): void {
@@ -112,57 +204,169 @@ export class ProceduralAudio {
     this.syncMusicBusGain();
   }
 
-  setMusicState(state: 'menu' | 'combat' | 'silent'): void {
-    const next = state === 'silent' ? null : state;
-    if (this.desiredMusicTrack === next && (next === null || this.activeMusicNode?.track === next)) {
-      return;
+  setMusicMuted(muted: boolean): void {
+    this.musicMuted = muted;
+    this.syncMusicBusGain();
+  }
+
+  isMusicMuted(): boolean {
+    return this.musicMuted;
+  }
+
+  setMusicPaused(paused: boolean): void {
+    if (this.isMusicPaused === paused) return;
+    this.isMusicPaused = paused;
+    this.syncMusicBusGain();
+  }
+
+  isMusicPausedState(): boolean {
+    return this.isMusicPaused;
+  }
+
+  getMusicState(): MusicState {
+    return this.desiredMusicState;
+  }
+
+  getActiveTrackId(): MusicTrackId | null {
+    return this.activeMusicNode?.track ?? null;
+  }
+
+  getCurrentCombatTrackId(): 'combatNeon' | 'combatWobble' | null {
+    return this.currentCombatTrack;
+  }
+
+  /**
+   * Randomly picks between the two combat tracks without repeating the previous match's track.
+   */
+  pickNextCombatTrack(rng: () => number = Math.random): 'combatNeon' | 'combatWobble' {
+    let next: 'combatNeon' | 'combatWobble';
+    if (this.lastCombatTrack === 'combatNeon') {
+      next = 'combatWobble';
+    } else if (this.lastCombatTrack === 'combatWobble') {
+      next = 'combatNeon';
+    } else {
+      next = rng() < 0.5 ? 'combatNeon' : 'combatWobble';
     }
-    this.desiredMusicTrack = next;
+    this.lastCombatTrack = next;
+    this.currentCombatTrack = next;
+    return next;
+  }
+
+  private resolveDesiredTrackId(): MusicTrackId | null {
+    if (this.desiredMusicState === 'menu') return 'menu';
+    if (this.desiredMusicState === 'victory') return 'victory';
+    if (this.desiredMusicState === 'combat') {
+      return this.currentCombatTrack ?? this.pickNextCombatTrack();
+    }
+    return null;
+  }
+
+  setMusicState(state: MusicState, forceNewCombatTrack = false): void {
+    if (state === 'combat') {
+      if (forceNewCombatTrack || this.desiredMusicState !== 'combat' || !this.currentCombatTrack) {
+        this.pickNextCombatTrack();
+      }
+    } else if (state === this.desiredMusicState) {
+      const targetId = this.resolveDesiredTrackId();
+      if (targetId === null || this.activeMusicNode?.track === targetId) {
+        this.syncMusicBusGain();
+        return;
+      }
+    }
+    this.desiredMusicState = state;
     this.applyMusicTransition();
+  }
+
+  getTargetMusicBusGain(): number {
+    if (this.musicMuted || this.musicVolume <= 0.001 || this.desiredMusicState === 'silent') {
+      return 0;
+    }
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const stateMix = MUSIC_STATE_MIX[this.desiredMusicState];
+    const pauseMult = this.isMusicPaused ? 0.5 : 1.0;
+    const duckMult = this.isLowHpDuck || nowMs < this.duckUntilMs ? 0.55 : 1.0;
+    return this.musicVolume * stateMix * pauseMult * duckMult * MUSIC_HEADROOM;
   }
 
   private syncMusicBusGain(): void {
     if (!this.ctx || !this.musicBus) return;
-    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const duck = this.isLowHpDuck || nowMs < this.duckUntilMs ? 0.55 : 1.0;
-    const target = this.musicVolume * duck * 0.55;
-    this.musicBus.gain.setTargetAtTime(target, this.ctx.currentTime, 0.14);
+    const target = this.getTargetMusicBusGain();
+    this.musicBus.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
   }
 
   private applyMusicTransition(): void {
     if (!this.ctx || !this.musicBus) return;
     const t = this.ctx.currentTime;
-    const fadeSec = 0.75;
+    const targetTrack = this.resolveDesiredTrackId();
 
-    if (this.activeMusicNode && this.activeMusicNode.track !== this.desiredMusicTrack) {
-      const old = this.activeMusicNode;
-      this.activeMusicNode = null;
+    if (this.activeMusicNode && this.activeMusicNode.track === targetTrack) {
+      this.syncMusicBusGain();
+      return;
+    }
+
+    // Stop any previously fading-out track immediately so never >1 outgoing + 1 incoming overlap.
+    while (this.fadingOutNodes.length > 0) {
+      const stale = this.fadingOutNodes.pop()!;
       try {
-        old.gain.gain.cancelScheduledValues(t);
-        old.gain.gain.setValueAtTime(old.gain.gain.value, t);
-        old.gain.gain.linearRampToValueAtTime(0.0001, t + fadeSec);
-        old.source.stop(t + fadeSec + 0.05);
+        stale.gain.gain.cancelScheduledValues(t);
+        stale.gain.gain.setValueAtTime(0, t);
+        stale.source.stop(t);
+        stale.source.disconnect();
+        stale.gain.disconnect();
       } catch {
         // Ignore already-stopped source.
       }
     }
 
-    if (!this.desiredMusicTrack) return;
-    if (this.activeMusicNode?.track === this.desiredMusicTrack) return;
+    if (this.activeMusicNode) {
+      const old = this.activeMusicNode;
+      this.activeMusicNode = null;
+      this.fadingOutNodes.push({ source: old.source, gain: old.gain });
+      try {
+        old.gain.gain.cancelScheduledValues(t);
+        old.gain.gain.setValueAtTime(old.gain.gain.value, t);
+        old.gain.gain.linearRampToValueAtTime(0.0001, t + MUSIC_FADE_SEC);
+        old.source.stop(t + MUSIC_FADE_SEC + 0.03);
+        old.source.onended = () => {
+          const idx = this.fadingOutNodes.findIndex((n) => n.source === old.source);
+          if (idx !== -1) this.fadingOutNodes.splice(idx, 1);
+          try {
+            old.source.disconnect();
+            old.gain.disconnect();
+          } catch {
+            // Ignore cleanup errors.
+          }
+        };
+      } catch {
+        // Ignore already-stopped source.
+      }
+    }
 
-    const url = MUSIC_AUDIO_PATHS[this.desiredMusicTrack];
+    if (!targetTrack) {
+      this.syncMusicBusGain();
+      return;
+    }
+
+    const url = MUSIC_AUDIO_PATHS[targetTrack];
     const buf = this.sampleBuffers.get(url);
     if (!buf) return;
+
+    const spec = MUSIC_LOOP_SPECS[targetTrack];
+    const loopStart = Math.max(0, Math.min(spec.loopStart, Math.max(0, buf.duration - 0.1)));
+    const loopEnd = Math.max(loopStart + 0.05, Math.min(spec.loopEnd, buf.duration));
 
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.loop = true;
+    src.loopStart = loopStart;
+    src.loopEnd = loopEnd;
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.linearRampToValueAtTime(1.0, t + fadeSec);
+    gain.gain.linearRampToValueAtTime(1.0, t + MUSIC_FADE_SEC);
     src.connect(gain).connect(this.musicBus);
-    src.start(t);
-    this.activeMusicNode = { source: src, gain, track: this.desiredMusicTrack };
+    // Start directly at loopStart (zero intro, zero MP3 encoder padding!)
+    src.start(t, loopStart);
+    this.activeMusicNode = { source: src, gain, track: targetTrack };
     this.syncMusicBusGain();
   }
 
@@ -191,14 +395,14 @@ export class ProceduralAudio {
       this.masterGain.gain.value = this.volume;
       this.masterGain.connect(this.ctx.destination);
 
-      // Dedicated looping music bus with gentle ducking during low HP / evolutions.
+      // Dedicated looping music bus with state mix (60/40/60), pause halving, mute & ducking.
       this.musicBus = this.ctx.createGain();
-      this.musicBus.gain.value = this.musicVolume * 0.55;
+      this.musicBus.gain.value = this.getTargetMusicBusGain();
       this.musicBus.connect(this.masterGain);
 
       // SFX bus -> gentle tanh soft-clipper -> dynamics compressor -> masterGain.
       this.sfxBus = this.ctx.createGain();
-      this.sfxBus.gain.value = 1.0;
+      this.sfxBus.gain.value = this.sfxMuted ? 0 : 1.0;
       const shaper = this.ctx.createWaveShaper();
       shaper.curve = this.createSoftClipCurve(1.45);
       shaper.oversample = '2x';
@@ -212,7 +416,7 @@ export class ProceduralAudio {
 
       // Urban convolution reverb send (outdoor street early reflections + diffused tail).
       this.reverbSend = this.ctx.createGain();
-      this.reverbSend.gain.value = 1.0;
+      this.reverbSend.gain.value = this.sfxMuted ? 0 : 1.0;
       const convolver = this.ctx.createConvolver();
       convolver.buffer = this.createUrbanImpulseResponse(this.ctx);
       const reverbReturn = this.ctx.createGain();
@@ -273,51 +477,91 @@ export class ProceduralAudio {
     }
   }
 
+  /**
+   * Prefetches lightweight MP3/SFX bytes in the background without creating an AudioContext
+   * before the first user gesture and without delaying initial game render.
+   */
+  prefetchAudioBuffers(): void {
+    if (this.prefetchStarted || typeof fetch !== 'function') return;
+    this.prefetchStarted = true;
+    const priorityUrls = [
+      MUSIC_AUDIO_PATHS.menu,
+      MUSIC_AUDIO_PATHS.combatNeon,
+      MUSIC_AUDIO_PATHS.combatWobble,
+      MUSIC_AUDIO_PATHS.victory,
+    ];
+    for (const url of priorityUrls) {
+      void fetch(url)
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .then((arr) => {
+          if (!arr) return;
+          if (this.ctx && !this.sampleBuffers.has(url)) {
+            return this.ctx
+              .decodeAudioData(arr.slice(0))
+              .then((buf) => {
+                this.sampleBuffers.set(url, buf);
+                const wanted = this.resolveDesiredTrackId();
+                if (wanted && url === MUSIC_AUDIO_PATHS[wanted] && !this.activeMusicNode) {
+                  this.applyMusicTransition();
+                }
+              })
+              .catch(() => {});
+          }
+          this.prefetchedBytes.set(url, arr);
+        })
+        .catch(() => {});
+    }
+  }
+
   private async preloadWeaponSamples(): Promise<void> {
     if (this.preloadStarted || !this.ctx || typeof fetch !== 'function') return;
     this.preloadStarted = true;
     const ctx = this.ctx;
-    const urls: string[] = [];
+    const musicUrls = [
+      MUSIC_AUDIO_PATHS.menu,
+      MUSIC_AUDIO_PATHS.combatNeon,
+      MUSIC_AUDIO_PATHS.combatWobble,
+      MUSIC_AUDIO_PATHS.victory,
+    ];
+    const sfxUrls: string[] = [];
     for (const pair of Object.values(WEAPON_AUDIO_PATHS.shots)) {
-      urls.push(pair[0], pair[1]);
+      sfxUrls.push(pair[0], pair[1]);
     }
     for (const url of Object.values(WEAPON_AUDIO_PATHS.mechanics)) {
-      urls.push(url);
+      sfxUrls.push(url);
     }
-    urls.push(
+    sfxUrls.push(
       GAMEPLAY_SFX_PATHS.steps[0],
       GAMEPLAY_SFX_PATHS.steps[1],
       GAMEPLAY_SFX_PATHS.explosion,
       GAMEPLAY_SFX_PATHS.impact,
-      MUSIC_AUDIO_PATHS.menu,
-      MUSIC_AUDIO_PATHS.combat,
     );
-    await Promise.all(
-      urls.map(async (url) => {
-        try {
+
+    const loadAndDecode = async (url: string): Promise<void> => {
+      if (this.sampleBuffers.has(url)) return;
+      try {
+        let arr = this.prefetchedBytes.get(url);
+        if (arr) {
+          this.prefetchedBytes.delete(url);
+          arr = arr.slice(0);
+        } else {
           const res = await fetch(url);
           if (!res.ok) return;
-          const arr = await res.arrayBuffer();
-          const buf = await ctx.decodeAudioData(arr);
-          this.sampleBuffers.set(url, buf);
-          if (
-            url === MUSIC_AUDIO_PATHS.menu &&
-            this.desiredMusicTrack === 'menu' &&
-            !this.activeMusicNode
-          ) {
-            this.applyMusicTransition();
-          } else if (
-            url === MUSIC_AUDIO_PATHS.combat &&
-            this.desiredMusicTrack === 'combat' &&
-            !this.activeMusicNode
-          ) {
-            this.applyMusicTransition();
-          }
-        } catch {
-          // Graceful fallback to procedural synthesis if fetch/decode fails.
+          arr = await res.arrayBuffer();
         }
-      }),
-    );
+        const buf = await ctx.decodeAudioData(arr);
+        this.sampleBuffers.set(url, buf);
+        const wanted = this.resolveDesiredTrackId();
+        if (wanted && url === MUSIC_AUDIO_PATHS[wanted] && !this.activeMusicNode) {
+          this.applyMusicTransition();
+        }
+      } catch {
+        // Graceful fallback to procedural synthesis if fetch/decode fails.
+      }
+    };
+
+    // Prioritize music tracks first so menu starts immediately after unlock, while SFX decode in parallel.
+    await Promise.all([...musicUrls.map(loadAndDecode), ...sfxUrls.map(loadAndDecode)]);
   }
 
   private createSoftClipCurve(drive: number): Float32Array<ArrayBuffer> {
@@ -488,9 +732,9 @@ export class ProceduralAudio {
     const severity = 1 - clampedRatio / 0.3;
     this.heartbeatCooldown = 0.62 + (clampedRatio / 0.3) * 0.43;
 
-    if (!this.ctx || !this.masterGain || this.sfxVolume <= 0.01) return;
+    if (!this.ctx || !this.masterGain || this.effectiveSfxVolume <= 0.01) return;
     const t = this.ctx.currentTime;
-    const peak = (0.09 + severity * 0.11) * this.sfxVolume;
+    const peak = (0.09 + severity * 0.11) * this.effectiveSfxVolume;
 
     [0, 0.16].forEach((offset, idx) => {
       const osc = this.ctx!.createOscillator();
@@ -508,13 +752,13 @@ export class ProceduralAudio {
   }
 
   private playPlayerHurt(amount: number): void {
-    if (!this.ctx || !this.masterGain || this.sfxVolume <= 0.01) return;
+    if (!this.ctx || !this.masterGain || this.effectiveSfxVolume <= 0.01) return;
     const now = performance.now();
     if (now - this.lastHurtMs < 70) return;
     this.lastHurtMs = now;
 
     const t = this.ctx.currentTime;
-    const scale = Math.min(1, 0.45 + amount / 55) * this.sfxVolume;
+    const scale = Math.min(1, 0.45 + amount / 55) * this.effectiveSfxVolume;
 
     // Punchy low chest-thump.
     const thump = this.ctx.createOscillator();
@@ -565,7 +809,7 @@ export class ProceduralAudio {
     src.buffer = buf;
     src.playbackRate.value = playbackRate * (0.97 + Math.random() * 0.06);
     const g = this.ctx.createGain();
-    g.gain.value = gainScale * this.sfxVolume;
+    g.gain.value = gainScale * this.effectiveSfxVolume;
     src.connect(g).connect(target);
     src.start(this.ctx.currentTime);
     return true;
@@ -591,7 +835,7 @@ export class ProceduralAudio {
     position?: Vec3,
   ): void {
     if (!this.ctx || !this.masterGain) return;
-    const volScale = (isPlayer ? 1.0 : 0.78) * this.sfxVolume;
+    const volScale = (isPlayer ? 1.0 : 0.78) * this.effectiveSfxVolume;
     if (volScale <= 0.01) return;
 
     const targetBus = this.sfxBus ?? this.masterGain;
@@ -653,12 +897,12 @@ export class ProceduralAudio {
         if (this.reverbSend) {
           const wet = this.ctx.createGain();
           const distWet = 0.22 + Math.min(0.23, (dist / 55) * 0.23);
-          wet.gain.value = distWet * this.sfxVolume;
+          wet.gain.value = distWet * this.effectiveSfxVolume;
           panner.connect(wet).connect(this.reverbSend);
         }
       } else {
         const g = this.ctx.createGain();
-        g.gain.value = (isPlayer ? 1.0 : 0.32) * this.sfxVolume * catGain * microGain;
+        g.gain.value = (isPlayer ? 1.0 : 0.32) * this.effectiveSfxVolume * catGain * microGain;
         src.connect(g).connect(targetBus);
 
         if (this.reverbSend) {
@@ -684,7 +928,7 @@ export class ProceduralAudio {
           const sg = this.ctx.createGain();
           const subGain =
             weaponId === 'block50Cal' ? 0.22 : weaponId === 'boltAwp' ? 0.2 : 0.16;
-          sg.gain.setValueAtTime(subGain * this.sfxVolume, t);
+          sg.gain.setValueAtTime(subGain * this.effectiveSfxVolume, t);
           sg.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
           sub.connect(sg).connect(targetBus);
           sub.start(t);
@@ -695,7 +939,7 @@ export class ProceduralAudio {
       src.start(t);
     } else if (this.noiseBuffer) {
       // Procedural fallback when sample buffer is not yet loaded.
-      const fallbackVol = (isPlayer ? 1.0 : 0.25) * this.sfxVolume;
+      const fallbackVol = (isPlayer ? 1.0 : 0.25) * this.effectiveSfxVolume;
       let oscType: OscillatorType = 'triangle';
       let baseFreq = 240;
       let endFreq = 48;
@@ -802,7 +1046,7 @@ export class ProceduralAudio {
     }
 
     // Pack-a-Brick audio signature (layered on top of real sample or fallback).
-    const evoVol = (isPlayer ? 1.0 : 0.25) * this.sfxVolume;
+    const evoVol = (isPlayer ? 1.0 : 0.25) * this.effectiveSfxVolume;
     if (evolution === 2) {
       const sub = this.ctx.createOscillator();
       sub.type = 'sine';
@@ -937,7 +1181,7 @@ export class ProceduralAudio {
     filter.Q.value = 3.2;
 
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(volume * this.sfxVolume, t);
+    g.gain.setValueAtTime(volume * this.effectiveSfxVolume, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.048);
     osc.connect(filter).connect(g).connect(this.masterGain);
     osc.start(t);

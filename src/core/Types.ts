@@ -106,6 +106,8 @@ export interface MatchConfig {
   sfxVolume?: number;
   uiVolume?: number;
   musicVolume?: number;
+  sfxMuted?: boolean;
+  musicMuted?: boolean;
   preferredRenderer?: RendererPreference;
   nickname?: string;
   scoreLimit: number;
