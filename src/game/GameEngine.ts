@@ -710,6 +710,12 @@ export class GameEngine {
       }
     });
 
+    this.bus.on('reloadStart', () => this.shake.addReloadImpulse(-0.005, 0.012));
+    this.bus.on('reloadMagOut', () => this.shake.addReloadImpulse(-0.009, -0.014));
+    this.bus.on('reloadMagIn', () => this.shake.addReloadImpulse(0.014, 0.012));
+    this.bus.on('reloadBoltRack', () => this.shake.addReloadImpulse(-0.01, -0.016));
+    this.bus.on('reloadComplete', () => this.shake.addReloadImpulse(0.005, 0.004));
+
     this.bus.on('playerDamage', ({ amount, fromPos }) => {
       this.damageFlash = Math.min(1.0, this.damageFlash + Math.max(0.32, amount / 45));
       this.shake.addTrauma(Math.min(0.8, 0.35 + amount / 65));
@@ -866,6 +872,7 @@ export class GameEngine {
         this.recoil.reset();
         this.shake.reset();
         this.weapons.resetForNewMatch(pkt.loadout);
+        this.weapons.setTeam(pkt.team);
         this.dmgPopups.length = 0;
         this.damageIndicators.length = 0;
         this.lastHitPacketDamageMs = 0;
@@ -1128,6 +1135,7 @@ export class GameEngine {
     this.recoil.reset();
     this.shake.reset();
     this.weapons.resetForNewMatch(cfg.loadout);
+    this.weapons.setTeam(cfg.playerTeam);
     this.entities.setupMatch(cfg.mode, cfg.difficulty, cfg.playerTeam, this.world);
     if (new URLSearchParams(window.location.search).get('corner') === '1') {
       this.entities.player.state = createCharacterState({ x: -3.2, y: 0.1, z: -3.2 }, Math.PI * 0.25);
@@ -1461,7 +1469,11 @@ export class GameEngine {
       this.camera.rotation.order = 'YXZ';
       this.camera.rotation.y = p.state.yaw + this.shake.yaw + this.shake.flinchYaw;
       this.camera.rotation.x = THREE.MathUtils.clamp(
-        p.state.pitch + this.slideCancelPitchKick + this.shake.pitch + this.shake.flinchPitch,
+        p.state.pitch +
+          this.slideCancelPitchKick +
+          this.shake.pitch +
+          this.shake.flinchPitch +
+          this.shake.reloadPitch,
         -Math.PI * 0.49,
         Math.PI * 0.49,
       );
@@ -1473,6 +1485,7 @@ export class GameEngine {
         this.recoil.cameraRoll +
         this.shake.roll +
         this.shake.flinchRoll +
+        this.shake.reloadRoll +
         shipSwellRoll;
       this.audio.updateListener(
         this.camera.position,

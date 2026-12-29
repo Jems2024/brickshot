@@ -13,9 +13,11 @@ export interface GameEvents {
     weaponId: WeaponId;
     headshot: boolean;
   };
-  reloadStart: { weaponId: WeaponId };
-  reloadMagIn: { weaponId: WeaponId };
-  reloadComplete: { weaponId: WeaponId };
+  reloadStart: { weaponId: WeaponId; isDry?: boolean };
+  reloadMagOut: { weaponId: WeaponId };
+  reloadMagIn: { weaponId: WeaponId; isDry?: boolean };
+  reloadBoltRack: { weaponId: WeaponId };
+  reloadComplete: { weaponId: WeaponId; isDry?: boolean };
   weaponCycle: { weaponId: WeaponId; kind: 'pump' | 'bolt' };
   cubePickup: { entityId: string; totalCubes: number; isPlayer: boolean };
   weaponEvolve: { weaponId: WeaponId; level: WeaponEvolutionLevel; isPlayer: boolean };

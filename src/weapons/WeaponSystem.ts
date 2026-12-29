@@ -8,6 +8,7 @@ import type {
   PlasticColorName,
   ReloadHudState,
   ReloadPhase,
+  TeamId,
   WeaponEvolutionLevel,
   WeaponHudSlot,
   WeaponId,
@@ -105,6 +106,7 @@ export class WeaponSystem {
   private pendingEject: EjectEvent | null = null;
   private pendingCycleShell: WeaponId | null = null;
   private cycleShellEjected = false;
+  private isDryReload = false;
   private ejectFiredForReload = false;
   private magInFiredForReload = false;
   private rackImpulseFiredForReload = false;
@@ -150,6 +152,14 @@ export class WeaponSystem {
       const prevModel = this.models.get(this.activeId);
       if (prevModel) prevModel.root.visible = true;
     }
+  }
+
+  setTeam(team: TeamId): void {
+    this.hands?.setTeam(team);
+  }
+
+  isCurrentReloadDry(): boolean {
+    return this.reload.phase === 'reloading' && this.isDryReload;
   }
 
   getActiveId(): WeaponId {
@@ -379,14 +389,19 @@ export class WeaponSystem {
     if (st.ammo >= eff.magSize) return 'ignored';
 
     this.inspectActive = false;
+    this.isDryReload = base.reloadMode !== 'shellByShell' && st.ammo === 0;
     this.reload.phase = 'reloading';
     this.reload.elapsed = 0;
     this.reload.duration =
-      base.reloadMode === 'shellByShell' ? eff.shellReloadSec : eff.reloadSec;
+      base.reloadMode === 'shellByShell'
+        ? eff.shellReloadSec
+        : this.isDryReload
+          ? eff.reloadSec
+          : eff.reloadSec * 0.82;
     this.ejectFiredForReload = false;
     this.magInFiredForReload = false;
     this.rackImpulseFiredForReload = false;
-    this.bus.emit('reloadStart', { weaponId: this.activeId });
+    this.bus.emit('reloadStart', { weaponId: this.activeId, isDry: this.isDryReload });
     return 'started';
   }
 
@@ -486,31 +501,34 @@ export class WeaponSystem {
           }
         }
       } else {
-        if (!this.ejectFiredForReload && p >= 0.26) {
+        if (!this.ejectFiredForReload && p >= 0.25) {
           this.ejectFiredForReload = true;
-          this.animator.addReloadBump(0.008, 0.012, 0.01, -0.05, 0.08);
+          this.animator.addReloadBump(0.009, 0.014, 0.011, -0.06, 0.09);
+          this.bus.emit('reloadMagOut', { weaponId: this.activeId });
           this.viewModelRoot.updateMatrixWorld(true);
           const pos = new THREE.Vector3(bp.ejectLocal.x, bp.ejectLocal.y, bp.ejectLocal.z);
           this.models.get(this.activeId)!.root.localToWorld(pos);
           this.pendingEject = { positionLocalVm: pos, color: EJECT_COLORS[bp.id] };
         }
 
-        if (!this.magInFiredForReload && p >= 0.72) {
+        const magInPoint = this.isDryReload ? 0.72 : 0.78;
+        if (!this.magInFiredForReload && p >= magInPoint) {
           this.magInFiredForReload = true;
-          this.animator.addReloadBump(0, 0.026, -0.012, 0.14, -0.1);
-          this.bus.emit('reloadMagIn', { weaponId: this.activeId });
+          this.animator.addReloadBump(0, 0.032, -0.014, 0.16, -0.11);
+          this.bus.emit('reloadMagIn', { weaponId: this.activeId, isDry: this.isDryReload });
         }
 
-        if (!this.rackImpulseFiredForReload && p >= 0.86) {
+        if (this.isDryReload && !this.rackImpulseFiredForReload && p >= 0.85) {
           this.rackImpulseFiredForReload = true;
-          this.animator.addReloadBump(-0.006, -0.018, 0.024, -0.09, 0.07);
+          this.animator.addReloadBump(-0.008, -0.02, 0.028, -0.11, 0.09);
+          this.bus.emit('reloadBoltRack', { weaponId: this.activeId });
         }
 
         if (p >= 1.0) {
           st.ammo = eff.magSize;
           this.reload.phase = 'idle';
           this.reload.elapsed = 0;
-          this.bus.emit('reloadComplete', { weaponId: this.activeId });
+          this.bus.emit('reloadComplete', { weaponId: this.activeId, isDry: this.isDryReload });
         }
       }
     }
@@ -557,6 +575,7 @@ export class WeaponSystem {
             base.recoilYawRad * recoilScale,
           );
           this.animator.triggerShotBlowback();
+          this.hands?.triggerShot();
 
           if (base.cycleAction !== 'none' && st.ammo > 0) {
             this.cycleTimer = eff.cycleSec;
@@ -614,6 +633,7 @@ export class WeaponSystem {
       reloadPhase: this.reload.phase,
       reloadProgress,
       reloadMode: base.reloadMode,
+      isDryReload: this.isDryReload,
       cycleAction: base.cycleAction,
       cycleProgress,
       inspectActive: this.inspectActive,
@@ -640,6 +660,9 @@ export class WeaponSystem {
       cycleProgress,
       this.adsBlend,
       this.inspectActive,
+      dt,
+      this.isDryReload,
+      opts.isSprinting,
     );
 
     return result;

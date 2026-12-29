@@ -16,6 +16,8 @@ export class CameraShake {
   flinchPitch = 0;
   flinchYaw = 0;
   flinchRoll = 0;
+  reloadPitch = 0;
+  reloadRoll = 0;
 
   addTrauma(amount: number): void {
     if (!Number.isFinite(amount) || amount <= 0) return;
@@ -36,6 +38,18 @@ export class CameraShake {
     this.flinchRoll = Math.max(-0.15, Math.min(0.15, this.flinchRoll + dir * (0.048 + 0.056 * strength) * adsScale));
   }
 
+  /**
+   * Subtle synchronized micro-impulse (~1.5° max) for reload weight (mag-out, seat, bolt rack).
+   */
+  addReloadImpulse(pitchRad: number, rollRad: number): void {
+    if (Number.isFinite(pitchRad)) {
+      this.reloadPitch = Math.max(-0.026, Math.min(0.026, this.reloadPitch + pitchRad));
+    }
+    if (Number.isFinite(rollRad)) {
+      this.reloadRoll = Math.max(-0.032, Math.min(0.032, this.reloadRoll + rollRad));
+    }
+  }
+
   getTrauma(): number {
     return this.trauma;
   }
@@ -48,12 +62,14 @@ export class CameraShake {
     this.flinchPitch = 0;
     this.flinchYaw = 0;
     this.flinchRoll = 0;
+    this.reloadPitch = 0;
+    this.reloadRoll = 0;
   }
 
   update(rawDt: number, adsBlend = 0): void {
     const dt = Math.min(0.05, Math.max(0, Number.isFinite(rawDt) ? rawDt : 0));
 
-    // Smooth exponential recovery for directional hit flinch (independent of trauma).
+    // Smooth exponential recovery for directional hit flinch & reload impulses (independent of trauma).
     const flinchDecay = Math.exp(-dt * 10.5);
     this.flinchPitch *= flinchDecay;
     this.flinchYaw *= flinchDecay;
@@ -61,6 +77,12 @@ export class CameraShake {
     if (Math.abs(this.flinchPitch) < 1e-4) this.flinchPitch = 0;
     if (Math.abs(this.flinchYaw) < 1e-4) this.flinchYaw = 0;
     if (Math.abs(this.flinchRoll) < 1e-4) this.flinchRoll = 0;
+
+    const reloadDecay = Math.exp(-dt * 12.5);
+    this.reloadPitch *= reloadDecay;
+    this.reloadRoll *= reloadDecay;
+    if (Math.abs(this.reloadPitch) < 1e-4) this.reloadPitch = 0;
+    if (Math.abs(this.reloadRoll) < 1e-4) this.reloadRoll = 0;
 
     this.trauma = Math.max(0, this.trauma - TRAUMA_DECAY_RATE * dt);
     if (this.trauma <= 1e-4) {

@@ -57,6 +57,7 @@ export interface AnimatorContext {
   reloadPhase: ReloadPhase;
   reloadProgress: number;
   reloadMode: ReloadMode;
+  isDryReload?: boolean;
   cycleAction: CycleAction;
   cycleProgress: number;
   inspectActive: boolean;
@@ -169,6 +170,7 @@ export class SpringAnimator {
       reloadPhase,
       reloadProgress,
       reloadMode,
+      isDryReload = true,
       cycleAction,
       cycleProgress,
       inspectActive,
@@ -304,78 +306,84 @@ export class SpringAnimator {
       rx += pull * 0.06;
     }
 
-    // Distinct weighted eased reload choreographies by reloadMode.
+    // Distinct weighted eased reload choreographies by reloadMode (tactical vs dry).
     if (reloadPhase === 'reloading') {
       const p = reloadProgress;
       const cant = Math.sin(easeInOutCubic(p) * Math.PI);
 
       if (reloadMode === 'topMag') {
-        rz -= cant * 0.28;
-        rx += cant * 0.15;
-        ty -= cant * 0.018;
+        rz -= cant * 0.34;
+        rx += cant * 0.18;
+        ty -= cant * 0.02;
         if (p < 0.32) {
           const k = easeInOutCubic(p / 0.32);
-          parts.magazine.position.y = k * 0.12;
-          parts.magazine.position.z = -k * 0.03;
+          parts.magazine.position.y = k * 0.13;
+          parts.magazine.position.z = -k * 0.032;
           parts.magazine.visible = k < 0.9;
         } else if (p < 0.68) {
           parts.magazine.visible = false;
         } else if (p < 0.86) {
           const ins = easeOutBack((p - 0.68) / 0.18);
           parts.magazine.visible = true;
-          parts.magazine.position.y = (1 - Math.min(1.06, ins)) * 0.12;
+          parts.magazine.position.y = (1 - Math.min(1.06, ins)) * 0.13;
         } else {
           const slap = Math.sin(easeOutCubic((p - 0.86) / 0.14) * Math.PI);
-          ty -= slap * 0.025;
+          ty -= slap * 0.028;
+          if (isDryReload) parts.bolt.position.z = slap * 0.048;
         }
       } else if (reloadMode === 'drum') {
-        rz += cant * 0.5;
-        ry += cant * 0.22;
-        tx -= cant * 0.04;
+        rz += cant * 0.56;
+        ry += cant * 0.25;
+        tx -= cant * 0.044;
         if (p < 0.34) {
           const drop = easeInOutCubic(p / 0.34);
-          parts.magazine.position.y = -drop * 0.17;
+          parts.magazine.position.y = -drop * 0.18;
           parts.magazine.visible = drop < 0.9;
         } else if (p < 0.68) {
           parts.magazine.visible = false;
-        } else if (p < 0.88) {
-          const ins = easeOutBack((p - 0.68) / 0.2);
+        } else if (p < 0.86) {
+          const ins = easeOutBack((p - 0.68) / 0.18);
           parts.magazine.visible = true;
-          parts.magazine.position.y = -(1 - Math.min(1.05, ins)) * 0.15;
+          parts.magazine.position.y = -(1 - Math.min(1.06, ins)) * 0.16;
+        } else if (isDryReload) {
+          const rack = Math.sin(easeOutCubic((p - 0.86) / 0.14) * Math.PI);
+          parts.bolt.position.z = rack * 0.056;
+          ty -= rack * 0.018;
         } else {
-          const rack = Math.sin(easeOutCubic((p - 0.88) / 0.12) * Math.PI);
-          parts.bolt.position.z = rack * 0.05;
-          ty -= rack * 0.016;
+          const seat = Math.sin(easeOutCubic((p - 0.86) / 0.14) * Math.PI);
+          ty += seat * 0.012;
         }
       } else if (reloadMode === 'shellByShell') {
         const wave = Math.sin(easeInOutCubic(p) * Math.PI);
-        rz += 0.44;
-        ry += 0.14;
-        tx -= 0.028;
-        ty -= 0.018 + wave * 0.018;
-        rx += wave * 0.09;
+        rz += 0.48;
+        ry += 0.16;
+        tx -= 0.03;
+        ty -= 0.018 + wave * 0.02;
+        rx += wave * 0.1;
       } else {
-        // Classic magazine reload (pistols, SMGs, rifles, snipers).
-        rz += cant * (blueprint.id === 'ak47' ? 0.46 : 0.56);
-        ry += cant * 0.3;
-        tx -= cant * 0.042;
-        ty += cant * 0.014;
+        // Classic magazine reload (pistols, SMGs, rifles, snipers): deeper tactical cant showing magwell & bolt.
+        rz += cant * (blueprint.id === 'ak47' ? 0.54 : 0.62);
+        ry += cant * 0.34;
+        tx -= cant * 0.048;
+        ty += cant * 0.016;
         if (p < 0.28) {
           const drop = easeInOutCubic(p / 0.28);
-          parts.magazine.position.y = -drop * 0.15;
-          if (blueprint.id === 'ak47') parts.magazine.rotation.x = -drop * 0.78;
+          parts.magazine.position.y = -drop * 0.16;
+          if (blueprint.id === 'ak47') parts.magazine.rotation.x = -drop * 0.82;
           parts.magazine.visible = drop < 0.88;
-        } else if (p < 0.72) {
+        } else if (p < (isDryReload ? 0.68 : 0.72)) {
           parts.magazine.visible = false;
-        } else if (p < 0.84) {
-          const ins = easeOutBack((p - 0.72) / 0.12);
+        } else if (p < (isDryReload ? 0.82 : 0.88)) {
+          const span = isDryReload ? 0.14 : 0.16;
+          const start = isDryReload ? 0.68 : 0.72;
+          const ins = easeOutBack((p - start) / span);
           parts.magazine.visible = true;
-          parts.magazine.position.y = -(1 - Math.min(1.05, ins)) * 0.11;
-          if (blueprint.id === 'ak47') parts.magazine.rotation.x = -(1 - ins) * 0.54;
-        } else {
-          const rack = Math.sin(easeOutCubic((p - 0.84) / 0.16) * Math.PI);
-          parts.slide.position.z = rack * 0.046;
-          parts.bolt.position.z = rack * 0.052;
+          parts.magazine.position.y = -(1 - Math.min(1.06, ins)) * 0.12;
+          if (blueprint.id === 'ak47') parts.magazine.rotation.x = -(1 - ins) * 0.58;
+        } else if (isDryReload) {
+          const rack = Math.sin(easeOutCubic((p - 0.82) / 0.18) * Math.PI);
+          parts.slide.position.z = rack * 0.052;
+          parts.bolt.position.z = rack * 0.06;
         }
       }
     }

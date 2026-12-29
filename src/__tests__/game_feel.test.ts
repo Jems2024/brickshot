@@ -641,4 +641,14 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
     );
     expect(leaveBody).toContain("this.buildWorld('neonBlocks');");
   });
+
+  it('bounds and decays synchronized reload camera micro-impulses cleanly', () => {
+    const shake = new CameraShake();
+    shake.addReloadImpulse(0.5, -0.5);
+    expect(shake.reloadPitch).toBeLessThanOrEqual(0.026);
+    expect(shake.reloadRoll).toBeGreaterThanOrEqual(-0.032);
+    for (let i = 0; i < 60; i++) shake.update(0.02, 0);
+    expect(shake.reloadPitch).toBe(0);
+    expect(shake.reloadRoll).toBe(0);
+  });
 });

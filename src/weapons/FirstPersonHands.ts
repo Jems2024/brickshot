@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { createRoundedBoxGeometry } from '../bricks/BrickGeometryFactory.ts';
 import type { PlasticPalette } from '../bricks/PlasticPalette.ts';
-import type { BrickPartGroup, PlasticColorName, ReloadPhase, WeaponId } from '../core/Types.ts';
+import type { BrickPartGroup, PlasticColorName, ReloadPhase, TeamId, WeaponId } from '../core/Types.ts';
 import type { WeaponBlueprint } from './WeaponBlueprints.ts';
 import { type CycleAction, type ReloadMode, WEAPON_STATS } from './WeaponStats.ts';
 
@@ -38,7 +38,16 @@ export class FirstPersonHands {
   readonly spareMagMesh: THREE.Group;
   private spareMagBody: THREE.Mesh;
   private spareMagStud: THREE.Mesh;
+  private spareMagDrum: THREE.Mesh;
+  private spareMagCurved: THREE.Mesh;
+  private spareMagShell: THREE.Mesh;
   private palette: PlasticPalette;
+  private teamArmorMeshes: THREE.Mesh[] = [];
+  private teamAccentMeshes: THREE.Mesh[] = [];
+  private currentTeam: TeamId = 'red';
+  private baseRightIndexCurl = 0.8;
+  private baseRightThumbCurl = 0.55;
+  private triggerPull = 0;
   private rightRig: ArticulatedHandRig;
   private leftRig: ArticulatedHandRig;
   private rightRest = new THREE.Vector3();
@@ -75,13 +84,69 @@ export class FirstPersonHands {
       palette.get('cyan'),
     );
     this.spareMagStud.position.set(0, 0.0275, 0);
-    this.spareMagMesh.add(this.spareMagBody, this.spareMagStud);
+
+    // Weapon-matched spare mag silhouette variants (curved AK/M4, drum Auto-12, shell Pump-12).
+    this.spareMagCurved = new THREE.Mesh(
+      createRoundedBoxGeometry(0.024, 0.036, 0.025, 0.004, 2),
+      palette.get('orange'),
+    );
+    this.spareMagCurved.position.set(0, -0.026, -0.009);
+    this.spareMagCurved.rotation.x = 0.34;
+    this.spareMagCurved.visible = false;
+
+    this.spareMagDrum = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.028, 0.028, 0.022, 16),
+      palette.get('darkGray'),
+    );
+    this.spareMagDrum.rotation.z = Math.PI * 0.5;
+    this.spareMagDrum.visible = false;
+
+    this.spareMagShell = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0085, 0.0085, 0.044, 12),
+      palette.get('orange'),
+    );
+    this.spareMagShell.rotation.x = Math.PI * 0.5;
+    this.spareMagShell.visible = false;
+
+    this.spareMagMesh.add(
+      this.spareMagBody,
+      this.spareMagStud,
+      this.spareMagCurved,
+      this.spareMagDrum,
+      this.spareMagShell,
+    );
     this.spareMagMesh.position.set(0.026, 0.018, -0.028);
     this.spareMagMesh.rotation.set(0.25, 0.15, -0.45);
     this.spareMagMesh.visible = false;
     this.leftRig.root.add(this.spareMagMesh);
 
     this.root.add(this.rightRig.root, this.leftRig.root);
+    this.setTeam('red');
+  }
+
+  /** Applies team-colored studded brick armor & accent trim to both first-person hands. */
+  setTeam(team: TeamId): void {
+    this.currentTeam = team;
+    const armorMat = this.palette.get(team === 'red' ? 'red' : 'royalBlue');
+    const accentMat = this.palette.get(team === 'red' ? 'adAmber' : 'adCyanMuted');
+    for (const m of this.teamArmorMeshes) m.material = armorMat;
+    for (const m of this.teamAccentMeshes) m.material = accentMat;
+  }
+
+  getTeam(): TeamId {
+    return this.currentTeam;
+  }
+
+  triggerShot(): void {
+    this.triggerPull = 1.0;
+  }
+
+  getTriggerPull(): number {
+    return this.triggerPull;
+  }
+
+  getRightIndexCurl(): number {
+    return this.rightRig.fingers[0].proximal.rotation.y;
   }
 
   /** Replaces the procedural spare magazine block with a real Kenney GLB magazine prop. */
@@ -104,33 +169,46 @@ export class FirstPersonHands {
     const side = isLeft ? -1 : 1;
     const handRoot = new THREE.Group();
 
-    // Tapered ergonomic forearm sleeve (Capsule + beveled outer armor plate).
-    const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.165, 6, 14), carbon);
-    sleeve.scale.set(1.06, 1.0, 0.96);
+    // Extended tapered forearm sleeve so arms never detach from screen edges during wide canted reloads.
+    const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.03, 0.24, 6, 14), carbon);
+    sleeve.scale.set(1.08, 1.0, 0.96);
     sleeve.rotation.x = Math.PI * 0.5 + 0.14;
     sleeve.rotation.z = -side * 0.22;
-    sleeve.position.set(side * 0.024, -0.022, 0.128);
+    sleeve.position.set(side * 0.028, -0.026, 0.162);
     sleeve.castShadow = true;
     sleeve.receiveShadow = true;
     handRoot.add(sleeve);
 
+    // Team-colored studded brick forearm armor plate.
     const sleevePlate = new THREE.Mesh(
-      createRoundedBoxGeometry(0.022, 0.036, 0.145, 0.006, 2),
+      createRoundedBoxGeometry(0.024, 0.038, 0.148, 0.006, 2),
       gunmetal,
     );
-    sleevePlate.position.set(side * 0.044, -0.008, 0.118);
+    sleevePlate.position.set(side * 0.045, -0.009, 0.122);
     sleevePlate.rotation.y = side * 0.22;
     sleevePlate.rotation.x = 0.14;
     handRoot.add(sleevePlate);
+    this.teamArmorMeshes.push(sleevePlate);
+
+    const sleeveStudGeom = new THREE.CylinderGeometry(0.0055, 0.0055, 0.004, 10);
+    sleeveStudGeom.rotateZ(Math.PI * 0.5);
+    for (let i = 0; i < 3; i++) {
+      const stud = new THREE.Mesh(sleeveStudGeom, gunmetal);
+      const sz = -0.04 + i * 0.04;
+      stud.position.set(side * 0.0135, 0, sz);
+      sleevePlate.add(stud);
+      this.teamArmorMeshes.push(stud);
+    }
 
     const sleeveLine = new THREE.Mesh(
       createRoundedBoxGeometry(0.0045, 0.0045, 0.132, 0.0015, 1),
       neonCyan,
     );
-    sleeveLine.position.set(side * 0.056, -0.001, 0.112);
+    sleeveLine.position.set(side * 0.058, -0.001, 0.116);
     sleeveLine.rotation.y = side * 0.22;
     sleeveLine.rotation.x = 0.14;
     handRoot.add(sleeveLine);
+    this.teamAccentMeshes.push(sleeveLine);
 
     // Contoured dual-layer gunmetal wrist cuff + clasp + glowing telemetry pip.
     const cuff = new THREE.Mesh(
@@ -156,6 +234,7 @@ export class FirstPersonHands {
     cuffTrim.position.set(side * 0.016, 0.02, 0.033);
     cuffTrim.rotation.y = side * 0.16;
     handRoot.add(cuffTrim);
+    this.teamAccentMeshes.push(cuffTrim);
 
     // Sculpted rounded palm + thenar thumb muscle pad.
     const palm = new THREE.Mesh(
@@ -171,13 +250,22 @@ export class FirstPersonHands {
     thenar.rotation.set(0.42, -side * 0.25, side * 0.3);
     handRoot.add(thenar);
 
-    // Beveled dorsal armored carapace + recessed glowing cyan ridge.
+    // Team-colored studded dorsal hand armor carapace + glowing accent ridge.
     const dorsal = new THREE.Mesh(
       createRoundedBoxGeometry(0.016, 0.044, 0.05, 0.005, 2),
       gunmetal,
     );
     dorsal.position.set(side * 0.019, 0.004, 0.001);
     handRoot.add(dorsal);
+    this.teamArmorMeshes.push(dorsal);
+
+    for (let i = 0; i < 2; i++) {
+      const mStud = new THREE.Mesh(sleeveStudGeom, gunmetal);
+      mStud.scale.setScalar(0.8);
+      mStud.position.set(side * 0.009, -0.008 + i * 0.016, 0.0);
+      dorsal.add(mStud);
+      this.teamArmorMeshes.push(mStud);
+    }
 
     const ridgeLine = new THREE.Mesh(
       createRoundedBoxGeometry(0.0042, 0.0055, 0.038, 0.0015, 1),
@@ -185,6 +273,7 @@ export class FirstPersonHands {
     );
     ridgeLine.position.set(side * 0.0285, 0.01, 0.001);
     handRoot.add(ridgeLine);
+    this.teamAccentMeshes.push(ridgeLine);
 
     // 4 rounded metacarpal knuckle guards.
     const knuckleGeom = createRoundedBoxGeometry(0.016, 0.012, 0.015, 0.004, 2);
@@ -292,16 +381,36 @@ export class FirstPersonHands {
     const mat = this.palette.get(vis.color);
     this.spareMagBody.material = mat;
     this.spareMagStud.material = mat;
+    this.spareMagCurved.material = mat;
+    this.spareMagDrum.material = mat;
+    this.spareMagShell.material = mat;
     this.spareMagMesh.scale.set(vis.sx, vis.sy, vis.sz);
+
+    // Select weapon-accurate spare magazine silhouette (hide default box when drum/shell active).
+    const useGlb = Boolean(this.spareMagMesh.getObjectByName('spareMagGlb'));
+    const isDrum = bp.id === 'auto12';
+    const isShell = bp.id === 'brickPump12';
+    const isCurved = bp.id === 'ak47' || bp.id === 'brick8Rail';
+    this.spareMagBody.visible = !useGlb && !isDrum && !isShell;
+    this.spareMagStud.visible = !useGlb && !isDrum && !isShell;
+    this.spareMagCurved.visible = !useGlb && isCurved;
+    this.spareMagDrum.visible = !useGlb && isDrum;
+    this.spareMagShell.visible = !useGlb && isShell;
 
     const cat = WEAPON_STATS[bp.id].category;
     if (cat === 'pistol') {
+      this.baseRightIndexCurl = 0.78;
+      this.baseRightThumbCurl = 0.6;
       this.setFingerCurl(this.rightRig, false, 0.78, 0.6);
       this.setFingerCurl(this.leftRig, true, 0.62, 0.45);
     } else if (cat === 'smg') {
+      this.baseRightIndexCurl = 0.82;
+      this.baseRightThumbCurl = 0.62;
       this.setFingerCurl(this.rightRig, false, 0.82, 0.62);
       this.setFingerCurl(this.leftRig, true, 0.62, 0.4);
     } else {
+      this.baseRightIndexCurl = 0.8;
+      this.baseRightThumbCurl = 0.55;
       this.setFingerCurl(this.rightRig, false, 0.8, 0.55);
       this.setFingerCurl(this.leftRig, true, 0.54, 0.28);
     }
@@ -317,7 +426,28 @@ export class FirstPersonHands {
     cycleProgress: number,
     adsBlend: number,
     inspectActive: boolean,
+    dt = 0.016,
+    isDryReload = true,
+    isSprinting = false,
   ): void {
+    // Decay live trigger pull smoothly.
+    this.triggerPull *= Math.exp(-Math.max(0, dt) * 18);
+    if (this.triggerPull < 1e-3) this.triggerPull = 0;
+
+    // Live right index finger: trigger discipline during reload/sprint/inspect, squeeze on fire!
+    const indexFinger = this.rightRig.fingers[0];
+    if (reloadPhase === 'reloading' || isSprinting || inspectActive) {
+      const relaxed = 0.22;
+      indexFinger.proximal.rotation.y = 0.28 + relaxed * 0.85 + 0.015;
+      indexFinger.proximal.rotation.x = -0.02;
+      indexFinger.distal.rotation.y = 0.35 + relaxed * 0.9;
+    } else {
+      const curl = Math.min(1.25, this.baseRightIndexCurl + this.triggerPull * 0.42);
+      indexFinger.proximal.rotation.y = 0.28 + curl * 0.85 + 0.015;
+      indexFinger.proximal.rotation.x = -0.08 * curl;
+      indexFinger.distal.rotation.y = 0.35 + curl * 0.9;
+    }
+    this.rightRig.thumbBase.rotation.set(-0.22 * this.baseRightThumbCurl, -(0.18 + this.baseRightThumbCurl * 0.35), 0);
     const s = bp.scale;
     let rx = this.rightRest.x;
     let ry = this.rightRest.y - adsBlend * 0.004;
@@ -414,31 +544,56 @@ export class FirstPersonHands {
         ly += -0.055 + arc * 0.072;
         lz += 0.035 - arc * 0.03;
         lrx += (1 - arc) * 0.25;
+      } else if (!isDryReload) {
+        // Tactical reload (ammo > 0): crisp mag-out, snappy seat slap, skips bolt rack!
+        if (p < 0.30) {
+          const k = easeInOut(p / 0.30);
+          lx -= k * 0.055;
+          ly -= k * 0.078;
+          lz += k * 0.036;
+          lrx += k * 0.38;
+          this.setFingerCurl(this.leftRig, true, 0.42, 0.24);
+        } else if (p < 0.82) {
+          const u = easeInOut((p - 0.30) / 0.52);
+          const arc = Math.sin(u * Math.PI);
+          this.spareMagMesh.visible = u < 0.90;
+          lx += -0.055 + u * 0.062;
+          ly += -0.078 + u * 0.094 + arc * 0.022;
+          lz += 0.036 - u * 0.032;
+          lrx += 0.36 * (1 - u);
+          lry += -0.22 * arc;
+          this.setFingerCurl(this.leftRig, true, 0.78, 0.68);
+        } else {
+          const seat = Math.sin(easeOut((p - 0.82) / 0.18) * Math.PI);
+          ly += seat * 0.024;
+          this.setFingerCurl(this.leftRig, true, 0.58, 0.34);
+        }
       } else {
+        // Dry reload (ammo === 0): full 4-beat mag-out, snappy mag-in, emphatic bolt/slide rack!
         if (p < 0.28) {
           const k = easeInOut(p / 0.28);
-          lx -= k * 0.05;
-          ly -= k * 0.072;
-          lz += k * 0.032;
-          lrx += k * 0.36;
-          this.setFingerCurl(this.leftRig, true, 0.45, 0.25);
-        } else if (p < 0.76) {
-          const u = easeInOut((p - 0.28) / 0.48);
+          lx -= k * 0.056;
+          ly -= k * 0.082;
+          lz += k * 0.034;
+          lrx += k * 0.40;
+          this.setFingerCurl(this.leftRig, true, 0.42, 0.22);
+        } else if (p < 0.72) {
+          const u = easeInOut((p - 0.28) / 0.44);
           const arc = Math.sin(u * Math.PI);
           this.spareMagMesh.visible = u < 0.92;
-          lx += -0.05 + u * 0.068;
-          ly += -0.072 + u * 0.09 + arc * 0.016;
-          lz += 0.032 - u * 0.027;
-          lrx += 0.32 * (1 - u);
-          lry += -0.2 * arc;
-          this.setFingerCurl(this.leftRig, true, 0.74, 0.66);
+          lx += -0.056 + u * 0.072;
+          ly += -0.082 + u * 0.098 + arc * 0.02;
+          lz += 0.034 - u * 0.028;
+          lrx += 0.36 * (1 - u);
+          lry += -0.24 * arc;
+          this.setFingerCurl(this.leftRig, true, 0.78, 0.68);
         } else {
-          const rackAmt = Math.sin(easeOut((p - 0.76) / 0.24) * Math.PI);
-          lx += rackAmt * 0.028;
-          ly += rackAmt * 0.084;
-          lz += rackAmt * 0.016;
-          lrx -= rackAmt * 0.42;
-          this.setFingerCurl(this.leftRig, true, 0.65, 0.45);
+          const rackAmt = Math.sin(easeOut((p - 0.72) / 0.28) * Math.PI);
+          lx += rackAmt * 0.032;
+          ly += rackAmt * 0.092;
+          lz += rackAmt * 0.02;
+          lrx -= rackAmt * 0.46;
+          this.setFingerCurl(this.leftRig, true, 0.70, 0.50);
         }
       }
     } else if (inspectActive) {

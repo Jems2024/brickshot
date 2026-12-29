@@ -394,4 +394,64 @@ describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
     }
     assets.dispose();
   });
+
+  it('supports team-colored hands, live trigger finger pull, and faster tactical vs dry reloads', () => {
+    const bus = new EventBus();
+    const events: string[] = [];
+    bus.on('reloadStart', (e) => events.push(`start:${e.isDry ? 'dry' : 'tac'}`));
+    bus.on('reloadMagOut', () => events.push('magOut'));
+    bus.on('reloadMagIn', () => events.push('magIn'));
+    bus.on('reloadBoltRack', () => events.push('boltRack'));
+    bus.on('reloadComplete', (e) => events.push(`done:${e.isDry ? 'dry' : 'tac'}`));
+
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+    const sys = new WeaponSystem(builder, bus, palette);
+    sys.resetForNewMatch(['brick8Rail', 'snap9']);
+
+    // Team armor switches cleanly between red and blue.
+    sys.setTeam('red');
+    expect(sys.hands!.getTeam()).toBe('red');
+    sys.setTeam('blue');
+    expect(sys.hands!.getTeam()).toBe('blue');
+
+    // Firing pulls the live right index finger inward.
+    sys.update(0.25, 0.25, IDLE_OPTS);
+    const curlIdle = sys.hands!.getRightIndexCurl();
+    const shot = sys.update(0.016, 0.27, { ...IDLE_OPTS, fireHeld: true });
+    expect(shot?.fired).toBe(true);
+    expect(sys.hands!.getTriggerPull()).toBeGreaterThan(0.5);
+    expect(sys.hands!.getRightIndexCurl()).toBeGreaterThan(curlIdle);
+
+    // Tactical reload (ammo > 0) finishes faster and SKIPS boltRack!
+    events.length = 0;
+    expect(sys.triggerReload()).toBe('started');
+    expect(sys.isCurrentReloadDry()).toBe(false);
+    let tacTime = 0;
+    while (sys.getReloadHudState().active && tacTime < 4) {
+      sys.update(0.02, 1 + tacTime, IDLE_OPTS);
+      tacTime += 0.02;
+    }
+    expect(events).toEqual(['start:tac', 'magOut', 'magIn', 'done:tac']);
+
+    // Empty the magazine completely and verify dry reload runs boltRack and takes longer.
+    sys.update(0.2, 4, IDLE_OPTS);
+    while (sys.getActiveState().ammo > 0) {
+      sys.update(0.15, 4.2, { ...IDLE_OPTS, fireHeld: true });
+    }
+    events.length = 0;
+    expect(sys.triggerReload()).toBe('started');
+    expect(sys.isCurrentReloadDry()).toBe(true);
+    let dryTime = 0;
+    while (sys.getReloadHudState().active && dryTime < 4) {
+      sys.update(0.02, 8 + dryTime, IDLE_OPTS);
+      dryTime += 0.02;
+    }
+    expect(events).toEqual(['start:dry', 'magOut', 'magIn', 'boltRack', 'done:dry']);
+    expect(dryTime).toBeGreaterThan(tacTime);
+
+    palette.dispose();
+    geom.dispose();
+  });
 });
