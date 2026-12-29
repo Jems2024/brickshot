@@ -384,4 +384,64 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
     expect(pauseMatchBody).toContain('this.audio.setMusicPaused(true);');
     expect(pauseMatchBody).not.toContain("this.audio.setMusicState('menu')");
   });
+
+  it('defers starting menu music while AudioContext is suspended and starts immediately once running', () => {
+    const audio = new ProceduralAudio();
+    let startedCount = 0;
+    let lastOffset = -1;
+    const fakeCtx = {
+      state: 'suspended' as AudioContextState,
+      currentTime: 0,
+      sampleRate: 44100,
+      createBuffer: () => ({}),
+      createBufferSource: () => ({
+        buffer: null as unknown,
+        loop: false,
+        loopStart: 0,
+        loopEnd: 0,
+        connect: function () { return this; },
+        disconnect: () => {},
+        start: (_w?: number, offset?: number) => {
+          startedCount++;
+          lastOffset = offset ?? 0;
+        },
+        stop: () => {},
+      }),
+      createGain: () => ({
+        gain: {
+          value: 1,
+          setValueAtTime: () => {},
+          linearRampToValueAtTime: () => {},
+          setTargetAtTime: () => {},
+          cancelScheduledValues: () => {},
+        },
+        connect: function () { return this; },
+        disconnect: () => {},
+      }),
+      resume: async () => {
+        fakeCtx.state = 'running';
+      },
+    };
+    const intern = audio as unknown as {
+      ctx: typeof fakeCtx;
+      musicBus: { gain: { value: number; setTargetAtTime: () => void } };
+      sampleBuffers: Map<string, { duration: number }>;
+    };
+    intern.ctx = fakeCtx;
+    intern.musicBus = { gain: { value: 1, setTargetAtTime: () => {} } };
+    intern.sampleBuffers = new Map([[MUSIC_AUDIO_PATHS.menu, { duration: 60 }]]);
+
+    // While suspended (e.g., before iOS Safari gesture), do not prematurely lock activeMusicNode.
+    audio.setMusicState('menu');
+    expect(audio.isContextRunning()).toBe(false);
+    expect(audio.getActiveTrackId()).toBeNull();
+    expect(startedCount).toBe(0);
+
+    // Once context enters 'running', menu starts immediately at loopStart.
+    fakeCtx.state = 'running';
+    audio.unlock();
+    expect(audio.isContextRunning()).toBe(true);
+    expect(audio.getActiveTrackId()).toBe('menu');
+    expect(lastOffset).toBeCloseTo(MUSIC_LOOP_SPECS.menu.loopStart, 4);
+  });
 });

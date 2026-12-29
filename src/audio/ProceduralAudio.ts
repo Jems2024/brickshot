@@ -294,8 +294,14 @@ export class ProceduralAudio {
     this.musicBus.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
   }
 
+  isContextRunning(): boolean {
+    return this.ctx?.state === 'running';
+  }
+
   private applyMusicTransition(): void {
     if (!this.ctx || !this.musicBus) return;
+    // Do not consume desired track while AudioContext is suspended (iOS Safari waits for gesture).
+    if (this.ctx.state !== undefined && this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
     const targetTrack = this.resolveDesiredTrackId();
 
@@ -386,59 +392,115 @@ export class ProceduralAudio {
     osc.stop(t + 0.055);
   }
 
-  unlock(): void {
-    if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      this.ctx = new AudioCtx();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.volume;
-      this.masterGain.connect(this.ctx.destination);
+  private ensureContext(): boolean {
+    if (this.ctx) return true;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return false;
+    this.ctx = new AudioCtx();
+    this.masterGain = this.ctx.createGain();
+    this.masterGain.gain.value = this.volume;
+    this.masterGain.connect(this.ctx.destination);
 
-      // Dedicated looping music bus with state mix (60/40/60), pause halving, mute & ducking.
-      this.musicBus = this.ctx.createGain();
-      this.musicBus.gain.value = this.getTargetMusicBusGain();
-      this.musicBus.connect(this.masterGain);
+    // Dedicated looping music bus with state mix (60/40/60), pause halving, mute & ducking.
+    this.musicBus = this.ctx.createGain();
+    this.musicBus.gain.value = this.getTargetMusicBusGain();
+    this.musicBus.connect(this.masterGain);
 
-      // SFX bus -> gentle tanh soft-clipper -> dynamics compressor -> masterGain.
-      this.sfxBus = this.ctx.createGain();
-      this.sfxBus.gain.value = this.sfxMuted ? 0 : 1.0;
-      const shaper = this.ctx.createWaveShaper();
-      shaper.curve = this.createSoftClipCurve(1.45);
-      shaper.oversample = '2x';
-      const compressor = this.ctx.createDynamicsCompressor();
-      compressor.threshold.value = -12;
-      compressor.knee.value = 12;
-      compressor.ratio.value = 5;
-      compressor.attack.value = 0.002;
-      compressor.release.value = 0.14;
-      this.sfxBus.connect(shaper).connect(compressor).connect(this.masterGain);
+    // SFX bus -> gentle tanh soft-clipper -> dynamics compressor -> masterGain.
+    this.sfxBus = this.ctx.createGain();
+    this.sfxBus.gain.value = this.sfxMuted ? 0 : 1.0;
+    const shaper = this.ctx.createWaveShaper();
+    shaper.curve = this.createSoftClipCurve(1.45);
+    shaper.oversample = '2x';
+    const compressor = this.ctx.createDynamicsCompressor();
+    compressor.threshold.value = -12;
+    compressor.knee.value = 12;
+    compressor.ratio.value = 5;
+    compressor.attack.value = 0.002;
+    compressor.release.value = 0.14;
+    this.sfxBus.connect(shaper).connect(compressor).connect(this.masterGain);
 
-      // Urban convolution reverb send (outdoor street early reflections + diffused tail).
-      this.reverbSend = this.ctx.createGain();
-      this.reverbSend.gain.value = this.sfxMuted ? 0 : 1.0;
-      const convolver = this.ctx.createConvolver();
-      convolver.buffer = this.createUrbanImpulseResponse(this.ctx);
-      const reverbReturn = this.ctx.createGain();
-      reverbReturn.gain.value = 0.42;
-      this.reverbSend.connect(convolver).connect(reverbReturn).connect(this.masterGain);
+    // Urban convolution reverb send (outdoor street early reflections + diffused tail).
+    this.reverbSend = this.ctx.createGain();
+    this.reverbSend.gain.value = this.sfxMuted ? 0 : 1.0;
+    const convolver = this.ctx.createConvolver();
+    convolver.buffer = this.createUrbanImpulseResponse(this.ctx);
+    const reverbReturn = this.ctx.createGain();
+    reverbReturn.gain.value = 0.42;
+    this.reverbSend.connect(convolver).connect(reverbReturn).connect(this.masterGain);
 
-      this.noiseBuffer = this.createNoiseBuffer(this.ctx);
+    this.noiseBuffer = this.createNoiseBuffer(this.ctx);
 
-      if (!this.visibilityBound && typeof document !== 'undefined') {
-        this.visibilityBound = true;
-        document.addEventListener('visibilitychange', () => {
-          if (!this.ctx) return;
-          if (document.hidden) {
-            this.ctx.suspend().catch(() => {});
-          } else {
-            this.ctx.resume().catch(() => {});
-          }
-        });
+    this.ctx.onstatechange = () => {
+      if (this.ctx?.state === 'running') {
+        this.applyMusicTransition();
+        this.syncMusicBusGain();
       }
+    };
+
+    if (!this.visibilityBound && typeof document !== 'undefined') {
+      this.visibilityBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (!this.ctx) return;
+        if (document.hidden) {
+          this.ctx.suspend().catch(() => {});
+        } else {
+          this.ctx
+            .resume()
+            .then(() => {
+              this.applyMusicTransition();
+              this.syncMusicBusGain();
+            })
+            .catch(() => {});
+        }
+      });
+    }
+    return true;
+  }
+
+  /**
+   * Attempts immediate background audio startup (works instantly on browsers/PWAs
+   * that allow autoplay, and preloads/decodes buffers so first gesture is instant on Safari).
+   */
+  tryAutoStart(): void {
+    this.prefetchAudioBuffers();
+    if (!this.ensureContext() || !this.ctx) return;
+    void this.preloadWeaponSamples();
+    if (this.ctx.state === 'suspended') {
+      this.ctx
+        .resume()
+        .then(() => {
+          this.applyMusicTransition();
+          this.syncMusicBusGain();
+        })
+        .catch(() => {});
+    } else {
+      this.applyMusicTransition();
+    }
+  }
+
+  unlock(): void {
+    if (!this.ensureContext() || !this.ctx) return;
+    // Play a 1-sample silent buffer synchronously inside the user gesture (iOS Safari unlock).
+    try {
+      const silentBuf = this.ctx.createBuffer(1, 1, 22050);
+      const silentSrc = this.ctx.createBufferSource();
+      silentSrc.buffer = silentBuf;
+      silentSrc.connect(this.ctx.destination);
+      silentSrc.start(0);
+    } catch {
+      // Ignore if context is not yet writable.
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      this.ctx
+        .resume()
+        .then(() => {
+          this.applyMusicTransition();
+          this.syncMusicBusGain();
+        })
+        .catch(() => {});
     }
     this.applyMusicTransition();
     void this.preloadWeaponSamples();

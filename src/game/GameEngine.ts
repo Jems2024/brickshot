@@ -465,7 +465,7 @@ export class GameEngine {
     this.audio.setMusicMuted(saved.musicMuted);
     this.audio.setMusicPaused(false);
     this.audio.setMusicState('menu');
-    this.audio.prefetchAudioBuffers();
+    this.audio.tryAutoStart();
     this.bindFirstGestureAudioUnlock();
     this.prevPlayerPos = { ...this.entities.player.state.pos };
     this.prevEyeHeight = this.entities.player.state.eyeHeight;
@@ -2059,28 +2059,40 @@ export class GameEngine {
 
   private bindFirstGestureAudioUnlock(): void {
     if (this.firstGestureUnlockHandler || typeof window === 'undefined') return;
+    const detach = (): void => {
+      if (!this.firstGestureUnlockHandler) return;
+      window.removeEventListener('pointerdown', this.firstGestureUnlockHandler, true);
+      window.removeEventListener('touchend', this.firstGestureUnlockHandler, true);
+      window.removeEventListener('click', this.firstGestureUnlockHandler, true);
+      window.removeEventListener('keydown', this.firstGestureUnlockHandler, true);
+      this.firstGestureUnlockHandler = null;
+    };
     const handler = (): void => {
       this.audio.unlock();
-      if (this.firstGestureUnlockHandler) {
-        window.removeEventListener('pointerdown', this.firstGestureUnlockHandler);
-        window.removeEventListener('keydown', this.firstGestureUnlockHandler);
-        window.removeEventListener('touchstart', this.firstGestureUnlockHandler);
-        this.firstGestureUnlockHandler = null;
+      // Keep listeners alive on iOS Safari until AudioContext actually reaches 'running'.
+      if (this.audio.isContextRunning()) {
+        detach();
+      } else {
+        window.setTimeout(() => {
+          if (this.audio.isContextRunning()) detach();
+        }, 80);
       }
     };
     this.firstGestureUnlockHandler = handler;
-    window.addEventListener('pointerdown', handler, { passive: true });
-    window.addEventListener('keydown', handler, { passive: true });
-    window.addEventListener('touchstart', handler, { passive: true });
+    window.addEventListener('pointerdown', handler, { passive: true, capture: true });
+    window.addEventListener('touchend', handler, { passive: true, capture: true });
+    window.addEventListener('click', handler, { passive: true, capture: true });
+    window.addEventListener('keydown', handler, { passive: true, capture: true });
   }
 
   dispose(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResize);
     if (this.firstGestureUnlockHandler) {
-      window.removeEventListener('pointerdown', this.firstGestureUnlockHandler);
-      window.removeEventListener('keydown', this.firstGestureUnlockHandler);
-      window.removeEventListener('touchstart', this.firstGestureUnlockHandler);
+      window.removeEventListener('pointerdown', this.firstGestureUnlockHandler, true);
+      window.removeEventListener('touchend', this.firstGestureUnlockHandler, true);
+      window.removeEventListener('click', this.firstGestureUnlockHandler, true);
+      window.removeEventListener('keydown', this.firstGestureUnlockHandler, true);
       this.firstGestureUnlockHandler = null;
     }
     this.debugEl?.remove();
