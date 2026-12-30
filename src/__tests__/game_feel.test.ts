@@ -268,8 +268,10 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
     for (const url of [
       MUSIC_AUDIO_PATHS.menu,
       MUSIC_AUDIO_PATHS.combatNeon,
+      MUSIC_AUDIO_PATHS.combatShip,
       MUSIC_AUDIO_PATHS.combatWobble,
       MUSIC_AUDIO_PATHS.victory,
+      MUSIC_AUDIO_PATHS.defeat,
     ]) {
       bufMap.set(url, { duration: 60 });
     }
@@ -300,14 +302,18 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
     audio.setMusicState('menu');
     expect(sources.length).toBe(1);
 
-    // 2. Menu -> Combat uses 0.5s fade & 40% mix & starts instantly at loopStart.
-    audio.setMusicState('combat', true);
+    // 2. Menu -> Combat uses deterministic per-map track, 0.5s fade & 40% mix & starts instantly at loopStart.
+    audio.setMusicState('combat', 'neonBlocks');
     expect(sources.length).toBe(2);
     expect(sources[0].stoppedAt).toBeCloseTo(10 + MUSIC_FADE_SEC + 0.03, 2);
     expect(sources[0].gainRamps.some((r) => Math.abs(r.time - (10 + MUSIC_FADE_SEC)) < 0.01)).toBe(true);
     expect(audio.getTargetMusicBusGain()).toBeCloseTo(MUSIC_STATE_MIX.combat * MUSIC_HEADROOM, 4);
-    const firstCombatTrack = audio.getCurrentCombatTrackId();
-    expect(firstCombatTrack === 'combatNeon' || firstCombatTrack === 'combatWobble').toBe(true);
+    expect(audio.getActiveTrackId()).toBe('combatNeon');
+    expect(audio.getCurrentCombatTrackId()).toBe('combatNeon');
+    // Repeated starts on the same map keep the exact same track (no randomness).
+    audio.setMusicState('combat', 'neonBlocks');
+    expect(sources.length).toBe(2);
+    expect(audio.getActiveTrackId()).toBe('combatNeon');
 
     // 3. Pause halves combat music gain without switching tracks; resume restores.
     audio.setMusicPaused(true);
@@ -316,26 +322,35 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
     audio.setMusicPaused(false);
     expect(audio.getTargetMusicBusGain()).toBeCloseTo(MUSIC_STATE_MIX.combat * MUSIC_HEADROOM, 4);
 
-    // 4. Combat -> Victory uses 0.5s fade & 60% mix.
+    // 4. cargoShip -> naval_thunder (combatShip), brickHouse -> fps_wobble (combatWobble).
+    audio.setMusicState('combat', 'cargoShip');
+    expect(audio.getActiveTrackId()).toBe('combatShip');
+    expect(sources[sources.length - 1].loopStart).toBeCloseTo(MUSIC_LOOP_SPECS.combatShip.loopStart, 4);
+    audio.setMusicState('combat', 'brickHouse');
+    expect(audio.getActiveTrackId()).toBe('combatWobble');
+    expect(sources[sources.length - 1].loopStart).toBeCloseTo(MUSIC_LOOP_SPECS.combatWobble.loopStart, 4);
+
+    // 5. Combat -> Victory uses 0.5s fade & 60% mix; leaving Victory returns to menu.
     audio.setMusicState('victory');
-    expect(sources.length).toBe(3);
     expect(audio.getActiveTrackId()).toBe('victory');
-    expect(sources[2].loopStart).toBeCloseTo(MUSIC_LOOP_SPECS.victory.loopStart, 4);
+    expect(sources[sources.length - 1].loopStart).toBeCloseTo(MUSIC_LOOP_SPECS.victory.loopStart, 4);
     expect(audio.getTargetMusicBusGain()).toBeCloseTo(MUSIC_STATE_MIX.victory * MUSIC_HEADROOM, 4);
+    audio.setMusicState('menu');
+    expect(audio.getActiveTrackId()).toBe('menu');
 
-    // 5. Next 8 combat matches NEVER repeat previous combat track.
-    let prev = firstCombatTrack!;
-    for (let i = 0; i < 8; i++) {
-      const next = audio.pickNextCombatTrack();
-      expect(next).not.toBe(prev);
-      prev = next;
-    }
+    // 6. Combat -> Defeat plays mournful_loop (60% mix, 0.5s fade); leaving Defeat returns to menu.
+    audio.setMusicState('defeat');
+    expect(audio.getActiveTrackId()).toBe('defeat');
+    expect(sources[sources.length - 1].loopStart).toBeCloseTo(MUSIC_LOOP_SPECS.defeat.loopStart, 4);
+    expect(audio.getTargetMusicBusGain()).toBeCloseTo(MUSIC_STATE_MIX.defeat * MUSIC_HEADROOM, 4);
+    audio.setMusicState('menu');
+    expect(audio.getActiveTrackId()).toBe('menu');
 
-    // 6. Mute toggles silence music & SFX independently without erasing volumes.
+    // 7. Mute toggles silence music & SFX independently without erasing volumes.
     audio.setMusicMuted(true);
     expect(audio.getTargetMusicBusGain()).toBe(0);
     audio.setMusicMuted(false);
-    expect(audio.getTargetMusicBusGain()).toBeCloseTo(MUSIC_STATE_MIX.victory * MUSIC_HEADROOM, 4);
+    expect(audio.getTargetMusicBusGain()).toBeCloseTo(MUSIC_STATE_MIX.menu * MUSIC_HEADROOM, 4);
 
     audio.setSfxMuted(true);
     expect(intern.sfxBus.gain.value).toBe(0);
@@ -374,8 +389,15 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
       src.indexOf('startLocalMatch(cfg: MatchConfig)'),
       src.indexOf('private leaveToMenu()'),
     );
-    expect(startMatchBody).toContain("this.audio.setMusicState('combat', true);");
+    expect(startMatchBody).toContain("this.audio.setMusicState('combat', mapId);");
     expect(startMatchBody).not.toContain("this.audio.setMusicState('menu')");
+
+    const endMatchBody = src.slice(
+      src.indexOf('private finishMatch('),
+      src.indexOf('private buildCurrentScoreboard()'),
+    );
+    expect(endMatchBody).toContain("'victory'");
+    expect(endMatchBody).toContain("'defeat'");
 
     const pauseMatchBody = src.slice(
       src.indexOf('private pauseMatch()'),

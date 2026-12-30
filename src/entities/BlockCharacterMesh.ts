@@ -565,11 +565,13 @@ export class BlockCharacterMesh {
     this.root.worldToLocal(this.ikChestLocal);
 
     if (this.isPistolClipActive()) {
-      // Keep the authentic Mixamo right shooting arm untouched; pull only left support arm to cup live palmR.
+      // Keep the authentic Mixamo right shooting arm untouched; pull only left support arm beside/under rHand.
+      // Leave lHand rigidly aligned with lFore at its bind-pose fist orientation (zero wrist twist/stretch).
       rHand.updateWorldMatrix(true, false);
-      this.tmpInvRoot.copy(this.root.matrixWorld).invert();
-      this.tmpPalmR.set(0, this.meshyPalmLocalY, 0).applyMatrix4(rHand.matrixWorld).applyMatrix4(this.tmpInvRoot);
-      this.ikTargetWorld.set(this.tmpPalmR.x - 0.036, this.tmpPalmR.y - 0.014, this.tmpPalmR.z - 0.008);
+      this.tmpVecA.set(0, 0, 0);
+      rHand.getWorldPosition(this.tmpVecA);
+      this.root.worldToLocal(this.tmpVecA);
+      this.ikTargetWorld.set(this.tmpVecA.x - 0.032, this.tmpVecA.y - 0.012, this.tmpVecA.z - 0.022);
       this.root.localToWorld(this.ikTargetWorld);
       this.ikPoleWorld.set(-0.28, this.ikChestLocal.y - 0.28, this.ikChestLocal.z - 0.04);
       this.root.localToWorld(this.ikPoleWorld);
@@ -615,11 +617,12 @@ export class BlockCharacterMesh {
     const ws = bp.worldScale;
 
     if (WEAPON_STATS[this.weaponId].category === 'pistol') {
-      // Compact two-handed Weaver pistol stance aims straight forward along root -Z (+ smoothed pitch).
+      // Compact two-handed Weaver pistol stance aims straight forward along root -Z (+ smoothed pitch),
+      // seated solidly inside the right hand palm.
       this.tmpEuler.set(this.showcasePose === 'combat' ? this.smoothedAimPitch : 0, 0, 0, 'YXZ');
       this.weaponMount.quaternion.setFromEuler(this.tmpEuler);
       this.tmpGripOffset
-        .set(0, bp.handRightLocal.y * ws, bp.handRightLocal.z * ws)
+        .set(0, bp.handRightLocal.y * ws * 0.72, bp.handRightLocal.z * ws * 0.35)
         .applyQuaternion(this.weaponMount.quaternion);
       this.weaponMount.position.copy(this.tmpPalmR).sub(this.tmpGripOffset);
       return;

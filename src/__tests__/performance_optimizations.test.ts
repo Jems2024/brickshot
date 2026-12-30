@@ -496,16 +496,11 @@ describe('Performance Optimizations & Adaptive Frame Pacing', () => {
     }
   });
 
-  it('ships valid 360° WebP panoramas for all 3 maps and renders panoramic picker layers', () => {
+  it('renders live 3D map picker over the orbiting drone camera without opaque panorama layers', () => {
     expect(MAP_CATALOG).toHaveLength(3);
-    for (const entry of MAP_CATALOG) {
-      expect(entry.previewUrl).toMatch(/^\/assets\/previews\/[a-zA-Z]+_360\.webp$/);
-      const diskPath = path.join(process.cwd(), 'public', entry.previewUrl.replace(/^\//, ''));
-      expect(fs.existsSync(diskPath), `${diskPath} must exist`).toBe(true);
-      const bytes = fs.statSync(diskPath).size;
-      expect(bytes).toBeGreaterThan(10_000);
-      expect(bytes).toBeLessThan(450_000);
-    }
+    const engineSrc = fs.readFileSync(path.join(process.cwd(), 'src/game/GameEngine.ts'), 'utf8');
+    expect(engineSrc).toContain('positionMapPreviewCamera(mapId: MapId)');
+    expect(engineSrc).toContain('const orbitR = this.mapPreviewId === \'cargoShip\' ? 24.0 : 21.0;');
 
     const prevWindow = (globalThis as { window?: unknown }).window;
     Object.defineProperty(globalThis, 'window', {
@@ -518,6 +513,7 @@ describe('Performance Optimizations & Adaptive Frame Pacing', () => {
       },
     });
     const listeners = new Map<string, () => void>();
+    const previewCalls: Array<string | null> = [];
     const fakeRoot = {
       classList: { remove: () => {}, add: () => {} },
       innerHTML: '',
@@ -558,16 +554,17 @@ describe('Performance Optimizations & Adaptive Frame Pacing', () => {
           onJoinOnlineRoom: () => {},
           onRefreshRooms: () => {},
           onLeaveToMenu: () => {},
+          onMapPreview: (mapId) => previewCalls.push(mapId),
         },
       );
       ctrl.showStartMenu();
       listeners.get('rule:kills')?.();
       listeners.get('#btn-play')?.();
-      expect(fakeRoot.innerHTML).toContain('mp-pano-stage');
+      expect(fakeRoot.innerHTML).not.toContain('mp-pano-stage');
       for (const id of ['neonBlocks', 'cargoShip', 'brickHouse']) {
-        expect(fakeRoot.innerHTML).toContain(`data-pano-map="${id}"`);
-        expect(fakeRoot.innerHTML).toContain(`/assets/previews/${id}_360.webp`);
+        expect(fakeRoot.innerHTML).toContain(`data-pick-map="${id}"`);
       }
+      expect(previewCalls.length).toBeGreaterThanOrEqual(1);
     } finally {
       ctrl?.dispose();
       Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });

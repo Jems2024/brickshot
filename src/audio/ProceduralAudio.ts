@@ -1,5 +1,5 @@
 import type { EventBus } from '../core/EventBus.ts';
-import type { Vec3, WeaponEvolutionLevel, WeaponId } from '../core/Types.ts';
+import type { MapId, Vec3, WeaponEvolutionLevel, WeaponId } from '../core/Types.ts';
 import { WEAPON_STATS } from '../weapons/WeaponStats.ts';
 
 /**
@@ -29,8 +29,9 @@ export const WEAPON_AUDIO_PATHS = {
   },
 } as const;
 
-export type MusicTrackId = 'menu' | 'combatNeon' | 'combatWobble' | 'victory';
-export type MusicState = 'menu' | 'combat' | 'victory' | 'silent';
+export type CombatMusicTrackId = 'combatNeon' | 'combatShip' | 'combatWobble';
+export type MusicTrackId = 'menu' | CombatMusicTrackId | 'victory' | 'defeat';
+export type MusicState = 'menu' | 'combat' | 'victory' | 'defeat' | 'silent';
 
 export interface MusicLoopSpec {
   loopStart: number;
@@ -45,8 +46,10 @@ export const MUSIC_AUDIO_PATHS = {
   menu: '/assets/audio/music/docks_at_dusk.mp3',
   combat: '/assets/audio/music/neon_noir_drop.mp3',
   combatNeon: '/assets/audio/music/neon_noir_drop.mp3',
+  combatShip: '/assets/audio/music/naval_thunder.mp3',
   combatWobble: '/assets/audio/music/fps_wobble.mp3',
   victory: '/assets/audio/music/victory_protocol.mp3',
+  defeat: '/assets/audio/music/mournful_loop.mp3',
 } as const;
 
 export const MUSIC_LOOP_SPECS: Record<MusicTrackId, MusicLoopSpec> = {
@@ -66,6 +69,14 @@ export const MUSIC_LOOP_SPECS: Record<MusicTrackId, MusicLoopSpec> = {
     bpm: 139.7,
     crossfadeSec: 0.25,
   },
+  combatShip: {
+    loopStart: 0.3004,
+    loopEnd: 39.4682,
+    origStart: 5.36,
+    origEnd: 44.53,
+    bpm: 122.54,
+    crossfadeSec: 0.25,
+  },
   combatWobble: {
     loopStart: 0.2974,
     loopEnd: 48.4411,
@@ -82,13 +93,28 @@ export const MUSIC_LOOP_SPECS: Record<MusicTrackId, MusicLoopSpec> = {
     bpm: 132.6,
     crossfadeSec: 0.25,
   },
+  defeat: {
+    loopStart: 0.3009,
+    loopEnd: 31.7088,
+    origStart: 22.09,
+    origEnd: 53.50,
+    bpm: 122.39,
+    crossfadeSec: 0.25,
+  },
 };
 
 export const MUSIC_STATE_MIX = {
   menu: 0.60,
   combat: 0.40,
   victory: 0.60,
+  defeat: 0.60,
 } as const;
+
+export function getCombatTrackForMap(mapId: MapId): CombatMusicTrackId {
+  if (mapId === 'cargoShip') return 'combatShip';
+  if (mapId === 'brickHouse') return 'combatWobble';
+  return 'combatNeon';
+}
 
 export const MUSIC_FADE_SEC = 0.5;
 export const MUSIC_HEADROOM = 0.62;
@@ -203,8 +229,8 @@ export class ProceduralAudio {
   private sfxMuted = false;
   private isMusicPaused = false;
   private desiredMusicState: MusicState = 'silent';
-  private lastCombatTrack: 'combatNeon' | 'combatWobble' | null = null;
-  private currentCombatTrack: 'combatNeon' | 'combatWobble' | null = null;
+  private currentCombatMapId: MapId = 'neonBlocks';
+  private currentCombatTrack: CombatMusicTrackId = 'combatNeon';
   private activeMusicNode: {
     source: AudioBufferSourceNode;
     gain: GainNode;
@@ -456,49 +482,32 @@ export class ProceduralAudio {
     return this.activeMusicNode?.track ?? null;
   }
 
-  getCurrentCombatTrackId(): 'combatNeon' | 'combatWobble' | null {
+  getCurrentCombatTrackId(): CombatMusicTrackId {
     return this.currentCombatTrack;
-  }
-
-  /**
-   * Randomly picks between the two combat tracks without repeating the previous match's track.
-   */
-  pickNextCombatTrack(rng: () => number = Math.random): 'combatNeon' | 'combatWobble' {
-    let next: 'combatNeon' | 'combatWobble';
-    if (this.lastCombatTrack === 'combatNeon') {
-      next = 'combatWobble';
-    } else if (this.lastCombatTrack === 'combatWobble') {
-      next = 'combatNeon';
-    } else {
-      next = rng() < 0.5 ? 'combatNeon' : 'combatWobble';
-    }
-    this.lastCombatTrack = next;
-    this.currentCombatTrack = next;
-    return next;
   }
 
   private resolveDesiredTrackId(): MusicTrackId | null {
     if (this.desiredMusicState === 'menu') return 'menu';
     if (this.desiredMusicState === 'victory') return 'victory';
+    if (this.desiredMusicState === 'defeat') return 'defeat';
     if (this.desiredMusicState === 'combat') {
-      return this.currentCombatTrack ?? this.pickNextCombatTrack();
+      return getCombatTrackForMap(this.currentCombatMapId);
     }
     return null;
   }
 
-  setMusicState(state: MusicState, forceNewCombatTrack = false): void {
+  setMusicState(state: MusicState, mapId?: MapId): void {
     if (state === 'combat') {
-      if (forceNewCombatTrack || this.desiredMusicState !== 'combat' || !this.currentCombatTrack) {
-        this.pickNextCombatTrack();
-      }
-    } else if (state === this.desiredMusicState) {
-      const targetId = this.resolveDesiredTrackId();
-      if (targetId === null || this.activeMusicNode?.track === targetId) {
-        this.syncMusicBusGain();
-        return;
-      }
+      if (mapId) this.currentCombatMapId = mapId;
+      this.currentCombatTrack = getCombatTrackForMap(this.currentCombatMapId);
     }
+    const prevState = this.desiredMusicState;
     this.desiredMusicState = state;
+    const targetId = this.resolveDesiredTrackId();
+    if (state === prevState && (targetId === null || this.activeMusicNode?.track === targetId)) {
+      this.syncMusicBusGain();
+      return;
+    }
     this.applyMusicTransition();
   }
 
@@ -954,8 +963,10 @@ export class ProceduralAudio {
     const menuUrl = MUSIC_AUDIO_PATHS.menu;
     const restUrls: string[] = [
       MUSIC_AUDIO_PATHS.combatNeon,
+      MUSIC_AUDIO_PATHS.combatShip,
       MUSIC_AUDIO_PATHS.combatWobble,
       MUSIC_AUDIO_PATHS.victory,
+      MUSIC_AUDIO_PATHS.defeat,
     ];
     for (const pair of Object.values(WEAPON_AUDIO_PATHS.shots)) {
       restUrls.push(pair[0], pair[1]);

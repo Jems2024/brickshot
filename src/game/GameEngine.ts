@@ -556,7 +556,7 @@ export class GameEngine {
     if (previewSummary === 'win' || previewSummary === 'loss' || previewSummary === 'draw') {
       const isWin = previewSummary === 'win';
       const isDraw = previewSummary === 'draw';
-      this.audio.setMusicState(isWin ? 'victory' : 'menu');
+      this.audio.setMusicState(isWin ? 'victory' : isDraw ? 'menu' : 'defeat');
       this.menu.showMatchSummary({
         winnerText: isDraw ? '¡EMPATE!' : isWin ? '¡VICTORIA!' : '¡DERROTA!',
         winnerTeam: isDraw ? 'draw' : isWin ? 'blue' : 'red',
@@ -595,9 +595,6 @@ export class GameEngine {
     this.lastTimeMs = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
     this.loading.hide();
-
-    // Decode compact 360° map panoramas quietly in the background before the user clicks JUGAR.
-    this.menu.preloadMapPreviews();
 
     // Load desktop CC0 HDRI/PBR/props in the background without blocking first frame.
     void this.loadDesktopEnvironmentIfNeeded();
@@ -703,10 +700,117 @@ export class GameEngine {
   }
 
   private setMapPreview(mapId: MapId | null): void {
-    this.mapPreviewId = mapId;
-    if (mapId === null && this.phase === 'menu') {
+    void this.setMapPreviewAsync(mapId);
+  }
+
+  private async setMapPreviewAsync(mapId: MapId | null): Promise<void> {
+    if (mapId !== null) {
+      if (this.arenaBlueprint.id === mapId) {
+        // Fast path: map already built, just reveal arena geometry without rebuilding or loading flash.
+        this.transitionSeq++;
+        this.isTransitioning = false;
+        this.mapPreviewId = mapId;
+        this.menuStage.setVisualsVisible(false);
+        this.arenaBuilder.setBackdropOnly(false);
+        this.debris.group.visible = false;
+        this.vfx.root.visible = false;
+        this.arenaBuilder.resetDestructibles(this.arenaBlueprint, this.world);
+        this.positionMapPreviewCamera(mapId);
+        this.loading.hide(true);
+        return;
+      }
+
+      const seq = ++this.transitionSeq;
+      this.isTransitioning = true;
+      const meta = getMapMeta(mapId);
+      this.loading.show({
+        mode: 'map',
+        title: meta.name,
+        badge: meta.tag,
+        subtitle: 'CARGANDO VISTA PREVIA',
+        detail: 'Construyendo bloques del escenario...',
+        progress: 22,
+      });
+
+      await LoadingOverlay.waitForPaint();
+      if (seq !== this.transitionSeq) return;
+
+      this.mapPreviewId = mapId;
+      this.menuStage.setVisualsVisible(false);
+      this.arenaBuilder.setBackdropOnly(false);
+      this.debris.group.visible = false;
+      this.vfx.root.visible = false;
+      this.buildWorld(mapId);
+      this.loading.setProgress(72, 'Preparando iluminación y clima...');
+
+      await this.yieldFrame();
+      if (seq !== this.transitionSeq) return;
+
+      this.positionMapPreviewCamera(mapId);
+      this.loading.setProgress(94, 'Compilando vista previa GPU...');
+      this.renderCurrentFrame(false, true);
+      this.loading.setProgress(100, 'Vista previa lista');
+      this.isTransitioning = false;
       this.lastTimeMs = performance.now();
+      this.loading.hide();
+      return;
     }
+
+    if (this.phase !== 'menu') return;
+    if (this.arenaBlueprint.id === 'neonBlocks') {
+      this.transitionSeq++;
+      this.isTransitioning = false;
+      this.mapPreviewId = null;
+      this.arenaBuilder.setBackdropOnly(true);
+      this.debris.group.visible = false;
+      this.vfx.root.visible = false;
+      this.menuStage.setVisualsVisible(true);
+      this.menuStage.snapCamera(this.camera);
+      this.loading.hide(true);
+      return;
+    }
+
+    const seq = ++this.transitionSeq;
+    this.isTransitioning = true;
+    this.loading.show({
+      mode: 'map',
+      title: 'NEON BLOCKS',
+      badge: 'MENÚ',
+      subtitle: 'VOLVIENDO AL LOBBY',
+      detail: 'Restaurando escenario del menú...',
+      progress: 35,
+    });
+    await LoadingOverlay.waitForPaint();
+    if (seq !== this.transitionSeq) return;
+
+    this.mapPreviewId = null;
+    this.buildWorld('neonBlocks');
+    this.arenaBuilder.setBackdropOnly(true);
+    this.debris.group.visible = false;
+    this.vfx.root.visible = false;
+    this.menuStage.setVisualsVisible(true);
+    this.menuStage.snapCamera(this.camera);
+    this.loading.setProgress(88, 'Preparando menú...');
+    this.renderCurrentFrame(false, true);
+    this.loading.setProgress(100, '¡Listo!');
+    this.isTransitioning = false;
+    this.lastTimeMs = performance.now();
+    this.loading.hide();
+  }
+
+  private positionMapPreviewCamera(mapId: MapId): void {
+    if (Math.abs(this.camera.fov - 56) > 0.1) {
+      this.camera.fov = 56;
+      this.camera.updateProjectionMatrix();
+    }
+    const orbitR = mapId === 'cargoShip' ? 24.0 : 21.0;
+    const orbitH = mapId === 'brickHouse' ? 11.2 : 10.6;
+    this.camera.position.set(
+      Math.cos(this.menuOrbitAngle * 0.85) * orbitR,
+      orbitH + Math.sin(this.menuOrbitAngle * 0.6) * 0.8,
+      Math.sin(this.menuOrbitAngle * 0.85) * orbitR,
+    );
+    this.camera.lookAt(0, mapId === 'brickHouse' ? 2.8 : 2.2, 0);
   }
 
   private buildWorld(mapId?: MapId): void {
@@ -1237,7 +1341,7 @@ export class GameEngine {
     this.audio.unlock();
     this.audio.setVolume(this.config.volume);
     this.audio.setMusicPaused(false);
-    this.audio.setMusicState('combat', true);
+    this.audio.setMusicState('combat', mapId);
     this.weapons.viewModelRoot.visible = true;
 
     this.loading.setProgress(72, 'Compilando gráficos de combate...');
@@ -1315,7 +1419,7 @@ export class GameEngine {
     this.audio.unlock();
     this.audio.setVolume(cfg.volume);
     this.audio.setMusicPaused(false);
-    this.audio.setMusicState('combat', true);
+    this.audio.setMusicState('combat', mapId);
     this.input.setSensitivity(cfg.sensitivity);
 
     this.buildWorld(mapId);
@@ -1548,7 +1652,7 @@ export class GameEngine {
     const mapName = getMapMeta(this.config.mapId ?? 'neonBlocks').name;
     const scoreboard = this.buildCurrentScoreboard();
 
-    this.audio.setMusicState(won ? 'victory' : 'menu');
+    this.audio.setMusicState(won ? 'victory' : winnerTeam === 'draw' ? 'menu' : 'defeat');
 
     this.bus.emit('matchEnd', { winnerTeam, playerWon: won });
     this.menu.showMatchSummary({
@@ -1682,12 +1786,6 @@ export class GameEngine {
       this.rafId = requestAnimationFrame(this.loop);
       return;
     }
-    if (this.phase === 'menu' && this.mapPreviewId !== null) {
-      // Map Picker uses pre-rendered 360° panoramas; skip 3D rendering for instant 0ms UI and zero GPU load.
-      this.lastTimeMs = nowMs;
-      this.rafId = requestAnimationFrame(this.loop);
-      return;
-    }
     const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastTimeMs) / 1000));
     this.lastTimeMs = nowMs;
     this.lastFrameMs = this.lastFrameMs * 0.85 + rawDt * 1000 * 0.15;
@@ -1793,7 +1891,22 @@ export class GameEngine {
       this.hud.update(this.buildHudState());
     } else if (this.phase === 'menu') {
       this.menuOrbitAngle += rawDt * 0.16;
-      this.menuStage.update(rawDt, this.camera);
+      if (this.mapPreviewId !== null) {
+        if (Math.abs(this.camera.fov - 56) > 0.1) {
+          this.camera.fov = 56;
+          this.camera.updateProjectionMatrix();
+        }
+        const orbitR = this.mapPreviewId === 'cargoShip' ? 24.0 : 21.0;
+        const orbitH = this.mapPreviewId === 'brickHouse' ? 11.2 : 10.6;
+        this.camera.position.set(
+          Math.cos(this.menuOrbitAngle * 0.85) * orbitR,
+          orbitH + Math.sin(this.menuOrbitAngle * 0.6) * 0.8,
+          Math.sin(this.menuOrbitAngle * 0.85) * orbitR,
+        );
+        this.camera.lookAt(0, this.mapPreviewId === 'brickHouse' ? 2.8 : 2.2, 0);
+      } else {
+        this.menuStage.update(rawDt, this.camera);
+      }
     } else if (this.phase === 'ended') {
       this.menuOrbitAngle += rawDt * 0.16;
       // Showcase camera sweeping across the full upgraded arena toward the Golden Hour skyline.

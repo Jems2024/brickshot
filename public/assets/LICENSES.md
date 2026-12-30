@@ -67,10 +67,12 @@ Every external asset bundled in `public/assets/` has been individually verified 
 ## 6. User-Owned Music Soundtrack (Google Drive)
 - **Owner:** Project author (explicitly supplied MP3 tracks processed into beat-aligned gapless Web Audio loops at 128 kbps 44.1 kHz stereo MP3)
 - **Assets (`public/assets/audio/music/`):**
-  - `docks_at_dusk.mp3` — Menú, Equipo, Arsenal y Ajustes (`107.6 BPM`, loop `0.299s -> 53.8235s`)
-  - `neon_noir_drop.mp3` — Combate A (`139.7 BPM`, loop `0.2978s -> 41.5028s`)
-  - `fps_wobble.mp3` — Combate B (`139.6 BPM`, loop `0.2974s -> 48.4411s`)
-  - `victory_protocol.mp3` — Pantalla de victoria (`132.6 BPM`, loop `0.3005s -> 29.2335s`)
+  - `docks_at_dusk.mp3` — *Docks at Dusk*: Menú, Equipo, Arsenal y Ajustes (`107.6 BPM`, loop `0.299s -> 53.8235s`)
+  - `neon_noir_drop.mp3` — *Neon Noir Drop*: Combate en mapa `Neon Blocks` (`139.7 BPM`, loop `0.2978s -> 41.5028s`)
+  - `naval_thunder.mp3` — *Naval Thunder*: Combate en mapa `Barco de Carga` (`122.54 BPM`, loop `0.3004s -> 39.4682s`)
+  - `fps_wobble.mp3` — *FPS Wobble*: Combate en mapa `Casa Central` (`139.6 BPM`, loop `0.2974s -> 48.4411s`)
+  - `victory_protocol.mp3` — *Victory Protocol*: Pantalla de victoria (`132.6 BPM`, loop `0.3005s -> 29.2335s`)
+  - `mournful_loop.mp3` — *Mournful Loop*: Pantalla de derrota (`122.39 BPM`, loop `0.3009s -> 31.7088s`)
 
 ## 7. User-Owned Character Models (Meshy AI + Mixamo)
 - **Owner:** Project author (explicitly supplied Meshy AI mesh/texture + Mixamo rig & animations, merged programmatically into self-contained glTF 2.0 `.glb` files)

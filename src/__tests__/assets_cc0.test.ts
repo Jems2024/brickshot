@@ -127,12 +127,14 @@ describe('Paso 2 — Verified CC0 1.0 GLB, HDRI & PBR Assets', () => {
     expect(md).toContain('FreeFirearmsSFXLibrary');
   });
 
-  it('stores all 4 gapless music loops and CC0 gameplay SFX with valid MP3/ID3 headers and loop specs', () => {
+  it('stores all 6 gapless music loops and CC0 gameplay SFX with valid MP3/ID3 headers and loop specs', () => {
     const extraAudioPaths: string[] = [
       MUSIC_AUDIO_PATHS.menu,
       MUSIC_AUDIO_PATHS.combatNeon,
+      MUSIC_AUDIO_PATHS.combatShip,
       MUSIC_AUDIO_PATHS.combatWobble,
       MUSIC_AUDIO_PATHS.victory,
+      MUSIC_AUDIO_PATHS.defeat,
       GAMEPLAY_SFX_PATHS.steps[0],
       GAMEPLAY_SFX_PATHS.steps[1],
       GAMEPLAY_SFX_PATHS.explosion,
@@ -158,7 +160,9 @@ describe('Paso 2 — Verified CC0 1.0 GLB, HDRI & PBR Assets', () => {
     expect(md).toContain('OpenGameArt CC0 Gameplay SFX');
     expect(md).toContain('docks_at_dusk.mp3');
     expect(md).toContain('neon_noir_drop.mp3');
+    expect(md).toContain('naval_thunder.mp3');
     expect(md).toContain('fps_wobble.mp3');
     expect(md).toContain('victory_protocol.mp3');
+    expect(md).toContain('mournful_loop.mp3');
   });
 });
