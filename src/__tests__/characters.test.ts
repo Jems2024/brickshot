@@ -565,4 +565,73 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
     palette.dispose();
     geom.dispose();
   });
+
+  it('prevents head-rotation accumulation on 1-keyframe walk tracks and picks upright walk_rifle in menu', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+
+    const scene = new THREE.Group();
+    scene.scale.setScalar(0.0182);
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(20, 100, 20),
+      new THREE.MeshStandardMaterial({ color: 0xffffff }),
+    );
+    const neck = new THREE.Object3D();
+    neck.name = 'mixamorigNeck';
+    const head = new THREE.Object3D();
+    head.name = 'mixamorigHead';
+    neck.add(head);
+    const rHand = new THREE.Object3D();
+    rHand.name = 'mixamorigRightHand';
+    const lHand = new THREE.Object3D();
+    lHand.name = 'mixamorigLeftHand';
+    scene.add(mesh, neck, rHand, lHand);
+
+    const walkClip = new THREE.AnimationClip('walk', 0.6, [
+      new THREE.QuaternionKeyframeTrack('mixamorigHead.quaternion', [0], [0, 0, 0, 1]),
+      new THREE.QuaternionKeyframeTrack('mixamorigNeck.quaternion', [0, 0.6], [0, 0, 0, 1, 0, 0, 0, 1]),
+    ]);
+    const walkRifleClip = new THREE.AnimationClip('walk_rifle', 0.6, [
+      new THREE.QuaternionKeyframeTrack('mixamorigHead.quaternion', [0, 0.6], [0, 0, 0, 1, 0, 0, 0, 1]),
+      new THREE.QuaternionKeyframeTrack('mixamorigNeck.quaternion', [0, 0.6], [0, 0, 0, 1, 0, 0, 0, 1]),
+    ]);
+    const idleClip = new THREE.AnimationClip('idle', 0.6, [
+      new THREE.QuaternionKeyframeTrack('mixamorigHead.quaternion', [0, 0.6], [0, 0, 0, 1, 0, 0, 0, 1]),
+    ]);
+    const assets = {
+      cloneMeshyCharacter: () => ({ scene, animations: [idleClip, walkClip, walkRifleClip] }),
+    } as unknown as AssetLibrary;
+
+    const trooper = new BlockCharacterMesh('blue', 'brick8Rail', builder, palette, assets);
+
+    // Combat walk: 60 frames must NOT accumulate head pitch past a single -0.2 rad offset.
+    trooper.updateVisual(0.016, { x: 0, y: 0, z: 0 }, 0, 3.0, { grounded: true, localFwd: 3.0, localRight: 0 });
+    expect(trooper.getActiveClipName()).toBe('walk');
+    const expectedHeadQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.2, 0, 0, 'XYZ'));
+    for (let f = 0; f < 60; f++) {
+      trooper.updateVisual(0.016, { x: 0, y: 0, z: 0 }, 0, 3.0, { grounded: true, localFwd: 3.0, localRight: 0 });
+    }
+    expect(head.quaternion.angleTo(expectedHeadQ)).toBeLessThan(1e-4);
+
+    // Lobby showcase selects upright walk_rifle and leaves head un-tilted (no upward crank).
+    trooper.setShowcasePose('lobby');
+    trooper.updateVisual(0.016, { x: 0, y: 0, z: 0 }, Math.PI, 0);
+    expect(trooper.getActiveClipName()).toBe('walk_rifle');
+    for (let f = 0; f < 25; f++) {
+      trooper.updateVisual(0.016, { x: 0, y: 0, z: 0 }, Math.PI, 0);
+    }
+    expect(head.quaternion.angleTo(new THREE.Quaternion())).toBeLessThan(1e-4);
+    expect(neck.quaternion.angleTo(new THREE.Quaternion())).toBeLessThan(1e-4);
+
+    // Team hero showcase also selects walk_rifle.
+    trooper.setShowcasePose('team');
+    trooper.setWeaponVisible(true);
+    trooper.updateVisual(0.016, { x: 0, y: 0, z: 0 }, Math.PI, 0);
+    expect(trooper.getActiveClipName()).toBe('walk_rifle');
+
+    trooper.dispose();
+    palette.dispose();
+    geom.dispose();
+  });
 });

@@ -319,6 +319,7 @@ export class BlockCharacterMesh {
   private meshyBones = new Map<string, THREE.Object3D>();
   private meshyRestQuats = new Map<string, THREE.Quaternion>();
   private meshyRestPositions = new Map<string, THREE.Vector3>();
+  private meshyPostureSavedQuats = new Map<string, THREE.Quaternion>();
   private meshyRightHand: THREE.Object3D | null = null;
   private meshyLeftHand: THREE.Object3D | null = null;
   private tmpInvRoot = new THREE.Matrix4();
@@ -947,38 +948,43 @@ export class BlockCharacterMesh {
     this.activeOverlay = { action: act, remaining: duration };
   }
 
+  private restoreMeshyPostureOverrides(): void {
+    if (this.meshyPostureSavedQuats.size === 0) return;
+    for (const [name, savedQ] of this.meshyPostureSavedQuats.entries()) {
+      const bone = this.meshyBones.get(name);
+      if (bone) bone.quaternion.copy(savedQ);
+    }
+    this.meshyPostureSavedQuats.clear();
+  }
+
+  private applyMeshyPostureDelta(name: string, rx: number): void {
+    const bone = this.meshyBones.get(name);
+    if (!bone) return;
+    let saved = this.meshyPostureSavedQuats.get(name);
+    if (!saved) {
+      saved = bone.quaternion.clone();
+      this.meshyPostureSavedQuats.set(name, saved);
+    }
+    this.tmpEuler.set(rx, 0, 0, 'XYZ');
+    this.tmpQuat.setFromEuler(this.tmpEuler);
+    bone.quaternion.multiply(this.tmpQuat);
+  }
+
   /**
    * Counteracts Mixamo's downward-bowed head (-24°..-36°) and forward sprint hunch
-   * after AnimationMixer evaluation so standing soldiers keep upright human gaze.
+   * after AnimationMixer evaluation without accumulating across constant 1-keyframe tracks.
    */
   private applyMeshyUprightPosture(isRun: boolean): void {
-    const neck = this.meshyBones.get('mixamorigNeck');
-    if (neck) {
-      this.tmpEuler.set(-0.2, 0, 0, 'XYZ');
-      this.tmpQuat.setFromEuler(this.tmpEuler);
-      neck.quaternion.multiply(this.tmpQuat);
-    }
-    const head = this.meshyBones.get('mixamorigHead');
-    if (head) {
-      this.tmpEuler.set(-0.2, 0, 0, 'XYZ');
-      this.tmpQuat.setFromEuler(this.tmpEuler);
-      head.quaternion.multiply(this.tmpQuat);
+    // walk_rifle is already authored upright (HeadFwd.y ≈ -0.02); tilting it back pitches the head upward.
+    if (this.currentClipName !== 'walk_rifle') {
+      this.applyMeshyPostureDelta('mixamorigNeck', -0.2);
+      this.applyMeshyPostureDelta('mixamorigHead', -0.2);
     }
     if (isRun) {
-      const spine1 = this.meshyBones.get('mixamorigSpine1');
-      if (spine1) {
-        this.tmpEuler.set(-0.1, 0, 0, 'XYZ');
-        this.tmpQuat.setFromEuler(this.tmpEuler);
-        spine1.quaternion.multiply(this.tmpQuat);
-      }
+      this.applyMeshyPostureDelta('mixamorigSpine1', -0.1);
     }
     if (this.shootKick > 0.01) {
-      const spine2 = this.meshyBones.get('mixamorigSpine2');
-      if (spine2) {
-        this.tmpEuler.set(-this.shootKick * 0.06, 0, 0, 'XYZ');
-        this.tmpQuat.setFromEuler(this.tmpEuler);
-        spine2.quaternion.multiply(this.tmpQuat);
-      }
+      this.applyMeshyPostureDelta('mixamorigSpine2', -this.shootKick * 0.06);
     }
   }
 
@@ -1126,7 +1132,8 @@ export class BlockCharacterMesh {
           this.root.position.set(pos.x, pos.y, pos.z);
           this.root.rotation.order = 'YXZ';
           this.root.rotation.set(0, yaw + pEnv * 0.16, 0);
-          this.playLoopClip(0.95, 'walk', 'walk_rifle', 'idle');
+          this.playLoopClip(0.95, 'walk_rifle', 'walk', 'idle');
+          this.restoreMeshyPostureOverrides();
           this.mixer.update(dt);
           this.applyMeshyUprightPosture(false);
           this.alignMeshyWeaponToHands();
@@ -1134,6 +1141,7 @@ export class BlockCharacterMesh {
         }
 
         // Unselected darkened rear opponent: calm relaxed upright unarmed pose.
+        this.meshyPostureSavedQuats.clear();
         this.root.position.set(pos.x, pos.y + breath * 0.006, pos.z);
         this.root.rotation.order = 'YXZ';
         this.root.rotation.set(0, yaw, 0);
@@ -1168,7 +1176,8 @@ export class BlockCharacterMesh {
       this.root.position.set(pos.x, pos.y, pos.z);
       this.root.rotation.order = 'YXZ';
       this.root.rotation.set(0, yaw, 0);
-      this.playLoopClip(0.90, 'walk', 'walk_rifle', 'idle');
+      this.playLoopClip(0.90, 'walk_rifle', 'walk', 'idle');
+      this.restoreMeshyPostureOverrides();
       this.mixer.update(dt);
       this.applyMeshyUprightPosture(false);
       this.alignMeshyWeaponToHands();
@@ -1346,6 +1355,9 @@ export class BlockCharacterMesh {
         }
       }
 
+      if (this.isMeshy) {
+        this.restoreMeshyPostureOverrides();
+      }
       this.mixer.update(dt);
       if (this.isMeshy) {
         if (!this.isDead && grounded && !crouching && !sliding) {
