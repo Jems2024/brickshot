@@ -11,6 +11,7 @@ import { BlockCharacterMesh, raycastCharacter, TEAM_ARMOR_COLORS } from '../enti
 import { RemoteCombatants } from '../net/RemoteCombatants.ts';
 import { DebrisPhysics } from '../physics/DebrisPhysics.ts';
 import type { NetCombatantSnapshot } from '../shared/Protocol.ts';
+import { ALL_WEAPON_IDS, WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
 
 function buildMockUalRig(): { scene: THREE.Group; animations: THREE.AnimationClip[] } {
   const root = new THREE.Group();
@@ -842,6 +843,126 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
     expect(pR.distanceTo(pL)).toBeGreaterThan(0.25);
 
     trooper.dispose();
+    palette.dispose();
+    geom.dispose();
+  });
+
+  it('keeps arms raised across repeated team swaps and grips all 10 weapons within hand tolerances', () => {
+    const fullPath = path.resolve(process.cwd(), 'public/assets/characters/meshy/soldier_blue.glb');
+    const buf = fs.readFileSync(fullPath);
+    const jsonLen = buf.readUInt32LE(12);
+    const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as {
+      nodes: { name?: string; translation?: number[]; rotation?: number[]; scale?: number[]; children?: number[] }[];
+      accessors: { bufferView: number; byteOffset?: number; count: number; type: string }[];
+      bufferViews: { byteOffset?: number }[];
+      animations: {
+        name: string;
+        samplers: { input: number; output: number }[];
+        channels: { sampler: number; target: { node: number; path: string } }[];
+      }[];
+    };
+    const bin = buf.subarray(20 + jsonLen + 8);
+    const readAccessor = (idx: number): Float32Array => {
+      const acc = gltf.accessors[idx];
+      const bv = gltf.bufferViews[acc.bufferView];
+      const off = (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0);
+      const comps = acc.type === 'VEC4' ? 4 : acc.type === 'VEC3' ? 3 : 1;
+      const arr = new Float32Array(acc.count * comps);
+      for (let i = 0; i < arr.length; i++) arr[i] = bin.readFloatLE(off + i * 4);
+      return arr;
+    };
+
+    const buildRig = () => {
+      const objs = gltf.nodes.map((n) => {
+        const o = new THREE.Object3D();
+        o.name = n.name ?? '';
+        if (n.translation) o.position.fromArray(n.translation);
+        if (n.rotation) o.quaternion.fromArray(n.rotation);
+        if (n.scale) o.scale.fromArray(n.scale);
+        return o;
+      });
+      gltf.nodes.forEach((n, i) => (n.children ?? []).forEach((c) => objs[i].add(objs[c])));
+      const rigRoot = new THREE.Group();
+      objs.filter((o) => !o.parent).forEach((r) => rigRoot.add(r));
+      const clips = gltf.animations.map((anim) => {
+        const tracks: THREE.KeyframeTrack[] = [];
+        for (const ch of anim.channels) {
+          const samp = anim.samplers[ch.sampler];
+          const times = Array.from(readAccessor(samp.input));
+          const vals = Array.from(readAccessor(samp.output));
+          const nodeName = gltf.nodes[ch.target.node].name ?? '';
+          if (ch.target.path === 'rotation') {
+            tracks.push(new THREE.QuaternionKeyframeTrack(`${nodeName}.quaternion`, times, vals));
+          } else if (ch.target.path === 'translation') {
+            tracks.push(new THREE.VectorKeyframeTrack(`${nodeName}.position`, times, vals));
+          }
+        }
+        return new THREE.AnimationClip(anim.name, -1, tracks);
+      });
+      return { scene: rigRoot, animations: clips };
+    };
+
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+    const zeroPos = { x: 0, y: 0, z: 0 };
+
+    // 1. Repeated team selection swaps (6 cycles): no A-pose lock and no 48m hips jump.
+    const swapTrooper = new BlockCharacterMesh('blue', 'brick8Rail', builder, palette, {
+      cloneMeshyCharacter: () => buildRig(),
+    } as unknown as AssetLibrary);
+    swapTrooper.setShowcasePose('team');
+    const hips = swapTrooper.root.getObjectByName('mixamorigHips')!;
+    const rHand = swapTrooper.root.getObjectByName('mixamorigRightHand')!;
+    const lHand = swapTrooper.root.getObjectByName('mixamorigLeftHand')!;
+    const mount = swapTrooper.root.getObjectByName('trooper_weapon_mount')!;
+
+    for (let cycle = 0; cycle < 6; cycle++) {
+      swapTrooper.setWeaponVisible(true);
+      for (let i = 0; i < 8; i++) swapTrooper.updateVisual(0.02, zeroPos, 0, 0);
+      swapTrooper.root.updateMatrixWorld(true);
+      const rY = rHand.getWorldPosition(new THREE.Vector3()).y;
+      const lY = lHand.getWorldPosition(new THREE.Vector3()).y;
+      const barrel = new THREE.Vector3(0, 0, -1).applyQuaternion(mount.getWorldQuaternion(new THREE.Quaternion()));
+      expect(swapTrooper.getActiveClipName(), `cycle ${cycle} clip`).toBe('walk_rifle');
+      expect(rY, `cycle ${cycle} rHandY`).toBeGreaterThan(1.15);
+      expect(lY, `cycle ${cycle} lHandY`).toBeGreaterThan(1.15);
+      expect(barrel.z, `cycle ${cycle} barrel.z`).toBeLessThan(-0.85);
+
+      swapTrooper.setWeaponVisible(false);
+      for (let i = 0; i < 8; i++) swapTrooper.updateVisual(0.02, zeroPos, 0, 0);
+      swapTrooper.root.updateMatrixWorld(true);
+      const hipsY = hips.getWorldPosition(new THREE.Vector3()).y;
+      expect(hipsY, `cycle ${cycle} background hipsY`).toBeLessThan(1.5);
+    }
+    swapTrooper.dispose();
+
+    // 2. All 10 weapons stay physically gripped by both right and left palms in team showcase.
+    for (const wid of ALL_WEAPON_IDS) {
+      const trooper = new BlockCharacterMesh('blue', wid, builder, palette, {
+        cloneMeshyCharacter: () => buildRig(),
+      } as unknown as AssetLibrary);
+      trooper.setShowcasePose('team');
+      trooper.setWeaponVisible(true);
+      for (let i = 0; i < 15; i++) trooper.updateVisual(0.02, zeroPos, 0, 0);
+      trooper.root.updateMatrixWorld(true);
+
+      const bp = WEAPON_BLUEPRINTS[wid];
+      const ws = bp.worldScale;
+      const wMount = trooper.root.getObjectByName('trooper_weapon_mount')!;
+      const rH = trooper.root.getObjectByName('mixamorigRightHand')!;
+      const lH = trooper.root.getObjectByName('mixamorigLeftHand')!;
+      const palmY = (trooper as unknown as { meshyPalmLocalY: number }).meshyPalmLocalY;
+      const rPalm = new THREE.Vector3(0, palmY, 0).applyMatrix4(rH.matrixWorld);
+      const lPalm = new THREE.Vector3(0, palmY, 0).applyMatrix4(lH.matrixWorld);
+      const gR = new THREE.Vector3(bp.handRightLocal.x * ws, bp.handRightLocal.y * ws, bp.handRightLocal.z * ws).applyMatrix4(wMount.matrixWorld);
+      const gL = new THREE.Vector3(bp.handLeftLocal.x * ws, bp.handLeftLocal.y * ws, bp.handLeftLocal.z * ws).applyMatrix4(wMount.matrixWorld);
+
+      expect(rPalm.distanceTo(gR), `${wid} rPalm->gripR`).toBeLessThan(0.06);
+      expect(lPalm.distanceTo(gL), `${wid} lPalm->gripL`).toBeLessThan(0.08);
+      trooper.dispose();
+    }
+
     palette.dispose();
     geom.dispose();
   });
