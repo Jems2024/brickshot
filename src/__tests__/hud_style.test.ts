@@ -346,4 +346,10 @@ describe('Paso 3.6 Minimalist Golden Hour HUD & Mobile Layout Integrity', () => 
       Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
     }
   });
+
+  it('guards mobile killfeed clearance on narrow phones (max-width: 640px)', () => {
+    expect(css).toContain('@media (max-width: 640px)');
+    expect(css).toContain('max-width: 146px;');
+    expect(css).toContain('gap: 24px;');
+  });
 });

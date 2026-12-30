@@ -1797,6 +1797,23 @@ label,
     padding: 3px 10px;
   }
 
+  @media (max-width: 640px) {
+    .hud-top-right {
+      gap: 24px;
+    }
+
+    .hud-killfeed {
+      max-width: 146px;
+      max-height: 36px;
+    }
+
+    .kf-row {
+      font-size: 7.5px;
+      padding: 1px 4px;
+      gap: 3px;
+    }
+  }
+
   /* Compact scrollable menus on phones */
   .menu-backdrop {
     padding: 8px;

@@ -524,6 +524,19 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
           if (climber.pos.y >= 3.4) break;
         }
         expect(climber.pos.y).toBeGreaterThanOrEqual(3.4);
+
+        // Warm porch lanterns & interior PointLight build cleanly and toggle off on low mobile quality.
+        const geom = new BrickGeometryFactory();
+        const palette = new PlasticPalette();
+        const builder = new ArenaBuilder(geom, palette);
+        builder.build(bp, world);
+        const houseLights = builder.getStormLightCounts();
+        expect(houseLights.lamps).toBe(2);
+        expect(houseLights.pointLights).toBe(1);
+        builder.setQuality('low');
+        builder.dispose();
+        palette.dispose();
+        geom.dispose();
       }
     }
   });

@@ -289,6 +289,8 @@ export class ArenaBuilder {
     }
     if (this.isCargoShip) {
       this.addShipStormLighting();
+    } else if (blueprint.id === 'brickHouse') {
+      this.addBrickHouseLighting();
     }
     if (this.isNightRain) {
       this.addRainSystem();
@@ -457,34 +459,36 @@ export class ArenaBuilder {
     };
 
     if (this.builtMapId === 'neonBlocks') {
-      // Kenney Blaster Kit tactical crates (tucked cleanly against walls/bunkers/deck for half = 22).
-      place('crateWide', 1.45, -8.8, 0, 16.6, 0.25);
-      place('crateSmall', 0.92, -8.5, 0.42, 16.5, -0.18);
-      place('crateMedium', 1.15, 8.8, 0, -16.6, Math.PI - 0.2);
-      place('crateSmall', 0.9, 8.6, 0.4, -16.5, 0.45);
+      // Kenney Blaster Kit & Quaternius props placed flush atop bunkers, spawn walls & upper deck
+      // (off walkable ground lanes so players and bots never clip through decorative props).
+      place('crateWide', 1.45, -8.8, 2.64, 15.2, 0.18);
+      place('crateSmall', 0.85, -8.5, 3.06, 15.2, -0.14);
+      place('crateMedium', 1.15, 8.8, 2.64, -15.2, Math.PI - 0.16);
+      place('crateSmall', 0.85, 8.6, 3.02, -15.2, 0.35);
       place('crateMedium', 1.15, -3.2, 3.35, 2.0, 0.12);
       place('crateSmall', 0.85, 3.2, 3.35, -2.0, -0.35);
-      place('crateWide', 1.4, 14.6, 0, 11.25, Math.PI * 0.5);
-      place('crateMedium', 1.18, -14.6, 0, -11.25, 0.14);
-      place('crateSmall', 0.78, -14.55, 0.34, -11.3, -0.26);
+      place('crateWide', 1.38, 14.6, 2.88, 9.2, Math.PI * 0.5);
+      place('crateMedium', 1.15, -14.6, 2.88, -9.2, 0.14);
+      place('crateSmall', 0.78, -14.55, 3.22, -9.2, -0.26);
 
-      // Quaternius Cyberpunk tactical props (flush on spawn walls, bunkers & deck).
+      // Quaternius Cyberpunk tactical props (flush on bunker tops, walls & central deck).
       place('ac', 1.05, -7.8, 0.85, 14.55, Math.PI);
       place('ac', 1.05, 7.8, 0.85, -14.55, 0);
-      place('acStacked', 1.35, 13.15, 0, 8.4, -Math.PI * 0.5);
-      place('acStacked', 1.22, -13.15, 0, -8.4, Math.PI * 0.5);
-      place('computer', 1.12, -5.4, 0, -16.4, Math.PI * 0.25);
-      place('computer', 1.12, 5.4, 0, 16.4, -Math.PI * 0.75);
+      place('acStacked', 1.25, 14.6, 2.88, 7.5, -Math.PI * 0.5);
+      place('acStacked', 1.22, -14.6, 2.88, -7.5, Math.PI * 0.5);
+      place('computer', 1.02, -6.2, 2.64, -15.2, Math.PI * 0.25);
+      place('computer', 1.02, 6.2, 2.64, 15.2, -Math.PI * 0.75);
       place('computer', 1.15, -3.4, 3.35, -1.9, Math.PI * 0.25);
     }
 
-    // Perimeter rooftop props & mid-ground industrial framing (neonBlocks & brickHouse).
-    place('antenna', 3.8, -22.4, 5.95, -19.0, 0.4);
-    place('antenna', 3.4, 22.4, 5.95, 19.0, -0.4);
-    place('detailTank', 2.3, -15.0, 5.95, -22.6, 0);
-    place('detailTank', 2.4, 15.0, 5.95, 22.6, Math.PI);
-    place('chimneyMedium', 4.6, 22.8, 5.95, -11.0, 0);
-    place('chimneyMedium', 4.6, -22.8, 5.95, 11.0, Math.PI);
+    // Perimeter rooftop props flush with each arena's actual perimeter wall cap height.
+    const wallTopY = this.builtMapId === 'brickHouse' ? 5.35 : 5.95;
+    place('antenna', 3.8, -22.4, wallTopY, -19.0, 0.4);
+    place('antenna', 3.4, 22.4, wallTopY, 19.0, -0.4);
+    place('detailTank', 2.3, -15.0, wallTopY, -22.6, 0);
+    place('detailTank', 2.4, 15.0, wallTopY, 22.6, Math.PI);
+    place('chimneyMedium', 4.6, 22.8, wallTopY, -11.0, 0);
+    place('chimneyMedium', 4.6, -22.8, wallTopY, 11.0, Math.PI);
 
     // Mid-ground Kenney Industrial buildings framing the arena perimeter cleanly (keeping NW sun open).
     place('indBuildingA', 18.0, 32.5, -0.18, -16.0, -Math.PI * 0.5, 'building');
@@ -1055,6 +1059,46 @@ export class ArenaBuilder {
       this.ownedResources.push(mat, sMat);
       this.beacons.push({ mesh, mat, sprite, phase: idx * 0.9 });
     });
+  }
+
+  private addBrickHouseLighting(): void {
+    const warmGlowTex = this.createSoftGlowTexture(255, 204, 128);
+    const lanternGeom = new THREE.BoxGeometry(0.42, 0.16, 0.22);
+    const lanternMat = new THREE.MeshStandardMaterial({
+      color: 0xffe0a3,
+      emissive: 0xffbf66,
+      emissiveIntensity: 2.2,
+      roughness: 0.25,
+    });
+    const spriteMat = new THREE.SpriteMaterial({
+      map: warmGlowTex,
+      color: 0xffcb80,
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.ownedResources.push(lanternGeom, lanternMat, spriteMat);
+
+    // Subtle warm porch lanterns above ground-floor central doorways (south & north).
+    for (const pz of [6.25, -6.25]) {
+      const lamp = new THREE.Mesh(lanternGeom, lanternMat);
+      lamp.position.set(0, 2.55, pz);
+      this.root.add(lamp);
+      this.warmLamps.push(lamp);
+
+      const halo = new THREE.Sprite(spriteMat);
+      halo.position.set(0, 2.55, pz);
+      halo.scale.set(1.35, 1.35, 1);
+      this.root.add(halo);
+    }
+
+    // Soft warm indoor light (automatically disabled on low mobile quality for locked 60 FPS).
+    const indoorLight = new THREE.PointLight(0xffcb80, 7, 13, 1.5);
+    indoorLight.position.set(0, 2.55, 0);
+    indoorLight.visible = this.currentQuality !== 'low';
+    this.shipPointLights.push(indoorLight);
+    this.root.add(indoorLight);
   }
 
   hideDestructibleBrick(brickId: number): void {
