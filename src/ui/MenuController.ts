@@ -1,4 +1,9 @@
 import { getMapMeta, MAP_CATALOG } from '../arena/ArenaBlueprint.ts';
+import {
+  isForcedLandscapeActive,
+  mapClientPointInRectToLogical,
+  mapPointerDeltaToLogical,
+} from '../core/ViewportOrientation.ts';
 import type {
   Difficulty,
   GameMode,
@@ -916,17 +921,24 @@ export class MenuController {
     });
     dragZone.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
-      movedDist += Math.hypot(dx, dy);
+      const rawDx = e.clientX - lastX;
+      const rawDy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
-      this.cbs.onStageDrag?.(dx, dy);
+      const mapped = mapPointerDeltaToLogical(rawDx, rawDy, isForcedLandscapeActive());
+      movedDist += Math.hypot(mapped.dx, mapped.dy);
+      this.cbs.onStageDrag?.(mapped.dx, mapped.dy);
     });
     const end = (e: PointerEvent): void => {
       if (dragging && this.page === 'team' && movedDist < 8) {
         const rect = dragZone.getBoundingClientRect();
-        const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+        const local = mapClientPointInRectToLogical(
+          e.clientX,
+          e.clientY,
+          rect,
+          isForcedLandscapeActive(),
+        );
+        const relX = local.x / Math.max(1, local.width);
         const tappedSide: TeamId | null = relX < 0.38 ? 'red' : relX > 0.62 ? 'blue' : null;
         if (tappedSide && tappedSide !== this.config.playerTeam) {
           this.selectTeam(tappedSide);

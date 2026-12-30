@@ -19,6 +19,10 @@ import { isCompactViewport, isTouchDevice } from '../core/isMobile.ts';
 import { PostFXPipeline } from '../core/PostFXPipeline.ts';
 import { requestFullscreenSafe } from '../core/SafariViewportLock.ts';
 import {
+  getLogicalViewportSize,
+  VIEWPORT_CHANGE_EVENT,
+} from '../core/ViewportOrientation.ts';
+import {
   createRenderer,
   getTargetPixelRatio,
   resolveDefaultQuality,
@@ -108,9 +112,19 @@ export class GameEngine {
   private currentQuality: GraphicsQuality = 'low';
   private backend: 'WebGPU' | 'WebGL 2' = 'WebGPU';
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.06, 480);
+  private camera = new THREE.PerspectiveCamera(
+    BASE_FOV,
+    getLogicalViewportSize().width / getLogicalViewportSize().height,
+    0.06,
+    480,
+  );
   private vmScene = new THREE.Scene();
-  private vmCamera = new THREE.PerspectiveCamera(VM_HIP_FOV, window.innerWidth / window.innerHeight, 0.01, 10);
+  private vmCamera = new THREE.PerspectiveCamera(
+    VM_HIP_FOV,
+    getLogicalViewportSize().width / getLogicalViewportSize().height,
+    0.01,
+    10,
+  );
 
   private bus = new EventBus();
   private assets = new AssetLibrary();
@@ -420,6 +434,9 @@ export class GameEngine {
     });
 
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('orientationchange', this.onResize);
+    window.visualViewport?.addEventListener('resize', this.onResize);
+    window.addEventListener(VIEWPORT_CHANGE_EVENT, this.onResize);
   }
 
   private applyUserSettings(s: UserSettings): void {
@@ -625,9 +642,10 @@ export class GameEngine {
     this.palette.setLowQualityMode(quality === 'low');
     this.syncPerfLowFxClass(this.perfGovernor.shouldDisableBackdropBlur());
     if (this.renderer) {
+      const vp = getLogicalViewportSize();
       this.renderer.shadowMap.enabled = quality !== 'low';
       this.renderer.setPixelRatio(baseDpr);
-      this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+      this.renderer.setSize(vp.width, vp.height, false);
     }
     if (this.vmKeyLight) {
       this.vmKeyLight.castShadow = false;
@@ -1733,8 +1751,7 @@ export class GameEngine {
   }
 
   private onResize = (): void => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const { width: w, height: h } = getLogicalViewportSize();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.vmCamera.aspect = w / h;
@@ -1909,9 +1926,10 @@ export class GameEngine {
     if (this.phase === 'menu' || this.phase === 'playing') {
       const perf = this.perfGovernor.update(rawDt);
       if (perf.dprChanged && this.renderer && Math.abs(perf.targetDpr - this.lastAppliedDpr) >= 0.02) {
+        const vp = getLogicalViewportSize();
         this.lastAppliedDpr = perf.targetDpr;
         this.renderer.setPixelRatio(perf.targetDpr);
-        this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+        this.renderer.setSize(vp.width, vp.height, false);
       }
       if (perf.disableBackdropBlur !== this.lastLowFxDom) {
         this.syncPerfLowFxClass(perf.disableBackdropBlur);
@@ -2552,6 +2570,9 @@ export class GameEngine {
   dispose(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('orientationchange', this.onResize);
+    window.visualViewport?.removeEventListener('resize', this.onResize);
+    window.removeEventListener(VIEWPORT_CHANGE_EVENT, this.onResize);
     if (this.firstGestureUnlockHandler) {
       window.removeEventListener('pointerdown', this.firstGestureUnlockHandler, true);
       window.removeEventListener('touchend', this.firstGestureUnlockHandler, true);

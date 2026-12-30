@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { isCompactViewport, isTouchDevice } from './isMobile.ts';
 import type { GraphicsQuality, RendererPreference } from './Types.ts';
+import { getLogicalViewportSize } from './ViewportOrientation.ts';
 
 export interface RendererBundle {
   renderer: THREE.WebGPURenderer;
@@ -39,8 +40,9 @@ export async function createRenderer(
   const mobile = isTouchDevice() || isCompactViewport();
 
   const configure = (r: THREE.WebGPURenderer): void => {
+    const vp = getLogicalViewportSize();
     r.setPixelRatio(getTargetPixelRatio(mobile));
-    r.setSize(window.innerWidth, window.innerHeight, false);
+    r.setSize(vp.width, vp.height, false);
     r.toneMapping = THREE.AgXToneMapping;
     r.toneMappingExposure = 1.02;
     // Clear alpha 0 so the dedicated viewmodel PassNode composites cleanly over the world pass.

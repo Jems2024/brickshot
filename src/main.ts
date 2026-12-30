@@ -1,7 +1,9 @@
 import './ui/styles.css';
 import { installSafariZoomLock } from './core/SafariViewportLock.ts';
+import { installLandscapeLock } from './core/ViewportOrientation.ts';
 import { GameEngine } from './game/GameEngine.ts';
 
+installLandscapeLock();
 installSafariZoomLock();
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;

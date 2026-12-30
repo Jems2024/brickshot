@@ -7,6 +7,13 @@ import { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import { EventBus } from '../core/EventBus.ts';
 import { InputManager } from '../core/InputManager.ts';
 import { installSafariZoomLock } from '../core/SafariViewportLock.ts';
+import {
+  getLogicalViewportSize,
+  installLandscapeLock,
+  mapClientPointInRectToLogical,
+  mapPointerDeltaToLogical,
+  VIEWPORT_CHANGE_EVENT,
+} from '../core/ViewportOrientation.ts';
 import { WeaponSystem } from '../weapons/WeaponSystem.ts';
 import { getEffectiveStats } from '../weapons/WeaponStats.ts';
 
@@ -259,5 +266,216 @@ describe('Mobile Touch Input Controls & Auto-Fire', () => {
     expect(appRule).toContain('height: 100dvh;');
     expect(css).toContain('overscroll-behavior: none;');
     expect(css).toContain('touch-action: manipulation;');
+  });
+
+  it('forces virtual landscape on touch portrait devices with exact pointer/rect mapping and leaves desktop untouched', () => {
+    // 1. Delta mapping for +90deg clockwise rotation: (dx, dy) -> (dy, -dx)
+    expect(mapPointerDeltaToLogical(12, -8, false)).toEqual({ dx: 12, dy: -8 });
+    // Physical down (+Y) => logical right (+X)
+    expect(mapPointerDeltaToLogical(0, 25, true)).toEqual({ dx: 25, dy: 0 });
+    // Physical right (+X) => logical up/forward (-Y)
+    expect(mapPointerDeltaToLogical(25, 0, true)).toEqual({ dx: 0, dy: -25 });
+    // Physical up (-Y) => logical left (-X)
+    expect(mapPointerDeltaToLogical(0, -25, true)).toEqual({ dx: -25, dy: 0 });
+    // Physical left (-X) => logical down/backward (+Y)
+    expect(mapPointerDeltaToLogical(-25, 0, true)).toEqual({ dx: 0, dy: 25 });
+
+    // 2. Bounding-rect local point mapping across all 4 corners
+    const rect = { left: 100, top: 200, right: 300, bottom: 600, width: 200, height: 400 };
+    expect(mapClientPointInRectToLogical(140, 260, rect, false)).toEqual({
+      x: 40,
+      y: 60,
+      width: 200,
+      height: 400,
+    });
+    // Rotated top-left is physical (right, top)
+    expect(mapClientPointInRectToLogical(300, 200, rect, true)).toEqual({
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 200,
+    });
+    // Rotated top-right is physical (right, bottom)
+    expect(mapClientPointInRectToLogical(300, 600, rect, true)).toEqual({
+      x: 400,
+      y: 0,
+      width: 400,
+      height: 200,
+    });
+    // Rotated bottom-left is physical (left, top)
+    expect(mapClientPointInRectToLogical(100, 200, rect, true)).toEqual({
+      x: 0,
+      y: 200,
+      width: 400,
+      height: 200,
+    });
+    // Rotated bottom-right is physical (left, bottom)
+    expect(mapClientPointInRectToLogical(100, 600, rect, true)).toEqual({
+      x: 400,
+      y: 200,
+      width: 400,
+      height: 200,
+    });
+
+    // 3. installLandscapeLock lifecycle with fake Document/Window
+    const makeEnv = (w: number, h: number) => {
+      const classes = new Set<string>();
+      const styleProps = new Map<string, string>();
+      const winListeners = new Map<string, Set<() => void>>();
+      const vvListeners = new Set<() => void>();
+      const dispatched: string[] = [];
+      let width = w;
+      let height = h;
+
+      const fakeDoc = {
+        documentElement: {
+          classList: {
+            add: (c: string) => classes.add(c),
+            remove: (c: string) => classes.delete(c),
+            contains: (c: string) => classes.has(c),
+            toggle: (c: string, force?: boolean) => {
+              if (force === true) {
+                classes.add(c);
+                return true;
+              }
+              if (force === false) {
+                classes.delete(c);
+                return false;
+              }
+              if (classes.has(c)) {
+                classes.delete(c);
+                return false;
+              }
+              classes.add(c);
+              return true;
+            },
+          },
+          style: {
+            setProperty: (k: string, v: string) => styleProps.set(k, v),
+            removeProperty: (k: string) => styleProps.delete(k),
+          },
+        },
+      } as unknown as Document;
+
+      const fakeWin = {
+        get innerWidth() {
+          return width;
+        },
+        get innerHeight() {
+          return height;
+        },
+        visualViewport: {
+          scale: 1,
+          get width() {
+            return width;
+          },
+          get height() {
+            return height;
+          },
+          addEventListener: (_t: string, cb: () => void) => vvListeners.add(cb),
+          removeEventListener: (_t: string, cb: () => void) => vvListeners.delete(cb),
+        },
+        addEventListener: (t: string, cb: () => void) => {
+          let set = winListeners.get(t);
+          if (!set) {
+            set = new Set();
+            winListeners.set(t, set);
+          }
+          set.add(cb);
+        },
+        removeEventListener: (t: string, cb: () => void) => {
+          winListeners.get(t)?.delete(cb);
+        },
+        dispatchEvent: (ev: Event) => {
+          dispatched.push(ev.type);
+          return true;
+        },
+        scrollTo: vi.fn(),
+      } as unknown as Window;
+
+      return {
+        classes,
+        styleProps,
+        dispatched,
+        fakeDoc,
+        fakeWin,
+        setSize(nw: number, nh: number) {
+          width = nw;
+          height = nh;
+        },
+        emitResize() {
+          winListeners.get('resize')?.forEach((cb) => cb());
+        },
+      };
+    };
+
+    // Touch phone held upright (390x844) -> rotated virtual landscape (844x390)
+    const phone = makeEnv(390, 844);
+    const cleanupPhone = installLandscapeLock(phone.fakeDoc, phone.fakeWin, {
+      isTouch: () => true,
+    });
+    expect(phone.classes.has('force-landscape')).toBe(true);
+    expect(phone.styleProps.get('--vp-w')).toBe('844px');
+    expect(phone.styleProps.get('--vp-h')).toBe('390px');
+    expect(getLogicalViewportSize(phone.fakeWin, phone.fakeDoc)).toEqual({
+      width: 844,
+      height: 390,
+      physicalWidth: 390,
+      physicalHeight: 844,
+      rotated: true,
+    });
+
+    // Physically rotated to landscape (844x390) -> remove forced rotation & notify
+    phone.setSize(844, 390);
+    phone.emitResize();
+    expect(phone.classes.has('force-landscape')).toBe(false);
+    expect(phone.styleProps.has('--vp-w')).toBe(false);
+    expect(phone.styleProps.has('--vp-h')).toBe(false);
+    expect(phone.dispatched).toContain(VIEWPORT_CHANGE_EVENT);
+    expect(getLogicalViewportSize(phone.fakeWin, phone.fakeDoc)).toEqual({
+      width: 844,
+      height: 390,
+      physicalWidth: 844,
+      physicalHeight: 390,
+      rotated: false,
+    });
+    cleanupPhone();
+
+    // Desktop narrow portrait window (500x900) -> NEVER force landscape
+    const desktop = makeEnv(500, 900);
+    const cleanupDesktop = installLandscapeLock(desktop.fakeDoc, desktop.fakeWin, {
+      isTouch: () => false,
+    });
+    expect(desktop.classes.has('force-landscape')).toBe(false);
+    expect(getLogicalViewportSize(desktop.fakeWin, desktop.fakeDoc)).toEqual({
+      width: 500,
+      height: 900,
+      physicalWidth: 500,
+      physicalHeight: 900,
+      rotated: false,
+    });
+    cleanupDesktop();
+
+    // 4. Static checks on index.html pre-paint script & styles.css overrides
+    const root = process.cwd();
+    const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+    expect(html).toContain("r.classList.add('force-landscape')");
+    expect(html).toContain("r.style.setProperty('--vp-w'");
+    expect(html).toContain("r.style.setProperty('--vp-h'");
+
+    const css = fs.readFileSync(path.join(root, 'src/ui/styles.css'), 'utf8');
+    const forcedAppRule = css.match(/html\.force-landscape\s+#app\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(forcedAppRule).toContain('rotate(90deg)');
+    expect(forcedAppRule).toContain('var(--vp-w');
+    expect(forcedAppRule).toContain('var(--vp-h');
+    expect(css).toContain('html.force-landscape .mc-rotate-hint');
+    expect(css).toContain('display: none !important;');
+
+    const baseHtmlRule = css.match(/(?:^|\n)html\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(baseHtmlRule).not.toContain('position: fixed');
+    expect(baseHtmlRule).not.toContain('100dvh');
+    const baseAppRule = css.match(/(?:^|\n)#app\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(baseAppRule).toContain('position: fixed;');
+    expect(baseAppRule).toContain('height: 100dvh;');
   });
 });

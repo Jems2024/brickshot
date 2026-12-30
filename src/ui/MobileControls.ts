@@ -1,4 +1,9 @@
 import type { InputManager } from '../core/InputManager.ts';
+import {
+  isForcedLandscapeActive,
+  mapClientPointInRectToLogical,
+  mapPointerDeltaToLogical,
+} from '../core/ViewportOrientation.ts';
 
 const AUTO_FIRE_STORAGE_KEY = 'brickshot_autofire_v1';
 
@@ -151,10 +156,16 @@ export class MobileControls {
   }
 
   private onWindowPointerMove = (e: PointerEvent): void => {
+    const rotated = isForcedLandscapeActive();
     if (e.pointerId === this.joyPointerId) {
       e.preventDefault();
-      let dx = e.clientX - this.joyOriginX;
-      let dy = e.clientY - this.joyOriginY;
+      const mapped = mapPointerDeltaToLogical(
+        e.clientX - this.joyOriginX,
+        e.clientY - this.joyOriginY,
+        rotated,
+      );
+      let dx = mapped.dx;
+      let dy = mapped.dy;
       const dist = Math.hypot(dx, dy);
       if (dist > this.joyRadius) {
         const s = this.joyRadius / dist;
@@ -165,18 +176,20 @@ export class MobileControls {
       this.input.setTouchMove(dx / this.joyRadius, dy / this.joyRadius);
     } else if (e.pointerId === this.lookPointerId) {
       e.preventDefault();
-      const dx = e.clientX - this.lookLastX;
-      const dy = e.clientY - this.lookLastY;
+      const rawDx = e.clientX - this.lookLastX;
+      const rawDy = e.clientY - this.lookLastY;
       this.lookLastX = e.clientX;
       this.lookLastY = e.clientY;
-      this.input.addTouchLookDelta(dx, dy);
+      const mapped = mapPointerDeltaToLogical(rawDx, rawDy, rotated);
+      this.input.addTouchLookDelta(mapped.dx, mapped.dy);
     } else if (e.pointerId === this.firePointerId) {
       e.preventDefault();
-      const dx = e.clientX - this.fireLastX;
-      const dy = e.clientY - this.fireLastY;
+      const rawDx = e.clientX - this.fireLastX;
+      const rawDy = e.clientY - this.fireLastY;
       this.fireLastX = e.clientX;
       this.fireLastY = e.clientY;
-      this.input.addTouchLookDelta(dx * 0.85, dy * 0.85);
+      const mapped = mapPointerDeltaToLogical(rawDx, rawDy, rotated);
+      this.input.addTouchLookDelta(mapped.dx * 0.85, mapped.dy * 0.85);
     }
   };
 
@@ -216,10 +229,16 @@ export class MobileControls {
       this.joyPointerId = e.pointerId;
       safeCapture(this.joyZone, e.pointerId);
       const rect = this.joyZone.getBoundingClientRect();
+      const local = mapClientPointInRectToLogical(
+        e.clientX,
+        e.clientY,
+        rect,
+        isForcedLandscapeActive(),
+      );
       this.joyOriginX = e.clientX;
       this.joyOriginY = e.clientY;
-      this.joyBase.style.left = `${e.clientX - rect.left}px`;
-      this.joyBase.style.top = `${e.clientY - rect.top}px`;
+      this.joyBase.style.left = `${local.x}px`;
+      this.joyBase.style.top = `${local.y}px`;
       this.joyBase.classList.add('active');
       this.joyKnob.style.transform = 'translate3d(0px, 0px, 0)';
       this.input.setTouchMove(0, 0);

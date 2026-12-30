@@ -1,4 +1,5 @@
 import type { HudState, Vec3, WeaponId } from '../core/Types.ts';
+import { getLogicalViewportSize } from '../core/ViewportOrientation.ts';
 import { EVO_THRESHOLDS } from '../weapons/WeaponStats.ts';
 
 export type LowHealthTier = 'normal' | 'caution' | 'warning' | 'critical';
@@ -591,8 +592,7 @@ export class HudController {
     this.lastHitmarkerTimer = s.hitmarkerTimer;
 
     // Floating Damage Numbers (pooled DOM nodes updated via transform/textContent).
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const { width: vw, height: vh } = getLogicalViewportSize();
     for (let i = 0; i < this.dmgPool.length; i++) {
       const el = this.dmgPool[i];
       const d = s.damageNumbers[i];

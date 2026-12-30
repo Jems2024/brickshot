@@ -1,3 +1,5 @@
+import { tryLockNativeLandscape } from './ViewportOrientation.ts';
+
 /**
  * Prevents iOS Safari double-tap zoom, pinch-to-zoom gestures, ctrl/meta wheel zoom,
  * and viewport bounce so the game stays locked at full-screen (100dvh) at 1.0x scale.
@@ -213,17 +215,27 @@ export function requestFullscreenSafe(el: HTMLElement = document.documentElement
       fullscreenElement?: Element | null;
       webkitFullscreenElement?: Element | null;
     };
-    if (doc.fullscreenElement || doc.webkitFullscreenElement) return;
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+      tryLockNativeLandscape();
+      return;
+    }
     const target = el as HTMLElement & {
       requestFullscreen?: () => Promise<void>;
       webkitRequestFullscreen?: () => Promise<void> | void;
     };
     if (typeof target.requestFullscreen === 'function') {
-      void target.requestFullscreen().catch(() => {});
+      void target
+        .requestFullscreen()
+        .then(() => tryLockNativeLandscape())
+        .catch(() => {});
     } else if (typeof target.webkitRequestFullscreen === 'function') {
       const res = target.webkitRequestFullscreen();
-      if (res && typeof (res as Promise<void>).catch === 'function') {
-        void (res as Promise<void>).catch(() => {});
+      if (res && typeof (res as Promise<void>).then === 'function') {
+        void (res as Promise<void>)
+          .then(() => tryLockNativeLandscape())
+          .catch(() => {});
+      } else {
+        tryLockNativeLandscape();
       }
     }
   } catch {
