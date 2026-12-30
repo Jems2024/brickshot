@@ -4779,7 +4779,7 @@ html.perf-low-fx .ms-card {
   background: rgba(10, 16, 26, 0.92);
 }
 
-/* ==================== LIVE 3D MAP PICKER OVERLAY ==================== */
+/* ==================== 360 PANORAMIC MAP PICKER OVERLAY ==================== */
 .mp-shell {
   position: fixed;
   inset: 0;
@@ -4790,20 +4790,84 @@ html.perf-low-fx .ms-card {
   flex-direction: column;
   justify-content: space-between;
   padding: max(18px, env(safe-area-inset-top, 0px)) max(22px, env(safe-area-inset-right, 0px)) max(18px, env(safe-area-inset-bottom, 0px)) max(22px, env(safe-area-inset-left, 0px));
-  background: linear-gradient(
-    180deg,
-    rgba(6, 10, 18, 0.72) 0%,
-    rgba(6, 10, 18, 0.0) 24%,
-    rgba(6, 10, 18, 0.0) 56%,
-    rgba(6, 10, 18, 0.86) 100%
-  );
+  background: #070b14;
   pointer-events: auto;
   color: #edf4fa;
   font-family: var(--font);
-  overflow-y: auto;
+  overflow: hidden;
+}
+
+.mp-pano-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  background: #070b14;
+}
+
+.mp-pano-layer {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.28s ease;
+  will-change: opacity;
+}
+
+.mp-pano-layer.active {
+  opacity: 1;
+}
+
+.mp-pano-track {
+  display: flex;
+  flex-direction: row;
+  height: 100%;
+  width: max-content;
+  will-change: transform;
+  animation: mp-pano-orbit 42s linear infinite;
+}
+
+.mp-pano-layer:not(.active) .mp-pano-track {
+  animation-play-state: paused;
+}
+
+.mp-pano-img {
+  display: block;
+  height: 100%;
+  width: auto;
+  min-width: 100vw;
+  flex: 0 0 auto;
+  object-fit: cover;
+  user-select: none;
+  pointer-events: none;
+}
+
+@keyframes mp-pano-orbit {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.mp-pano-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(6, 10, 18, 0.72) 0%,
+    rgba(6, 10, 18, 0.06) 24%,
+    rgba(6, 10, 18, 0.06) 56%,
+    rgba(6, 10, 18, 0.86) 100%
+  );
 }
 
 .mp-top {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -4852,6 +4916,8 @@ html.perf-low-fx .ms-card {
 }
 
 .mp-dock {
+  position: relative;
+  z-index: 2;
   width: min(980px, 100%);
   margin: 0 auto;
   display: flex;
@@ -5815,6 +5881,10 @@ html.force-landscape .ms-btn {
 
 html.force-landscape .mp-shell {
   padding: max(10px, var(--safe-top)) max(14px, var(--safe-right)) max(10px, var(--safe-bottom)) max(14px, var(--safe-left));
+}
+
+html.force-landscape .mp-pano-img {
+  min-width: var(--vp-w, 100dvh);
 }
 
 html.force-landscape .mp-title {

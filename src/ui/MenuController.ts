@@ -179,6 +179,7 @@ export class MenuController {
   private selectedRule: MatchRule | null = null;
   private ruleWarning = false;
   private mapPickerMode: 'local' | 'online' | null = null;
+  private previewsPreloaded = false;
   private joinCode = '';
   private serverUrl = '';
   private rooms: RoomSummary[] = [];
@@ -960,15 +961,64 @@ export class MenuController {
     );
   }
 
+  preloadMapPreviews(): void {
+    if (this.previewsPreloaded || typeof Image === 'undefined') return;
+    this.previewsPreloaded = true;
+    for (const m of MAP_CATALOG) {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = m.previewUrl;
+    }
+  }
+
+  private getMapConfirmLabel(mapId: MapId): string {
+    const mapMeta = getMapMeta(mapId);
+    return this.mapPickerMode === 'online'
+      ? `▶ CREAR SALA · ${mapMeta.name}`
+      : `▶ JUGAR EN ${mapMeta.name}`;
+  }
+
+  private syncMapPickerSelection(picked: MapId): boolean {
+    const panoNodes = Array.from(this.root.querySelectorAll('[data-pano-map]'));
+    const confirmBtn = this.root.querySelector('#btn-map-confirm') as HTMLElement | null;
+    if (panoNodes.length === 0 || !confirmBtn) return false;
+    const canToggle = panoNodes.every((n) => typeof n.classList?.toggle === 'function');
+    if (!canToggle) return false;
+
+    for (const node of panoNodes) {
+      const el = node as HTMLElement;
+      el.classList.toggle('active', el.dataset.panoMap === picked);
+    }
+    this.root.querySelectorAll('[data-pick-map]').forEach((node) => {
+      const el = node as HTMLElement;
+      const selected = el.dataset.pickMap === picked;
+      el.classList?.toggle?.('selected', selected);
+      el.setAttribute?.('aria-pressed', String(selected));
+      const stateEl = el.querySelector?.('.mp-state');
+      if (stateEl) {
+        stateEl.textContent = selected ? '✓ EN VISTA PREVIA' : 'VER MAPA';
+      }
+    });
+    confirmBtn.textContent = this.getMapConfirmLabel(picked);
+    return true;
+  }
+
   private renderMapPicker(): string {
     const currentMap = this.config.mapId ?? 'neonBlocks';
-    const mapMeta = getMapMeta(currentMap);
     const ruleLabel = this.selectedRule === 'time' ? '3 MIN' : '50 KILLS';
     const modeLabel = this.mapPickerMode === 'online' ? 'ONLINE' : 'LOCAL';
-    const confirmLabel =
-      this.mapPickerMode === 'online'
-        ? `▶ CREAR SALA · ${mapMeta.name}`
-        : `▶ JUGAR EN ${mapMeta.name}`;
+    const confirmLabel = this.getMapConfirmLabel(currentMap);
+
+    const panoLayersHtml = MAP_CATALOG.map(
+      (m) => `
+        <div class="mp-pano-layer mp-pano-${m.id} ${m.id === currentMap ? 'active' : ''}" data-pano-map="${m.id}">
+          <div class="mp-pano-track">
+            <img class="mp-pano-img" src="${m.previewUrl}" alt="" decoding="async" draggable="false" />
+            <img class="mp-pano-img" src="${m.previewUrl}" alt="" decoding="async" draggable="false" />
+          </div>
+        </div>
+      `,
+    ).join('');
 
     const cardsHtml = MAP_CATALOG.map((m, idx) => {
       const selected = m.id === currentMap;
@@ -987,6 +1037,10 @@ export class MenuController {
 
     return `
       <div class="mp-shell" role="dialog" aria-label="Seleccionar mapa">
+        <div class="mp-pano-stage" aria-hidden="true">
+          ${panoLayersHtml}
+          <div class="mp-pano-vignette"></div>
+        </div>
         <header class="mp-top">
           <div class="mp-top-left">
             <span class="mp-kicker">BRICKSHOT // ESCENARIOS</span>
@@ -1021,7 +1075,9 @@ export class MenuController {
           this.cbs.onUiClick?.();
           this.config.mapId = picked;
           this.cbs.onMapPreview?.(picked);
-          this.showStartMenu();
+          if (!this.syncMapPickerSelection(picked)) {
+            this.showStartMenu();
+          }
         });
       });
       this.root.querySelector('#btn-map-back')?.addEventListener('click', () => {

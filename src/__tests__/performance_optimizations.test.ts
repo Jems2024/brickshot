@@ -1,6 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import * as THREE from 'three/webgpu';
 import { describe, expect, it } from 'vitest';
-import { createArenaBlueprint } from '../arena/ArenaBlueprint.ts';
+import { createArenaBlueprint, MAP_CATALOG } from '../arena/ArenaBlueprint.ts';
 import { ArenaBuilder } from '../arena/ArenaBuilder.ts';
 import { CitySkylineBuilder } from '../arena/CitySkylineBuilder.ts';
 import type { AssetLibrary } from '../assets/AssetLibrary.ts';
@@ -492,5 +494,115 @@ describe('Performance Optimizations & Adaptive Frame Pacing', () => {
       ctrl?.dispose();
       Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
     }
+  });
+
+  it('ships valid 360° WebP panoramas for all 3 maps and renders panoramic picker layers', () => {
+    expect(MAP_CATALOG).toHaveLength(3);
+    for (const entry of MAP_CATALOG) {
+      expect(entry.previewUrl).toMatch(/^\/assets\/previews\/[a-zA-Z]+_360\.webp$/);
+      const diskPath = path.join(process.cwd(), 'public', entry.previewUrl.replace(/^\//, ''));
+      expect(fs.existsSync(diskPath), `${diskPath} must exist`).toBe(true);
+      const bytes = fs.statSync(diskPath).size;
+      expect(bytes).toBeGreaterThan(10_000);
+      expect(bytes).toBeLessThan(450_000);
+    }
+
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: { search: '' },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        clearTimeout: () => {},
+      },
+    });
+    const listeners = new Map<string, () => void>();
+    const fakeRoot = {
+      classList: { remove: () => {}, add: () => {} },
+      innerHTML: '',
+      querySelector: (sel: string) => ({
+        addEventListener: (ev: string, fn: () => void) => {
+          if (ev === 'click') listeners.set(sel, fn);
+        },
+      }),
+      querySelectorAll: (sel: string) => {
+        if (sel === '[data-rule]') {
+          return [{
+            dataset: { rule: 'kills' },
+            addEventListener: (_ev: string, fn: () => void) => listeners.set('rule:kills', fn),
+          }];
+        }
+        return [];
+      },
+    } as unknown as HTMLElement;
+    let ctrl: MenuController | null = null;
+    try {
+      ctrl = new MenuController(
+        fakeRoot,
+        {
+          mode: 'tdm',
+          difficulty: 'normal',
+          playerTeam: 'blue',
+          loadout: ['brick8Rail', 'snap9'],
+          scoreLimit: 50,
+          timeLimitSec: 0,
+          sensitivity: 1,
+          volume: 0.7,
+        },
+        {
+          onStart: () => {},
+          onResume: () => {},
+          onSettingsChange: () => {},
+          onCreateOnlineRoom: () => {},
+          onJoinOnlineRoom: () => {},
+          onRefreshRooms: () => {},
+          onLeaveToMenu: () => {},
+        },
+      );
+      ctrl.showStartMenu();
+      listeners.get('rule:kills')?.();
+      listeners.get('#btn-play')?.();
+      expect(fakeRoot.innerHTML).toContain('mp-pano-stage');
+      for (const id of ['neonBlocks', 'cargoShip', 'brickHouse']) {
+        expect(fakeRoot.innerHTML).toContain(`data-pano-map="${id}"`);
+        expect(fakeRoot.innerHTML).toContain(`/assets/previews/${id}_360.webp`);
+      }
+    } finally {
+      ctrl?.dispose();
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
+    }
+  });
+
+  it('detaches cargoShip PointLights on low quality and attaches them on high while preserving storm light counts', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new ArenaBuilder(geom, palette);
+    const world = new WorldCollider();
+    const bp = createArenaBlueprint('cargoShip');
+
+    builder.setQuality('low');
+    builder.build(bp, world);
+    const counts = builder.getStormLightCounts();
+    expect(counts.beams).toBeGreaterThanOrEqual(6);
+    expect(counts.beacons).toBeGreaterThanOrEqual(6);
+    expect(counts.pointLights).toBeGreaterThanOrEqual(4);
+
+    let attachedPointLights = 0;
+    builder.root.traverse((obj) => {
+      if ((obj as THREE.PointLight).isPointLight) attachedPointLights++;
+    });
+    expect(attachedPointLights).toBe(0);
+
+    builder.setQuality('high');
+    attachedPointLights = 0;
+    builder.root.traverse((obj) => {
+      if ((obj as THREE.PointLight).isPointLight) attachedPointLights++;
+    });
+    expect(attachedPointLights).toBe(counts.pointLights);
+
+    builder.dispose();
+    palette.dispose();
+    geom.dispose();
   });
 });

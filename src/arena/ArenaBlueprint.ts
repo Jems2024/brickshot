@@ -5,6 +5,7 @@ export interface MapCatalogEntry {
   name: string;
   subtitle: string;
   tag: string;
+  previewUrl: string;
 }
 
 export const MAP_CATALOG: readonly MapCatalogEntry[] = [
@@ -13,18 +14,21 @@ export const MAP_CATALOG: readonly MapCatalogEntry[] = [
     name: 'NEON BLOCKS',
     subtitle: 'Fuerte central renovado, coberturas tácticas y skyline neón',
     tag: 'EQUILIBRADO · ATARDECER',
+    previewUrl: '/assets/previews/neonBlocks_360.webp',
   },
   {
     id: 'cargoShip',
     name: 'BARCO DE CARGA',
     subtitle: 'Buque de contenedores de cubos de noche bajo lluvia',
     tag: 'NOCHE · LLUVIA',
+    previewUrl: '/assets/previews/cargoShip_360.webp',
   },
   {
     id: 'brickHouse',
     name: 'CASA CENTRAL',
     subtitle: 'Casa de 2 pisos transitable en el centro con patios laterales',
     tag: 'CASA · 2 PISOS',
+    previewUrl: '/assets/previews/brickHouse_360.webp',
   },
 ] as const;
 

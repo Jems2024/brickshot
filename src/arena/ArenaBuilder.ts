@@ -59,6 +59,24 @@ interface StormBeacon {
   phase: number;
 }
 
+interface BeaconPhaseGroup {
+  mat: THREE.MeshStandardMaterial;
+  spriteMat: THREE.SpriteMaterial;
+  phase: number;
+}
+
+interface FloorMaterialConfig {
+  nightRain: boolean;
+  colorTex?: THREE.CanvasTexture;
+  roughTex?: THREE.CanvasTexture;
+  normalTex?: THREE.DataTexture | null;
+  pendingFloorTex?: {
+    map: THREE.Texture;
+    roughnessMap: THREE.Texture;
+    normalMap: THREE.Texture;
+  };
+}
+
 export interface PendingThunderEvent {
   delaySec: number;
   intensity: number;
@@ -81,6 +99,7 @@ export class ArenaBuilder {
   private floorLowMat: THREE.MeshStandardMaterial | null = null;
   private floorStandardMat: THREE.MeshPhysicalNodeMaterial | null = null;
   private floorUltraMat: THREE.MeshPhysicalNodeMaterial | null = null;
+  private floorConfig: FloorMaterialConfig | null = null;
   private floorReflectionsEnabled = true;
   private currentQuality: GraphicsQuality = 'high';
   private sunLight: THREE.DirectionalLight | null = null;
@@ -109,9 +128,11 @@ export class ArenaBuilder {
   private oceanBaseXZ: Float32Array | null = null;
   private oceanFrameTick = 0;
   private volumetricBeams: THREE.MeshBasicMaterial[] = [];
+  private volumetricBeamCount = 0;
   private shipPointLights: THREE.PointLight[] = [];
   private warmLamps: THREE.Mesh[] = [];
   private beacons: StormBeacon[] = [];
+  private beaconPhaseGroups: BeaconPhaseGroup[] = [];
   private lightningCooldown = 11.0;
   private lightningTimer = 0;
   private lightningDuration = 0.48;
@@ -145,9 +166,11 @@ export class ArenaBuilder {
     this.rainShelterBoxes = [];
     this.groundObstacleFootprints = [];
     this.volumetricBeams = [];
+    this.volumetricBeamCount = 0;
     this.shipPointLights = [];
     this.warmLamps = [];
     this.beacons = [];
+    this.beaconPhaseGroups = [];
     this.pendingThunder = null;
     this.lightningTimer = 0;
     this.lightningCooldown = 10.5;
@@ -375,11 +398,86 @@ export class ArenaBuilder {
     if (!this.floorMesh) return;
     if (this.currentQuality === 'low' && this.floorLowMat) {
       this.floorMesh.material = this.floorLowMat;
-    } else if (this.currentQuality === 'ultra' && this.floorReflectionsEnabled && this.floorUltraMat) {
+      return;
+    }
+    this.ensureHighFloorMaterials();
+    if (this.currentQuality === 'ultra' && this.floorReflectionsEnabled && this.floorUltraMat) {
       this.floorMesh.material = this.floorUltraMat;
     } else if (this.floorStandardMat) {
       this.floorMesh.material = this.floorStandardMat;
+    } else if (this.floorLowMat) {
+      this.floorMesh.material = this.floorLowMat;
     }
+  }
+
+  private ensureHighFloorMaterials(): void {
+    if (this.floorStandardMat || !this.floorConfig) return;
+    const { nightRain, colorTex, roughTex, normalTex, pendingFloorTex } = this.floorConfig;
+
+    let stdMat: THREE.MeshPhysicalNodeMaterial;
+    let ultraMat: THREE.MeshPhysicalNodeMaterial;
+
+    if (colorTex && roughTex) {
+      stdMat = new THREE.MeshPhysicalNodeMaterial({
+        map: colorTex,
+        roughnessMap: roughTex,
+        normalMap: normalTex ?? undefined,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughness: nightRain ? 0.50 : 0.94,
+        metalness: nightRain ? 0.36 : 0.12,
+        clearcoat: nightRain ? 0.92 : 0.38,
+        clearcoatRoughness: nightRain ? 0.08 : 0.24,
+        envMapIntensity: nightRain ? 0.85 : 1.15,
+      });
+
+      // Ultra floor uses zero-extra-pass TSL HDRI Fresnel wet-puddle shading
+      // via `colorNode` (NOT `emissiveNode`!) so MRT selective bloom stays clean
+      // and we avoid a full-scene planar reflector double-render every frame.
+      ultraMat = new THREE.MeshPhysicalNodeMaterial({
+        map: colorTex,
+        roughnessMap: roughTex,
+        normalMap: normalTex ?? undefined,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughness: nightRain ? 0.42 : 0.92,
+        metalness: nightRain ? 0.40 : 0.14,
+        clearcoat: nightRain ? 0.98 : 0.92,
+        clearcoatRoughness: nightRain ? 0.04 : 0.06,
+        envMapIntensity: nightRain ? 1.15 : 1.65,
+      });
+      const puddleMask = smoothstep(float(0.52), float(0.12), materialRoughness);
+      const fresnel = clamp(
+        pow(float(1.0).sub(abs(dot(normalView, positionViewDirection))), 2.6),
+        0.18,
+        0.92,
+      );
+      ultraMat.colorNode = materialColor
+        .mul(float(1.0).sub(puddleMask.mul(0.28)))
+        .add((nightRain ? vec3(0.22, 0.42, 0.68) : vec3(0.52, 0.34, 0.22)).mul(puddleMask).mul(fresnel).mul(0.38));
+    } else {
+      stdMat = new THREE.MeshPhysicalNodeMaterial({
+        color: nightRain ? 0x162235 : 0x242f3e,
+        roughness: nightRain ? 0.2 : 0.28,
+        metalness: nightRain ? 0.36 : 0.24,
+        clearcoat: 0.9,
+      });
+      ultraMat = stdMat;
+    }
+
+    if (pendingFloorTex && !nightRain) {
+      for (const mat of [stdMat, ultraMat]) {
+        mat.map = pendingFloorTex.map;
+        mat.roughnessMap = pendingFloorTex.roughnessMap;
+        mat.normalMap = pendingFloorTex.normalMap;
+        mat.normalScale.set(0.45, 0.45);
+        mat.color.setHex(0x9c958b);
+        mat.needsUpdate = true;
+      }
+    }
+
+    this.floorStandardMat = stdMat;
+    this.floorUltraMat = ultraMat;
+    this.ownedResources.push(stdMat);
+    if (ultraMat !== stdMat) this.ownedResources.push(ultraMat);
   }
 
   setQuality(quality: GraphicsQuality): void {
@@ -400,7 +498,13 @@ export class ArenaBuilder {
       this.rainSplashMesh.count = quality === 'low' ? SPLASH_COUNT_LOW : SPLASH_COUNT_HIGH;
     }
     for (const pl of this.shipPointLights) {
-      pl.visible = quality !== 'low';
+      if (quality === 'low') {
+        pl.parent?.remove(pl);
+        pl.visible = false;
+      } else {
+        if (!pl.parent) this.arenaGeometryGroup.add(pl);
+        pl.visible = true;
+      }
     }
     const beamOpacity = quality === 'low' ? 0.08 : quality === 'ultra' ? 0.15 : 0.14;
     for (const bm of this.volumetricBeams) {
@@ -444,18 +548,23 @@ export class ArenaBuilder {
    */
   applyAssets(assets: AssetLibrary): void {
     const floorTex = assets.getPbrTexture('concreteFloor');
-    if (floorTex && !this.isNightRain && this.floorStandardMat && this.floorUltraMat) {
+    if (floorTex && !this.isNightRain) {
       const tile = 9.0;
       for (const tex of [floorTex.map, floorTex.roughnessMap, floorTex.normalMap]) {
         tex.repeat.set(tile, tile);
       }
-      for (const mat of [this.floorStandardMat, this.floorUltraMat]) {
-        mat.map = floorTex.map;
-        mat.roughnessMap = floorTex.roughnessMap;
-        mat.normalMap = floorTex.normalMap;
-        mat.normalScale.set(0.45, 0.45);
-        mat.color.setHex(0x9c958b);
-        mat.needsUpdate = true;
+      if (this.floorConfig) {
+        this.floorConfig.pendingFloorTex = floorTex;
+      }
+      if (this.floorStandardMat && this.floorUltraMat) {
+        for (const mat of [this.floorStandardMat, this.floorUltraMat]) {
+          mat.map = floorTex.map;
+          mat.roughnessMap = floorTex.roughnessMap;
+          mat.normalMap = floorTex.normalMap;
+          mat.normalScale.set(0.45, 0.45);
+          mat.color.setHex(0x9c958b);
+          mat.needsUpdate = true;
+        }
       }
     }
 
@@ -537,6 +646,7 @@ export class ArenaBuilder {
     this.floorLowMat = null;
     this.floorStandardMat = null;
     this.floorUltraMat = null;
+    this.floorConfig = null;
     this.sunLight = null;
     this.stormHemiLight = null;
     this.stormSkyMesh = null;
@@ -546,9 +656,11 @@ export class ArenaBuilder {
     this.rainShelterBoxes = [];
     this.groundObstacleFootprints = [];
     this.volumetricBeams = [];
+    this.volumetricBeamCount = 0;
     this.shipPointLights = [];
     this.warmLamps = [];
     this.beacons = [];
+    this.beaconPhaseGroups = [];
     this.oceanMesh = null;
     this.oceanBaseXZ = null;
     this.pendingThunder = null;
@@ -577,7 +689,7 @@ export class ArenaBuilder {
 
   getStormLightCounts(): { beams: number; lamps: number; beacons: number; pointLights: number } {
     return {
-      beams: this.volumetricBeams.length,
+      beams: this.volumetricBeamCount,
       lamps: this.warmLamps.length,
       beacons: this.beacons.length,
       pointLights: this.shipPointLights.length,
@@ -720,13 +832,16 @@ export class ArenaBuilder {
     }
 
     if (this.beacons.length > 0) {
+      for (const grp of this.beaconPhaseGroups) {
+        const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(time * 2.8 + grp.phase));
+        grp.mat.emissiveIntensity = 1.2 + pulse * 2.8;
+        grp.spriteMat.opacity = 0.35 + pulse * 0.52;
+      }
       for (const b of this.beacons) {
         const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(time * 2.8 + b.phase));
-        b.mat.emissiveIntensity = 1.2 + pulse * 2.8;
         if (b.sprite) {
           const s = 0.9 + pulse * 0.9;
           b.sprite.scale.set(s, s, 1);
-          (b.sprite.material as THREE.SpriteMaterial).opacity = 0.35 + pulse * 0.52;
         }
       }
     }
@@ -742,6 +857,10 @@ export class ArenaBuilder {
         for (let i = 0; i < vertCount; i++) {
           const bx = this.oceanBaseXZ[i * 2];
           const by = this.oceanBaseXZ[i * 2 + 1];
+          if (Math.abs(bx) < 24 && Math.abs(by) < 38) {
+            arr[i * 3 + 2] = -1.6;
+            continue;
+          }
           const h =
             Math.sin(bx * 0.08 + time * 1.65) * 0.58 +
             Math.cos(by * 0.065 - time * 1.3) * 0.48 +
@@ -948,7 +1067,19 @@ export class ArenaBuilder {
     const beamOpacity = this.currentQuality === 'low' ? 0.08 : this.currentQuality === 'ultra' ? 0.15 : 0.14;
     this.ownedResources.push(beamGeom, floodHousingGeom, floodHousingMat);
 
-    // 4 overhead gantry floodlights + 2 stern bridge deck floodlights with volumetric rain cones
+    // 4 overhead gantry floodlights + 2 stern bridge deck floodlights sharing 1 beam material
+    const sharedBeamMat = new THREE.MeshBasicMaterial({
+      map: beamTex,
+      color: 0xd0e8ff,
+      transparent: true,
+      opacity: beamOpacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.ownedResources.push(sharedBeamMat);
+    this.volumetricBeams = [sharedBeamMat];
+
     const floodSpecs: Array<{ x: number; y: number; z: number; rx: number; lenScale: number }> = [
       { x: -11.0, y: 12.6, z: 0, rx: 0, lenScale: 1.0 },
       { x: -3.5, y: 12.6, z: 0, rx: 0, lenScale: 0.78 },
@@ -957,25 +1088,14 @@ export class ArenaBuilder {
       { x: -8.5, y: 11.2, z: -24.8, rx: 0.28, lenScale: 0.94 },
       { x: 8.5, y: 11.2, z: -24.8, rx: 0.28, lenScale: 0.94 },
     ];
+    this.volumetricBeamCount = floodSpecs.length;
     for (const f of floodSpecs) {
       const housing = new THREE.Mesh(floodHousingGeom, floodHousingMat);
       housing.position.set(f.x, f.y, f.z);
       housing.rotation.x = f.rx;
       this.arenaGeometryGroup.add(housing);
 
-      const bm = new THREE.MeshBasicMaterial({
-        map: beamTex,
-        color: 0xd0e8ff,
-        transparent: true,
-        opacity: beamOpacity,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      this.ownedResources.push(bm);
-      this.volumetricBeams.push(bm);
-
-      const cone = new THREE.Mesh(beamGeom, bm);
+      const cone = new THREE.Mesh(beamGeom, sharedBeamMat);
       cone.name = 'ship_floodlight_beam';
       cone.position.set(f.x, f.y - 6.2 * f.lenScale, f.z + Math.sin(f.rx) * 6.0 * f.lenScale);
       cone.scale.set(1, f.lenScale, 1);
@@ -983,15 +1103,19 @@ export class ArenaBuilder {
       this.arenaGeometryGroup.add(cone);
     }
 
-    // Cool-white deck PointLights (disabled on mobile low quality for locked 60 FPS)
+    // Cool-white deck PointLights (detached on mobile low quality to cut shader light loops)
     const deckPlA = new THREE.PointLight(0xd9ecff, 16, 26, 1.4);
     deckPlA.position.set(-6, 9.2, 0);
     const deckPlB = new THREE.PointLight(0xd9ecff, 16, 26, 1.4);
     deckPlB.position.set(6, 9.2, 0);
     for (const pl of [deckPlA, deckPlB]) {
-      pl.visible = this.currentQuality !== 'low';
       this.shipPointLights.push(pl);
-      this.arenaGeometryGroup.add(pl);
+      if (this.currentQuality !== 'low') {
+        pl.visible = true;
+        this.arenaGeometryGroup.add(pl);
+      } else {
+        pl.visible = false;
+      }
     }
 
     // Warm practical doorway & covered corridor lamps
@@ -1039,14 +1163,37 @@ export class ArenaBuilder {
     const warmPlStern = new THREE.PointLight(0xffae52, 11, 14, 1.5);
     warmPlStern.position.set(0, 3.2, -19.5);
     for (const pl of [warmPlCorridor, warmPlStern]) {
-      pl.visible = this.currentQuality !== 'low';
       this.shipPointLights.push(pl);
-      this.arenaGeometryGroup.add(pl);
+      if (this.currentQuality !== 'low') {
+        pl.visible = true;
+        this.arenaGeometryGroup.add(pl);
+      } else {
+        pl.visible = false;
+      }
     }
 
-    // Pulsing red marine warning beacons
+    // Pulsing red marine warning beacons (2 shared alternating-phase material pairs across all 8 beacons)
     const beaconGeom = new THREE.SphereGeometry(0.24, 12, 10);
     this.ownedResources.push(beaconGeom);
+    this.beaconPhaseGroups = [0, Math.PI].map((phase) => {
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xff4040,
+        emissive: 0xff2424,
+        emissiveIntensity: 3.4,
+        roughness: 0.2,
+      });
+      const spriteMat = new THREE.SpriteMaterial({
+        map: redGlowTex,
+        color: 0xff3b30,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      this.ownedResources.push(mat, spriteMat);
+      return { mat, spriteMat, phase };
+    });
+
     const beaconCoords: Array<[number, number, number]> = [
       [0, 23.9, -27.6],
       [-23.6, 14.3, 0],
@@ -1058,31 +1205,17 @@ export class ArenaBuilder {
       [22.2, 3.25, 21.8],
     ];
     beaconCoords.forEach(([bx, by, bz], idx) => {
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0xff4040,
-        emissive: 0xff2424,
-        emissiveIntensity: 3.4,
-        roughness: 0.2,
-      });
-      const mesh = new THREE.Mesh(beaconGeom, mat);
+      const grp = this.beaconPhaseGroups[idx % this.beaconPhaseGroups.length];
+      const mesh = new THREE.Mesh(beaconGeom, grp.mat);
       mesh.position.set(bx, by, bz);
       this.arenaGeometryGroup.add(mesh);
 
-      const sMat = new THREE.SpriteMaterial({
-        map: redGlowTex,
-        color: 0xff3b30,
-        transparent: true,
-        opacity: 0.78,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const sprite = new THREE.Sprite(sMat);
+      const sprite = new THREE.Sprite(grp.spriteMat);
       sprite.position.set(bx, by, bz);
       sprite.scale.set(1.4, 1.4, 1);
       this.arenaGeometryGroup.add(sprite);
 
-      this.ownedResources.push(mat, sMat);
-      this.beacons.push({ mesh, mat, sprite, phase: idx * 0.9 });
+      this.beacons.push({ mesh, mat: grp.mat, sprite, phase: grp.phase });
     });
   }
 
@@ -1118,12 +1251,16 @@ export class ArenaBuilder {
       this.arenaGeometryGroup.add(halo);
     }
 
-    // Soft warm indoor light (automatically disabled on low mobile quality for locked 60 FPS).
+    // Soft warm indoor light (detached on low mobile quality for locked 60 FPS).
     const indoorLight = new THREE.PointLight(0xffcb80, 7, 13, 1.5);
     indoorLight.position.set(0, 2.55, 0);
-    indoorLight.visible = this.currentQuality !== 'low';
     this.shipPointLights.push(indoorLight);
-    this.arenaGeometryGroup.add(indoorLight);
+    if (this.currentQuality !== 'low') {
+      indoorLight.visible = true;
+      this.arenaGeometryGroup.add(indoorLight);
+    } else {
+      indoorLight.visible = false;
+    }
   }
 
   hideDestructibleBrick(brickId: number): void {
@@ -1280,8 +1417,6 @@ export class ArenaBuilder {
 
   private addBaseplateFloor(halfSize: number, nightRain = false, isCargoShip = false): void {
     const size = halfSize * 2 + 2;
-    let stdMat: THREE.MeshPhysicalNodeMaterial;
-    let ultraMat: THREE.MeshPhysicalNodeMaterial;
 
     if (typeof document !== 'undefined') {
       const isCompact =
@@ -1423,50 +1558,8 @@ export class ArenaBuilder {
       });
       this.floorLowMat = lowMat;
       this.ownedResources.push(lowMat);
-
-      stdMat = new THREE.MeshPhysicalNodeMaterial({
-        map: colorTex,
-        roughnessMap: roughTex,
-        normalMap: normalTex ?? undefined,
-        normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: nightRain ? 0.50 : 0.94,
-        metalness: nightRain ? 0.36 : 0.12,
-        clearcoat: nightRain ? 0.92 : 0.38,
-        clearcoatRoughness: nightRain ? 0.08 : 0.24,
-        envMapIntensity: nightRain ? 0.85 : 1.15,
-      });
-
-      // Ultra floor uses zero-extra-pass TSL HDRI Fresnel wet-puddle shading
-      // via `colorNode` (NOT `emissiveNode`!) so MRT selective bloom stays clean
-      // and we avoid a full-scene planar reflector double-render every frame.
-      ultraMat = new THREE.MeshPhysicalNodeMaterial({
-        map: colorTex,
-        roughnessMap: roughTex,
-        normalMap: normalTex ?? undefined,
-        normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: nightRain ? 0.42 : 0.92,
-        metalness: nightRain ? 0.40 : 0.14,
-        clearcoat: nightRain ? 0.98 : 0.92,
-        clearcoatRoughness: nightRain ? 0.04 : 0.06,
-        envMapIntensity: nightRain ? 1.15 : 1.65,
-      });
-      const puddleMask = smoothstep(float(0.52), float(0.12), materialRoughness);
-      const fresnel = clamp(
-        pow(float(1.0).sub(abs(dot(normalView, positionViewDirection))), 2.6),
-        0.18,
-        0.92,
-      );
-      ultraMat.colorNode = materialColor
-        .mul(float(1.0).sub(puddleMask.mul(0.28)))
-        .add((nightRain ? vec3(0.22, 0.42, 0.68) : vec3(0.52, 0.34, 0.22)).mul(puddleMask).mul(fresnel).mul(0.38));
+      this.floorConfig = { nightRain, colorTex, roughTex, normalTex };
     } else {
-      stdMat = new THREE.MeshPhysicalNodeMaterial({
-        color: nightRain ? 0x162235 : 0x242f3e,
-        roughness: nightRain ? 0.2 : 0.28,
-        metalness: nightRain ? 0.36 : 0.24,
-        clearcoat: 0.9,
-      });
-      ultraMat = stdMat;
       const lowMat = new THREE.MeshStandardMaterial({
         color: nightRain ? 0x162235 : 0x242f3e,
         roughness: nightRain ? 0.52 : 0.85,
@@ -1474,14 +1567,17 @@ export class ArenaBuilder {
       });
       this.floorLowMat = lowMat;
       this.ownedResources.push(lowMat);
+      this.floorConfig = { nightRain };
     }
 
-    this.floorStandardMat = stdMat;
-    this.floorUltraMat = ultraMat;
-    this.ownedResources.push(stdMat);
-    if (ultraMat !== stdMat) this.ownedResources.push(ultraMat);
+    if (this.currentQuality !== 'low') {
+      this.ensureHighFloorMaterials();
+    }
 
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), stdMat);
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(size, size),
+      this.floorLowMat!,
+    );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.floorMesh = floor;
