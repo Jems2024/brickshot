@@ -324,6 +324,7 @@ export class BlockCharacterMesh {
   private meshyPostureSavedQuats = new Map<string, THREE.Quaternion>();
   private meshyRightHand: THREE.Object3D | null = null;
   private meshyLeftHand: THREE.Object3D | null = null;
+  private meshyPalmLocalY = 5.5;
   private tmpInvRoot = new THREE.Matrix4();
   private tmpPalmR = new THREE.Vector3();
   private tmpPalmL = new THREE.Vector3();
@@ -448,6 +449,13 @@ export class BlockCharacterMesh {
       }
     });
 
+    if (this.meshyRightHand) {
+      this.meshyRightHand.updateWorldMatrix(true, false);
+      const handScale = new THREE.Vector3().setFromMatrixScale(this.meshyRightHand.matrixWorld).y;
+      const safeScale = Number.isFinite(handScale) && handScale > 1e-4 ? handScale : 1;
+      this.meshyPalmLocalY = THREE.MathUtils.clamp(0.10 / safeScale, 0.04, 8.0);
+    }
+
     this.mixer = new THREE.AnimationMixer(charRoot);
     for (const clip of meshy.animations) {
       this.clips.set(clip.name, clip);
@@ -560,7 +568,7 @@ export class BlockCharacterMesh {
       // Keep the authentic Mixamo right shooting arm untouched; pull only left support arm to cup live palmR.
       rHand.updateWorldMatrix(true, false);
       this.tmpInvRoot.copy(this.root.matrixWorld).invert();
-      this.tmpPalmR.set(0, 5.5, 0).applyMatrix4(rHand.matrixWorld).applyMatrix4(this.tmpInvRoot);
+      this.tmpPalmR.set(0, this.meshyPalmLocalY, 0).applyMatrix4(rHand.matrixWorld).applyMatrix4(this.tmpInvRoot);
       this.ikTargetWorld.set(this.tmpPalmR.x - 0.036, this.tmpPalmR.y - 0.014, this.tmpPalmR.z - 0.008);
       this.root.localToWorld(this.ikTargetWorld);
       this.ikPoleWorld.set(-0.28, this.ikChestLocal.y - 0.28, this.ikChestLocal.z - 0.04);
@@ -599,7 +607,7 @@ export class BlockCharacterMesh {
     this.tmpInvRoot.copy(this.root.matrixWorld).invert();
 
     this.tmpPalmR
-      .set(0, 5.5, 0)
+      .set(0, this.meshyPalmLocalY, 0)
       .applyMatrix4(this.meshyRightHand.matrixWorld)
       .applyMatrix4(this.tmpInvRoot);
 
@@ -620,7 +628,7 @@ export class BlockCharacterMesh {
     if (this.meshyLeftHand) {
       this.meshyLeftHand.updateWorldMatrix(true, false);
       this.tmpPalmL
-        .set(0, 5.5, 0)
+        .set(0, this.meshyPalmLocalY, 0)
         .applyMatrix4(this.meshyLeftHand.matrixWorld)
         .applyMatrix4(this.tmpInvRoot);
 
@@ -1257,8 +1265,8 @@ export class BlockCharacterMesh {
       this.meshyRightHand.updateWorldMatrix(true, false);
       this.meshyLeftHand.updateWorldMatrix(true, false);
       this.tmpInvRoot.copy(this.root.matrixWorld).invert();
-      this.tmpPalmR.set(0, 5.5, 0).applyMatrix4(this.meshyRightHand.matrixWorld).applyMatrix4(this.tmpInvRoot);
-      this.tmpPalmL.set(0, 5.5, 0).applyMatrix4(this.meshyLeftHand.matrixWorld).applyMatrix4(this.tmpInvRoot);
+      this.tmpPalmR.set(0, this.meshyPalmLocalY, 0).applyMatrix4(this.meshyRightHand.matrixWorld).applyMatrix4(this.tmpInvRoot);
+      this.tmpPalmL.set(0, this.meshyPalmLocalY, 0).applyMatrix4(this.meshyLeftHand.matrixWorld).applyMatrix4(this.tmpInvRoot);
       const dx = this.tmpPalmL.x - this.tmpPalmR.x;
       const dz = this.tmpPalmL.z - this.tmpPalmR.z;
       if (dx * dx + dz * dz > 1e-4) {

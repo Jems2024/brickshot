@@ -382,7 +382,7 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
       expect(gltf.meshes?.length).toBe(1);
       expect(gltf.skins?.length).toBe(1);
       expect(gltf.skins?.[0]?.joints?.length).toBe(34);
-      expect(gltf.images?.length).toBe(1);
+      expect(gltf.images?.length).toBe(3);
       const animNames = (gltf.animations ?? []).map((a) => a.name);
       for (const name of expectedClips) {
         expect(animNames, `${file} missing clip ${name}`).toContain(name);
