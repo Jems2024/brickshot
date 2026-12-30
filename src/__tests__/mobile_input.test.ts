@@ -465,6 +465,11 @@ describe('Mobile Touch Input Controls & Auto-Fire', () => {
 
     const css = fs.readFileSync(path.join(root, 'src/ui/styles.css'), 'utf8');
     const forcedAppRule = css.match(/html\.force-landscape\s+#app\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(forcedAppRule).not.toContain('inset:');
+    expect(forcedAppRule).toContain('top: 0;');
+    expect(forcedAppRule).toContain('left: 0;');
+    expect(forcedAppRule).toContain('transform-origin: 0 0;');
+    expect(forcedAppRule).toContain('translate3d(var(--vp-h, 100vw), 0, 0) rotate(90deg)');
     expect(forcedAppRule).toContain('rotate(90deg)');
     expect(forcedAppRule).toContain('var(--vp-w');
     expect(forcedAppRule).toContain('var(--vp-h');
