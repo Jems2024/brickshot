@@ -319,6 +319,8 @@ export class AssetLibrary {
   private meshyCharacters = new Map<TeamId, LoadedCharacterAsset>();
   private ownedResources: { dispose: () => void }[] = [];
   private loaded = false;
+  private charactersLoaded = false;
+  private envLoaded = false;
 
   isLoaded(): boolean {
     return this.loaded;
@@ -443,12 +445,11 @@ export class AssetLibrary {
   }
 
   /**
-   * Loads actively rendered assets in parallel. Always loads the rigged Meshy+Mixamo
-   * red & blue soldiers on both desktop and mobile; mobile skips heavy 1K HDRI/PBR
-   * environment maps & building props to keep startup fast and 60 FPS stable.
+   * Loads only the rigged Meshy+Mixamo red & blue soldiers (idempotent).
    */
-  async loadAll(opts?: { mobile?: boolean }): Promise<void> {
-    if (this.loaded || typeof window === 'undefined') return;
+  async loadCharacters(): Promise<void> {
+    if (this.charactersLoaded || typeof window === 'undefined') return;
+    this.charactersLoaded = true;
 
     const gltfLoader = new GLTFLoader();
     const loadGltf = (url: string): Promise<GLTF> =>
@@ -456,36 +457,41 @@ export class AssetLibrary {
         gltfLoader.load(url, resolve, undefined, reject);
       });
 
-    const tasks: Promise<void>[] = [];
-
-    // 0. Rigged Meshy + Mixamo tactical soldiers (red & blue, loaded on both PC & mobile)
     const meshyEntries: Array<[TeamId, string]> = [
       ['red', ASSET_PATHS.characters.meshyRed],
       ['blue', ASSET_PATHS.characters.meshyBlue],
     ];
-    for (const [team, url] of meshyEntries) {
-      tasks.push(
-        loadGltf(url)
-          .then((gltf) => {
-            this.meshyCharacters.set(team, {
-              scene: gltf.scene,
-              animations: gltf.animations,
-            });
-          })
-          .catch(() => {
-            // Keep modular brick soldier fallback if GLB fails to load.
-          }),
-      );
-    }
+    const tasks = meshyEntries.map(([team, url]) =>
+      loadGltf(url)
+        .then((gltf) => {
+          this.meshyCharacters.set(team, {
+            scene: gltf.scene,
+            animations: gltf.animations,
+          });
+        })
+        .catch(() => {
+          // Keep modular brick soldier fallback if GLB fails to load.
+        }),
+    );
 
-    if (opts?.mobile) {
-      await Promise.allSettled(tasks);
-      this.loaded = true;
-      return;
-    }
+    await Promise.allSettled(tasks);
+  }
 
+  /**
+   * Loads desktop CC0 HDRI, 1K PBR textures, and arena props (idempotent).
+   */
+  async loadEnvironmentAndProps(): Promise<void> {
+    if (this.envLoaded || typeof window === 'undefined') return;
+    this.envLoaded = true;
+
+    const gltfLoader = new GLTFLoader();
     const hdrLoader = new HDRLoader();
     const texLoader = new THREE.TextureLoader();
+
+    const loadGltf = (url: string): Promise<GLTF> =>
+      new Promise((resolve, reject) => {
+        gltfLoader.load(url, resolve, undefined, reject);
+      });
 
     const loadTex = (url: string, isColor: boolean): Promise<THREE.Texture> =>
       new Promise((resolve, reject) => {
@@ -503,6 +509,8 @@ export class AssetLibrary {
           reject,
         );
       });
+
+    const tasks: Promise<void>[] = [];
 
     // 1. Poly Haven Golden Hour HDRI
     tasks.push(
@@ -554,6 +562,19 @@ export class AssetLibrary {
     }
 
     await Promise.allSettled(tasks);
+  }
+
+  /**
+   * Loads actively rendered assets in parallel. Always loads the rigged Meshy+Mixamo
+   * red & blue soldiers on both desktop and mobile; mobile skips heavy 1K HDRI/PBR
+   * environment maps & building props to keep startup fast and 60 FPS stable.
+   */
+  async loadAll(opts?: { mobile?: boolean }): Promise<void> {
+    if (this.loaded || typeof window === 'undefined') return;
+    await this.loadCharacters();
+    if (!opts?.mobile) {
+      await this.loadEnvironmentAndProps();
+    }
     this.loaded = true;
   }
 
@@ -571,5 +592,7 @@ export class AssetLibrary {
     this.ualCharacter = null;
     this.envTex = null;
     this.loaded = false;
+    this.charactersLoaded = false;
+    this.envLoaded = false;
   }
 }

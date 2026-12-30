@@ -11,6 +11,7 @@ import { ProceduralAudio } from '../audio/ProceduralAudio.ts';
 import { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
+import { AdaptivePerformanceGovernor } from '../core/AdaptivePerformance.ts';
 import { CameraShake } from '../core/CameraShake.ts';
 import { EventBus } from '../core/EventBus.ts';
 import { InputManager } from '../core/InputManager.ts';
@@ -98,6 +99,10 @@ export class GameEngine {
   private canvas: HTMLCanvasElement;
   private renderer!: THREE.WebGPURenderer;
   private postFx: PostFXPipeline | null = null;
+  private perfGovernor = new AdaptivePerformanceGovernor();
+  private desktopEnvLoaded = false;
+  private lastLowFxDom = false;
+  private lastAppliedDpr = 1;
   private vmKeyLight: THREE.DirectionalLight | null = null;
   private currentQuality: GraphicsQuality = 'low';
   private backend: 'WebGPU' | 'WebGL 2' = 'WebGPU';
@@ -485,6 +490,9 @@ export class GameEngine {
     }
 
     // Show interactive menu and start render loop IMMEDIATELY (zero startup stall on phones!).
+    this.arenaBuilder.setBackdropOnly(true);
+    this.debris.group.visible = false;
+    this.vfx.root.visible = false;
     this.entities.botRoot.visible = false;
     this.remotes.root.visible = false;
     this.menuStage.setVisible(true);
@@ -530,12 +538,26 @@ export class GameEngine {
     void this.loadBackgroundAssets();
   }
 
+  private async yieldFrame(): Promise<void> {
+    if (typeof requestAnimationFrame === 'function') {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }
+  }
+
   private async loadBackgroundAssets(): Promise<void> {
-    await this.assets.loadAll({ mobile: this.isMobileRenderer });
+    await this.assets.loadCharacters();
+    await this.yieldFrame();
+    await this.menuStage.applyAssetsProgressive(this.assets);
     this.entities.setAssetLibrary(this.assets);
     this.remotes.setAssetLibrary(this.assets);
-    this.menuStage.applyAssets(this.assets);
-    if (this.isMobileRenderer) return;
+    void this.loadDesktopEnvironmentIfNeeded();
+  }
+
+  private async loadDesktopEnvironmentIfNeeded(): Promise<void> {
+    if (this.isMobileRenderer || this.currentQuality === 'low' || this.desktopEnvLoaded) return;
+    this.desktopEnvLoaded = true;
+    await this.assets.loadEnvironmentAndProps();
+    await this.yieldFrame();
 
     const hdri = this.assets.getEnvironmentTexture();
     if (hdri) {
@@ -549,15 +571,28 @@ export class GameEngine {
       concreteWall: this.assets.getPbrTexture('concreteWall'),
       brushedMetal: this.assets.getPbrTexture('brushedMetal'),
     });
+    await this.yieldFrame();
     this.arenaBuilder.applyAssets(this.assets);
     this.weapons.applyGlbAssets(this.assets);
   }
 
+  private syncPerfLowFxClass(disableBlur: boolean): void {
+    this.lastLowFxDom = disableBlur;
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('perf-low-fx', disableBlur);
+    }
+  }
+
   private applyGraphicsQuality(quality: GraphicsQuality): void {
     this.currentQuality = quality;
+    const baseDpr = getTargetPixelRatio(this.isMobileRenderer, quality);
+    this.perfGovernor.configure(this.isMobileRenderer, quality, baseDpr);
+    this.lastAppliedDpr = baseDpr;
+    this.palette.setLowQualityMode(quality === 'low');
+    this.syncPerfLowFxClass(this.perfGovernor.shouldDisableBackdropBlur());
     if (this.renderer) {
       this.renderer.shadowMap.enabled = quality !== 'low';
-      this.renderer.setPixelRatio(getTargetPixelRatio(this.isMobileRenderer, quality));
+      this.renderer.setPixelRatio(baseDpr);
       this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     }
     if (this.vmKeyLight) {
@@ -565,7 +600,11 @@ export class GameEngine {
     }
     this.arenaBuilder.setQuality(quality);
     this.postFx?.setQuality(quality);
+    this.postFx?.setAdaptiveAoReduced(false);
     this.vfx.setQuality(quality);
+    if (!this.isMobileRenderer && quality !== 'low' && !this.desktopEnvLoaded) {
+      void this.loadDesktopEnvironmentIfNeeded();
+    }
   }
 
   private setupSceneGraph(): void {
@@ -610,11 +649,17 @@ export class GameEngine {
     this.mapPreviewId = mapId;
     if (mapId !== null) {
       this.menuStage.root.visible = false;
+      this.arenaBuilder.setBackdropOnly(false);
+      this.debris.group.visible = false;
+      this.vfx.root.visible = false;
       this.buildWorld(mapId);
     } else if (this.phase === 'menu') {
       if (this.arenaBlueprint.id !== 'neonBlocks') {
         this.buildWorld('neonBlocks');
       }
+      this.arenaBuilder.setBackdropOnly(true);
+      this.debris.group.visible = false;
+      this.vfx.root.visible = false;
       this.menuStage.setVisible(true);
       this.menuStage.snapCamera(this.camera);
     }
@@ -857,6 +902,9 @@ export class GameEngine {
         this.entities.botRoot.visible = false;
         this.remotes.clear();
         this.remotes.root.visible = true;
+        this.arenaBuilder.setBackdropOnly(false);
+        this.debris.group.visible = true;
+        this.vfx.root.visible = true;
         this.menuStage.setVisible(false);
         this.camera.fov = this.baseFov;
         this.camera.updateProjectionMatrix();
@@ -1108,6 +1156,9 @@ export class GameEngine {
     this.remotes.clear();
     this.remotes.root.visible = false;
     this.entities.botRoot.visible = true;
+    this.arenaBuilder.setBackdropOnly(false);
+    this.debris.group.visible = true;
+    this.vfx.root.visible = true;
     this.menuStage.setVisible(false);
     this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
@@ -1202,6 +1253,9 @@ export class GameEngine {
     this.weapons.viewModelRoot.visible = false;
     this.entities.botRoot.visible = false;
     this.remotes.root.visible = false;
+    this.arenaBuilder.setBackdropOnly(true);
+    this.debris.group.visible = false;
+    this.vfx.root.visible = false;
     this.menuStage.setVisible(true);
     this.menuStage.snapCamera(this.camera);
     if (this.isOnline) {
@@ -1267,6 +1321,9 @@ export class GameEngine {
     this.mobileControls?.setVisible(false);
     this.hud.setVisible(false);
     this.weapons.viewModelRoot.visible = false;
+    this.arenaBuilder.setBackdropOnly(false);
+    this.debris.group.visible = true;
+    this.vfx.root.visible = true;
 
     const r = this.isOnline ? this.netRedScore : this.entities.redScore;
     const b = this.isOnline ? this.netBlueScore : this.entities.blueScore;
@@ -1385,7 +1442,9 @@ export class GameEngine {
     this.vmCamera.aspect = w / h;
     this.vmCamera.updateProjectionMatrix();
     if (this.renderer) {
-      this.renderer.setPixelRatio(getTargetPixelRatio(this.isMobileRenderer, this.currentQuality));
+      const targetDpr = this.perfGovernor.getTargetDpr();
+      this.lastAppliedDpr = targetDpr;
+      this.renderer.setPixelRatio(targetDpr);
       this.renderer.setSize(w, h, false);
     }
   };
@@ -1512,7 +1571,6 @@ export class GameEngine {
       } else {
         this.menuStage.update(rawDt, this.camera);
       }
-      this.vfx.update(rawDt, this.camera.position);
     } else if (this.phase === 'ended') {
       this.menuOrbitAngle += rawDt * 0.16;
       // Showcase camera sweeping across the full upgraded arena toward the Golden Hour skyline.
@@ -1531,10 +1589,24 @@ export class GameEngine {
       this.audio.playThunder(thunder.delaySec, thunder.intensity);
     }
 
+    if (this.phase === 'menu' || this.phase === 'playing') {
+      const perf = this.perfGovernor.update(rawDt);
+      if (perf.dprChanged && this.renderer && Math.abs(perf.targetDpr - this.lastAppliedDpr) >= 0.02) {
+        this.lastAppliedDpr = perf.targetDpr;
+        this.renderer.setPixelRatio(perf.targetDpr);
+        this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+      }
+      if (perf.disableBackdropBlur !== this.lastLowFxDom) {
+        this.syncPerfLowFxClass(perf.disableBackdropBlur);
+      }
+      this.postFx?.setAdaptiveAoReduced(perf.reduceUltraAo);
+    }
+
     if (this.renderer) {
       const showVm = this.phase === 'playing' && !this.weapons.isSniperScopeActive();
+      const isMenuRender = this.phase === 'menu' && this.mapPreviewId === null;
       if (this.postFx) {
-        this.postFx.render(showVm);
+        this.postFx.render(showVm, isMenuRender);
       } else {
         this.renderer.clear();
         this.renderer.render(this.scene, this.camera);

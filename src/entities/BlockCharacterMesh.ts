@@ -361,6 +361,7 @@ export class BlockCharacterMesh {
   private smoothedAimPitch = 0;
 
   private mixer: THREE.AnimationMixer | null = null;
+  private clips = new Map<string, THREE.AnimationClip>();
   private actions = new Map<string, THREE.AnimationAction>();
   private currentClipName = '';
   private activeOverlay: { action: THREE.AnimationAction; remaining: number } | null = null;
@@ -449,8 +450,7 @@ export class BlockCharacterMesh {
 
     this.mixer = new THREE.AnimationMixer(charRoot);
     for (const clip of meshy.animations) {
-      const act = this.mixer.clipAction(clip);
-      this.actions.set(clip.name, act);
+      this.clips.set(clip.name, clip);
     }
     this.playLoopClip(1.0, 'idle');
 
@@ -477,7 +477,7 @@ export class BlockCharacterMesh {
     this.saveMeshyBoneQuat(upperName);
     this.saveMeshyBoneQuat(foreName);
 
-    this.root.updateMatrixWorld(true);
+    hand.updateWorldMatrix(true, false);
     upperArm.getWorldPosition(this.ikPosA);
     foreArm.getWorldPosition(this.ikPosB);
     hand.getWorldPosition(this.ikPosC);
@@ -520,7 +520,7 @@ export class BlockCharacterMesh {
     }
 
     // 2. Recompute foreArm -> hand and swing foreArm toward desired hand.
-    this.root.updateMatrixWorld(true);
+    hand.updateWorldMatrix(true, false);
     foreArm.getWorldPosition(this.ikPosB);
     hand.getWorldPosition(this.ikPosC);
     this.tmpVecA.copy(this.ikPosC).sub(this.ikPosB);
@@ -552,12 +552,13 @@ export class BlockCharacterMesh {
     const lHand = this.meshyBones.get('mixamorigLeftHand');
     if (!spine2 || !rArm || !rFore || !rHand || !lArm || !lFore || !lHand) return;
 
-    this.root.updateMatrixWorld(true);
+    spine2.updateWorldMatrix(true, false);
     spine2.getWorldPosition(this.ikChestLocal);
     this.root.worldToLocal(this.ikChestLocal);
 
     if (this.isPistolClipActive()) {
       // Keep the authentic Mixamo right shooting arm untouched; pull only left support arm to cup live palmR.
+      rHand.updateWorldMatrix(true, false);
       this.tmpInvRoot.copy(this.root.matrixWorld).invert();
       this.tmpPalmR.set(0, 5.5, 0).applyMatrix4(rHand.matrixWorld).applyMatrix4(this.tmpInvRoot);
       this.ikTargetWorld.set(this.tmpPalmR.x - 0.036, this.tmpPalmR.y - 0.014, this.tmpPalmR.z - 0.008);
@@ -594,7 +595,7 @@ export class BlockCharacterMesh {
    */
   private alignMeshyWeaponToHands(): void {
     if (!this.isMeshy || !this.meshyRightHand || !this.weaponMount.visible) return;
-    this.root.updateMatrixWorld(true);
+    this.meshyRightHand.updateWorldMatrix(true, false);
     this.tmpInvRoot.copy(this.root.matrixWorld).invert();
 
     this.tmpPalmR
@@ -617,6 +618,7 @@ export class BlockCharacterMesh {
     }
 
     if (this.meshyLeftHand) {
+      this.meshyLeftHand.updateWorldMatrix(true, false);
       this.tmpPalmL
         .set(0, 5.5, 0)
         .applyMatrix4(this.meshyLeftHand.matrixWorld)
@@ -705,8 +707,7 @@ export class BlockCharacterMesh {
 
     this.mixer = new THREE.AnimationMixer(charRoot);
     for (const clip of ual.animations) {
-      const act = this.mixer.clipAction(clip);
-      this.actions.set(clip.name, act);
+      this.clips.set(clip.name, clip);
     }
     this.playLoopClip(1.0, 'Pistol_Idle_Loop', 'Idle_Loop');
 
@@ -1079,10 +1080,25 @@ export class BlockCharacterMesh {
     return this.studCount;
   }
 
+  private getOrCreateAction(name: string): THREE.AnimationAction | null {
+    if (!this.mixer) return null;
+    const existing = this.actions.get(name);
+    if (existing) return existing;
+    const clip = this.clips.get(name);
+    if (!clip) return null;
+    const act = this.mixer.clipAction(clip);
+    this.actions.set(name, act);
+    return act;
+  }
+
+  getBoundActionCount(): number {
+    return this.actions.size;
+  }
+
   private playLoopClip(timeScale = 1.0, ...candidates: string[]): void {
     if (!this.mixer) return;
     for (const name of candidates) {
-      const act = this.actions.get(name);
+      const act = this.getOrCreateAction(name);
       if (!act) continue;
       if (this.currentClipName === name) {
         act.setEffectiveTimeScale(timeScale);
@@ -1115,7 +1131,7 @@ export class BlockCharacterMesh {
 
   private playOneShotClip(name: string, duration = 0.25, timeScale = 1.0): void {
     if (!this.mixer) return;
-    const act = this.actions.get(name);
+    const act = this.getOrCreateAction(name);
     if (!act) return;
     if (this.activeOverlay) {
       this.activeOverlay.action.fadeOut(0.08);
@@ -1155,7 +1171,7 @@ export class BlockCharacterMesh {
   private rotateMeshyBoneInRootSpace(bone: THREE.Object3D, name: string, qRootDelta: THREE.Quaternion): void {
     if (!bone.parent) return;
     this.saveMeshyBoneQuat(name);
-    this.root.updateMatrixWorld(true);
+    bone.parent.updateWorldMatrix(true, false);
     this.root.getWorldQuaternion(this.tmpRootWorldQ);
     bone.parent.getWorldQuaternion(this.tmpParentWorldQ);
     // T = qParent^-1 * qRoot; localPre = T * qRootDelta * T^-1
@@ -1212,7 +1228,7 @@ export class BlockCharacterMesh {
       return;
     }
 
-    this.root.updateMatrixWorld(true);
+    spine2.updateWorldMatrix(true, false);
     this.root.getWorldQuaternion(this.tmpRootWorldQ);
     this.tmpRootWorldQInv.copy(this.tmpRootWorldQ).invert();
 
@@ -1238,7 +1254,8 @@ export class BlockCharacterMesh {
       this.meshyLeftHand &&
       this.weaponMount.visible
     ) {
-      this.root.updateMatrixWorld(true);
+      this.meshyRightHand.updateWorldMatrix(true, false);
+      this.meshyLeftHand.updateWorldMatrix(true, false);
       this.tmpInvRoot.copy(this.root.matrixWorld).invert();
       this.tmpPalmR.set(0, 5.5, 0).applyMatrix4(this.meshyRightHand.matrixWorld).applyMatrix4(this.tmpInvRoot);
       this.tmpPalmL.set(0, 5.5, 0).applyMatrix4(this.meshyLeftHand.matrixWorld).applyMatrix4(this.tmpInvRoot);
@@ -1262,7 +1279,7 @@ export class BlockCharacterMesh {
     }
 
     // 4. Align head & neck gaze toward (0, sin(aimPitch), -cos(aimPitch)) in root space.
-    this.root.updateMatrixWorld(true);
+    head.updateWorldMatrix(true, false);
     this.root.getWorldQuaternion(this.tmpRootWorldQ);
     this.tmpRootWorldQInv.copy(this.tmpRootWorldQ).invert();
     head.getWorldQuaternion(this.tmpBoneWorldQ);
@@ -1277,7 +1294,7 @@ export class BlockCharacterMesh {
     }
 
     // 5. Level residual helmet roll against the horizon.
-    this.root.updateMatrixWorld(true);
+    head.updateWorldMatrix(true, false);
     this.root.getWorldQuaternion(this.tmpRootWorldQ);
     this.tmpRootWorldQInv.copy(this.tmpRootWorldQ).invert();
     head.getWorldQuaternion(this.tmpBoneWorldQ);
@@ -1308,7 +1325,7 @@ export class BlockCharacterMesh {
       const prev = this.actions.get(this.currentClipName);
       if (prev) prev.fadeOut(0.1);
       const deathClip = this.isMeshy ? 'death' : 'Death01';
-      const d = this.actions.get(deathClip);
+      const d = this.getOrCreateAction(deathClip);
       if (d) {
         d.reset().setLoop(THREE.LoopOnce, 1);
         d.clampWhenFinished = true;
@@ -1625,10 +1642,10 @@ export class BlockCharacterMesh {
               this.playLoopClip(1.0, 'slide', 'run', 'idle');
             } else {
               if (!this.wasCrouching && crouching && speed <= 0.55) {
-                const enterClip = pistol && this.actions.has('pistol_stand_to_crouch') ? 'pistol_stand_to_crouch' : 'stand_to_crouch';
+                const enterClip = pistol && this.clips.has('pistol_stand_to_crouch') ? 'pistol_stand_to_crouch' : 'stand_to_crouch';
                 this.playOneShotClip(enterClip, 0.28, 2.4);
               } else if (this.wasCrouching && !crouching) {
-                const exitClip = pistol && this.actions.has('pistol_crouch_to_stand') ? 'pistol_crouch_to_stand' : 'crouch_to_stand';
+                const exitClip = pistol && this.clips.has('pistol_crouch_to_stand') ? 'pistol_crouch_to_stand' : 'crouch_to_stand';
                 this.playOneShotClip(exitClip, 0.28, 2.4);
               }
               if (crouching && speed <= 0.55) {
@@ -1665,7 +1682,7 @@ export class BlockCharacterMesh {
                 }
 
                 const pistolDesired = `pistol_${desiredBase}`;
-                const desiredClip = pistol && this.actions.has(pistolDesired) ? pistolDesired : desiredBase;
+                const desiredClip = pistol && this.clips.has(pistolDesired) ? pistolDesired : desiredBase;
 
                 const cur = this.currentClipName;
                 const isLateralFlicker =
@@ -1822,6 +1839,7 @@ export class BlockCharacterMesh {
     this.mixer?.stopAllAction();
     this.mixer = null;
     this.actions.clear();
+    this.clips.clear();
     this.activeOverlay = null;
     this.flashMaterials.length = 0;
     for (const m of this.ownedMaterials) m.dispose();

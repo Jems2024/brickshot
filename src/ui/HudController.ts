@@ -178,6 +178,7 @@ export class HudController {
   private lastSlotsKey = '';
   private lastBoardKey = '';
   private lastRadarDrawMs = 0;
+  private lastFpsTextMs = 0;
   private radarFovGrad: CanvasGradient | null = null;
   private lastHitmarkerTimer = 0;
   private hitmarkerPeakDuration = 0.17;
@@ -478,35 +479,46 @@ export class HudController {
     this.setVisible(false);
   }
 
+  private setText(el: HTMLElement, text: string): void {
+    if (el.textContent !== text) el.textContent = text;
+  }
+
   update(s: HudState): void {
-    this.els.redScore.textContent = String(s.redScore);
-    this.els.blueScore.textContent = String(s.blueScore);
+    this.setText(this.els.redScore, String(s.redScore));
+    this.setText(this.els.blueScore, String(s.blueScore));
     const secs = Math.max(0, Math.ceil(s.timeRemainingSec));
     const mm = String(Math.floor(secs / 60)).padStart(2, '0');
     const ss = String(secs % 60).padStart(2, '0');
-    this.els.timer.textContent = `${mm}:${ss}`;
+    this.setText(this.els.timer, `${mm}:${ss}`);
     this.els.timer.classList.toggle('urgent', s.matchRule === 'time' && secs <= 15 && secs > 0);
-    this.els.goal.textContent =
+    this.setText(
+      this.els.goal,
       s.matchRule === 'time'
         ? s.mode === 'tdm'
           ? 'TIEMPO · 3 MIN'
           : 'SOLO · 3 MIN'
         : s.mode === 'tdm'
           ? `OBJ ${s.scoreLimit} KILLS`
-          : `SOLO · ${s.scoreLimit} KILLS`;
-    this.els.kd.textContent = `B ${s.playerKills} · M ${s.playerDeaths}`;
-    this.els.fps.textContent = `${Math.round(s.fps)} FPS`;
-    this.els.backend.textContent = s.backend;
+          : `SOLO · ${s.scoreLimit} KILLS`,
+    );
+    this.setText(this.els.kd, `B ${s.playerKills} · M ${s.playerDeaths}`);
+    this.setText(this.els.backend, s.backend);
 
     if (s.isOnline && s.roomCode) {
-      this.els.onlineBadge.style.display = 'inline';
+      if (this.els.onlineBadge.style.display !== 'inline') {
+        this.els.onlineBadge.style.display = 'inline';
+      }
       const pingText = s.pingMs !== null ? `${Math.round(s.pingMs)}ms` : '...';
-      this.els.onlineBadge.textContent = `SALA ${s.roomCode} · ${pingText}`;
-    } else {
+      this.setText(this.els.onlineBadge, `SALA ${s.roomCode} · ${pingText}`);
+    } else if (this.els.onlineBadge.style.display !== 'none') {
       this.els.onlineBadge.style.display = 'none';
     }
 
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastFpsTextMs >= 250 || this.lastFpsTextMs === 0) {
+      this.lastFpsTextMs = nowMs;
+      this.setText(this.els.fps, `${Math.round(s.fps)} FPS`);
+    }
     const dt = this.lastUpdateMs > 0 ? Math.min(0.1, (nowMs - this.lastUpdateMs) / 1000) : 0.016;
     this.lastUpdateMs = nowMs;
 

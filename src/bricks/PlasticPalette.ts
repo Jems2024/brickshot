@@ -139,8 +139,8 @@ export function createCyberSunsetEnvTexture(): THREE.DataTexture {
 
         // Broad golden Mie glow + tight corona + blazing HDR sun disk.
         const mieBroad = Math.pow(sunDot, 5);
-        const mieCorona = Math.pow(sunDot, 48);
-        const sunDisk = Math.pow(sunDot, 600);
+        const mieCorona = sunDot > 0.7 ? Math.pow(sunDot, 48) : 0;
+        const sunDisk = sunDot > 0.92 ? Math.pow(sunDot, 600) : 0;
         r += mieBroad * 0.9 + mieCorona * 1.8 + sunDisk * 6.2;
         g += mieBroad * 0.45 + mieCorona * 1.05 + sunDisk * 4.1;
         b += mieBroad * 0.12 + mieCorona * 0.35 + sunDisk * 1.85;
@@ -297,14 +297,17 @@ function applyMoldedBrickShading(
   mat.aoNode = materialAO.mul(mix(float(1.0), float(cavityFloor), bottomCavity));
 }
 
+let cachedSunsetEnvTex: THREE.DataTexture | null = null;
+
 export class PlasticPalette {
   private cache = new Map<PlasticColorName, THREE.MeshPhysicalNodeMaterial>();
+  private baseClearcoat = new Map<THREE.MeshPhysicalNodeMaterial, number>();
+  private lowQualityMode = false;
   private polymerRoughnessMap: THREE.DataTexture;
   private polymerBumpMap: THREE.DataTexture;
   private metalRoughnessMap: THREE.DataTexture;
   private carbonRoughnessMap: THREE.DataTexture;
   private carbonBumpMap: THREE.DataTexture;
-  private envTex: THREE.DataTexture | null = null;
   private holoTex: THREE.DataTexture | null = null;
 
   constructor() {
@@ -349,10 +352,23 @@ export class PlasticPalette {
   }
 
   getEnvironmentTexture(): THREE.DataTexture {
-    if (!this.envTex) {
-      this.envTex = createCyberSunsetEnvTexture();
+    if (!cachedSunsetEnvTex) {
+      cachedSunsetEnvTex = createCyberSunsetEnvTexture();
     }
-    return this.envTex;
+    return cachedSunsetEnvTex;
+  }
+
+  setLowQualityMode(enabled: boolean): void {
+    if (this.lowQualityMode === enabled) return;
+    this.lowQualityMode = enabled;
+    for (const [name, mat] of this.cache.entries()) {
+      if (name === 'visor' || name === 'adGlass') continue;
+      if (!this.baseClearcoat.has(mat)) {
+        this.baseClearcoat.set(mat, mat.clearcoat ?? 0);
+      }
+      mat.clearcoat = enabled ? 0 : (this.baseClearcoat.get(mat) ?? 0);
+      mat.needsUpdate = true;
+    }
   }
 
   getHoloReticleTexture(): THREE.DataTexture {
@@ -581,6 +597,13 @@ export class PlasticPalette {
       applyMoldedBrickShading(mat, 0.22, 0.46);
     }
 
+    if (name !== 'visor' && name !== 'adGlass') {
+      this.baseClearcoat.set(mat, mat.clearcoat ?? 0);
+      if (this.lowQualityMode) {
+        mat.clearcoat = 0;
+      }
+    }
+
     this.cache.set(name, mat);
     return mat;
   }
@@ -654,12 +677,13 @@ export class PlasticPalette {
   dispose(): void {
     for (const mat of this.cache.values()) mat.dispose();
     this.cache.clear();
+    this.baseClearcoat.clear();
     this.polymerRoughnessMap.dispose();
     this.polymerBumpMap.dispose();
     this.metalRoughnessMap.dispose();
     this.carbonRoughnessMap.dispose();
     this.carbonBumpMap.dispose();
-    this.envTex?.dispose();
+    // Module-cached sunset HDRI is intentionally preserved across palette instances.
     this.holoTex?.dispose();
   }
 }

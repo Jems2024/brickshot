@@ -47,7 +47,7 @@ export async function createRenderer(
     r.setClearColor(0x000000, 0);
     r.shadowMap.enabled = !mobile;
     if (!mobile) {
-      r.shadowMap.type = THREE.PCFSoftShadowMap;
+      r.shadowMap.type = THREE.PCFShadowMap;
     }
   };
 

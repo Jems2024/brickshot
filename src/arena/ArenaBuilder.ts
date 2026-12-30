@@ -64,8 +64,18 @@ export interface PendingThunderEvent {
   intensity: number;
 }
 
+interface BaseplateTextureBundle {
+  colorTex: THREE.CanvasTexture;
+  roughTex: THREE.CanvasTexture;
+  normalTex: THREE.DataTexture | null;
+}
+
+const cachedBaseplateTextures = new Map<string, BaseplateTextureBundle>();
+
 export class ArenaBuilder {
   readonly root = new THREE.Group();
+  private arenaGeometryGroup = new THREE.Group();
+  private backdropOnly = false;
   private destructibleMesh: THREE.InstancedMesh | null = null;
   private floorMesh: THREE.Mesh | null = null;
   private floorLowMat: THREE.MeshStandardMaterial | null = null;
@@ -142,6 +152,8 @@ export class ArenaBuilder {
     this.lightningTimer = 0;
     this.lightningCooldown = 10.5;
     this.root.clear();
+    this.arenaGeometryGroup.clear();
+    this.root.add(this.arenaGeometryGroup);
     this.drones.length = 0;
     world.clear();
 
@@ -213,7 +225,7 @@ export class ArenaBuilder {
       });
 
       mesh.instanceMatrix.needsUpdate = true;
-      this.root.add(mesh);
+      this.arenaGeometryGroup.add(mesh);
 
       if (totalStuds > 0) {
         const studMesh = new THREE.InstancedMesh(studGeom, mat, totalStuds);
@@ -227,7 +239,7 @@ export class ArenaBuilder {
           studMesh.setMatrixAt(idx, this.dummy.matrix);
         });
         studMesh.instanceMatrix.needsUpdate = true;
-        this.root.add(studMesh);
+        this.arenaGeometryGroup.add(studMesh);
       }
     }
 
@@ -248,7 +260,7 @@ export class ArenaBuilder {
         ventMesh.setMatrixAt(idx, this.dummy.matrix);
       });
       ventMesh.instanceMatrix.needsUpdate = true;
-      this.root.add(ventMesh);
+      this.arenaGeometryGroup.add(ventMesh);
     }
 
     // Emissive neon edge strips grouped by color.
@@ -273,7 +285,7 @@ export class ArenaBuilder {
         nMesh.setMatrixAt(idx, this.dummy.matrix);
       });
       nMesh.instanceMatrix.needsUpdate = true;
-      this.root.add(nMesh);
+      this.arenaGeometryGroup.add(nMesh);
     }
 
     // Realistic multi-tier Golden Hour city skyline (skipped on open-ocean cargoShip) + atmosphere.
@@ -282,7 +294,7 @@ export class ArenaBuilder {
       this.citySkyline.build(blueprint.skyscrapers, this.root);
     }
     this.propRoot.name = 'cc0_props_root';
-    this.root.add(this.propRoot);
+    this.arenaGeometryGroup.add(this.propRoot);
     if (!blueprint.isCargoShip) {
       this.addUtilityCables(blueprint.halfSize);
       this.addDrones();
@@ -338,8 +350,19 @@ export class ArenaBuilder {
       dMesh.instanceMatrix.needsUpdate = true;
       if (dMesh.instanceColor) dMesh.instanceColor.needsUpdate = true;
       this.destructibleMesh = dMesh;
-      this.root.add(dMesh);
+      this.arenaGeometryGroup.add(dMesh);
     }
+    this.arenaGeometryGroup.visible = !this.backdropOnly;
+  }
+
+  /** Shows only sky dome, city skyline, and global directional/hemisphere lights during menu showcase. */
+  setBackdropOnly(backdropOnly: boolean): void {
+    this.backdropOnly = backdropOnly;
+    this.arenaGeometryGroup.visible = !backdropOnly;
+  }
+
+  isBackdropOnly(): boolean {
+    return this.backdropOnly;
   }
 
   /** Dynamically switches floor planar reflections, rain visibility, and shadow quality. */
@@ -388,7 +411,7 @@ export class ArenaBuilder {
       const cast = quality !== 'low';
       this.sunLight.castShadow = cast;
       if (cast) {
-        const targetSize = quality === 'ultra' ? 1536 : 1024;
+        const targetSize = quality === 'ultra' ? 1024 : 768;
         if (this.sunLight.shadow.mapSize.width !== targetSize) {
           this.sunLight.shadow.mapSize.set(targetSize, targetSize);
           this.sunLight.shadow.map?.dispose();
@@ -507,6 +530,7 @@ export class ArenaBuilder {
     this.propRoot.clear();
     for (const r of this.ownedResources) r.dispose();
     this.ownedResources.length = 0;
+    this.arenaGeometryGroup.clear();
     this.root.clear();
     this.destructibleMesh = null;
     this.floorMesh = null;
@@ -594,6 +618,7 @@ export class ArenaBuilder {
   update(dt: number, time: number, focusPos?: { x: number; y: number; z: number }): void {
     this.goldenHourSky?.update(time);
     this.citySkyline?.update(time);
+    if (this.backdropOnly) return;
 
     for (const d of this.drones) {
       const angle = time * d.speed + d.phase;
@@ -803,7 +828,7 @@ export class ArenaBuilder {
     inst.instanceMatrix.needsUpdate = true;
     this.ownedResources.push(geom, mat);
     this.rainMesh = inst;
-    this.root.add(inst);
+    this.arenaGeometryGroup.add(inst);
   }
 
   private addRainSplashes(halfSize: number): void {
@@ -858,7 +883,7 @@ export class ArenaBuilder {
     inst.instanceMatrix.needsUpdate = true;
     this.ownedResources.push(geom, mat);
     this.rainSplashMesh = inst;
-    this.root.add(inst);
+    this.arenaGeometryGroup.add(inst);
   }
 
   private createSoftGlowTexture(r: number, g: number, b: number, size = 96): THREE.DataTexture {
@@ -936,7 +961,7 @@ export class ArenaBuilder {
       const housing = new THREE.Mesh(floodHousingGeom, floodHousingMat);
       housing.position.set(f.x, f.y, f.z);
       housing.rotation.x = f.rx;
-      this.root.add(housing);
+      this.arenaGeometryGroup.add(housing);
 
       const bm = new THREE.MeshBasicMaterial({
         map: beamTex,
@@ -955,7 +980,7 @@ export class ArenaBuilder {
       cone.position.set(f.x, f.y - 6.2 * f.lenScale, f.z + Math.sin(f.rx) * 6.0 * f.lenScale);
       cone.scale.set(1, f.lenScale, 1);
       cone.rotation.x = f.rx;
-      this.root.add(cone);
+      this.arenaGeometryGroup.add(cone);
     }
 
     // Cool-white deck PointLights (disabled on mobile low quality for locked 60 FPS)
@@ -966,7 +991,7 @@ export class ArenaBuilder {
     for (const pl of [deckPlA, deckPlB]) {
       pl.visible = this.currentQuality !== 'low';
       this.shipPointLights.push(pl);
-      this.root.add(pl);
+      this.arenaGeometryGroup.add(pl);
     }
 
     // Warm practical doorway & covered corridor lamps
@@ -1000,13 +1025,13 @@ export class ArenaBuilder {
     for (const [lx, ly, lz] of lampCoords) {
       const mesh = new THREE.Mesh(lampGeom, lampMat);
       mesh.position.set(lx, ly, lz);
-      this.root.add(mesh);
+      this.arenaGeometryGroup.add(mesh);
       this.warmLamps.push(mesh);
 
       const sprite = new THREE.Sprite(warmSpriteMat);
       sprite.position.set(lx, ly, lz);
       sprite.scale.set(1.5, 1.5, 1);
-      this.root.add(sprite);
+      this.arenaGeometryGroup.add(sprite);
     }
 
     const warmPlCorridor = new THREE.PointLight(0xffae52, 11, 14, 1.5);
@@ -1016,7 +1041,7 @@ export class ArenaBuilder {
     for (const pl of [warmPlCorridor, warmPlStern]) {
       pl.visible = this.currentQuality !== 'low';
       this.shipPointLights.push(pl);
-      this.root.add(pl);
+      this.arenaGeometryGroup.add(pl);
     }
 
     // Pulsing red marine warning beacons
@@ -1041,7 +1066,7 @@ export class ArenaBuilder {
       });
       const mesh = new THREE.Mesh(beaconGeom, mat);
       mesh.position.set(bx, by, bz);
-      this.root.add(mesh);
+      this.arenaGeometryGroup.add(mesh);
 
       const sMat = new THREE.SpriteMaterial({
         map: redGlowTex,
@@ -1054,7 +1079,7 @@ export class ArenaBuilder {
       const sprite = new THREE.Sprite(sMat);
       sprite.position.set(bx, by, bz);
       sprite.scale.set(1.4, 1.4, 1);
-      this.root.add(sprite);
+      this.arenaGeometryGroup.add(sprite);
 
       this.ownedResources.push(mat, sMat);
       this.beacons.push({ mesh, mat, sprite, phase: idx * 0.9 });
@@ -1084,13 +1109,13 @@ export class ArenaBuilder {
     for (const pz of [6.25, -6.25]) {
       const lamp = new THREE.Mesh(lanternGeom, lanternMat);
       lamp.position.set(0, 2.55, pz);
-      this.root.add(lamp);
+      this.arenaGeometryGroup.add(lamp);
       this.warmLamps.push(lamp);
 
       const halo = new THREE.Sprite(spriteMat);
       halo.position.set(0, 2.55, pz);
       halo.scale.set(1.35, 1.35, 1);
-      this.root.add(halo);
+      this.arenaGeometryGroup.add(halo);
     }
 
     // Soft warm indoor light (automatically disabled on low mobile quality for locked 60 FPS).
@@ -1098,7 +1123,7 @@ export class ArenaBuilder {
     indoorLight.position.set(0, 2.55, 0);
     indoorLight.visible = this.currentQuality !== 'low';
     this.shipPointLights.push(indoorLight);
-    this.root.add(indoorLight);
+    this.arenaGeometryGroup.add(indoorLight);
   }
 
   hideDestructibleBrick(brickId: number): void {
@@ -1139,7 +1164,7 @@ export class ArenaBuilder {
     inst.instanceMatrix.needsUpdate = true;
     this.ownedResources.push(geom, mat);
     this.moteMesh = inst;
-    this.root.add(inst);
+    this.arenaGeometryGroup.add(inst);
   }
 
   private addDrones(): void {
@@ -1198,7 +1223,7 @@ export class ArenaBuilder {
         rotors.push(rotor);
       }
 
-      this.root.add(group);
+      this.arenaGeometryGroup.add(group);
       this.drones.push({
         group,
         rotors,
@@ -1259,122 +1284,135 @@ export class ArenaBuilder {
     let ultraMat: THREE.MeshPhysicalNodeMaterial;
 
     if (typeof document !== 'undefined') {
-      const res = 1024;
-      const colorCanvas = document.createElement('canvas');
-      colorCanvas.width = res;
-      colorCanvas.height = res;
-      const cctx = colorCanvas.getContext('2d');
+      const isCompact =
+        typeof window !== 'undefined' && (window.innerWidth <= 960 || 'ontouchstart' in window);
+      const res = isCompact ? 256 : 512;
+      const cacheKey = `${nightRain ? 'night' : 'day'}:${res}`;
+      let bundle = cachedBaseplateTextures.get(cacheKey);
+      if (!bundle) {
+        const s = res / 1024;
+        const colorCanvas = document.createElement('canvas');
+        colorCanvas.width = res;
+        colorCanvas.height = res;
+        const cctx = colorCanvas.getContext('2d');
 
-      const roughCanvas = document.createElement('canvas');
-      roughCanvas.width = res;
-      roughCanvas.height = res;
-      const rctx = roughCanvas.getContext('2d');
+        const roughCanvas = document.createElement('canvas');
+        roughCanvas.width = res;
+        roughCanvas.height = res;
+        const rctx = roughCanvas.getContext('2d');
 
-      const bumpCanvas = document.createElement('canvas');
-      bumpCanvas.width = res;
-      bumpCanvas.height = res;
-      const bctx = bumpCanvas.getContext('2d');
+        const bumpCanvas = document.createElement('canvas');
+        bumpCanvas.width = res;
+        bumpCanvas.height = res;
+        const bctx = bumpCanvas.getContext('2d');
 
-      if (cctx && rctx && bctx) {
-        cctx.fillStyle = nightRain ? '#1e2b3f' : '#313842';
-        cctx.fillRect(0, 0, res, res);
-        rctx.fillStyle = nightRain ? '#6a6a6a' : '#aaaaaa';
-        rctx.fillRect(0, 0, res, res);
-        bctx.fillStyle = '#808080';
-        bctx.fillRect(0, 0, res, res);
+        if (cctx && rctx && bctx) {
+          cctx.fillStyle = nightRain ? '#1e2b3f' : '#313842';
+          cctx.fillRect(0, 0, res, res);
+          rctx.fillStyle = nightRain ? '#6a6a6a' : '#aaaaaa';
+          rctx.fillRect(0, 0, res, res);
+          bctx.fillStyle = '#808080';
+          bctx.fillRect(0, 0, res, res);
 
-        const cells = 4;
-        const step = res / cells;
+          const cells = 4;
+          const step = res / cells;
 
-        cctx.strokeStyle = nightRain ? '#0e1624' : '#171c23';
-        cctx.lineWidth = 14;
-        bctx.strokeStyle = '#1f1f1f';
-        bctx.lineWidth = 16;
-        rctx.strokeStyle = '#bdbdbd';
-        rctx.lineWidth = 18;
+          cctx.strokeStyle = nightRain ? '#0e1624' : '#171c23';
+          cctx.lineWidth = Math.max(2, 14 * s);
+          bctx.strokeStyle = '#1f1f1f';
+          bctx.lineWidth = Math.max(2, 16 * s);
+          rctx.strokeStyle = '#bdbdbd';
+          rctx.lineWidth = Math.max(2, 18 * s);
 
-        for (let i = 0; i <= cells; i++) {
-          const p = i * step;
-          cctx.beginPath(); cctx.moveTo(p, 0); cctx.lineTo(p, res); cctx.stroke();
-          cctx.beginPath(); cctx.moveTo(0, p); cctx.lineTo(res, p); cctx.stroke();
-          bctx.beginPath(); bctx.moveTo(p, 0); bctx.lineTo(p, res); bctx.stroke();
-          bctx.beginPath(); bctx.moveTo(0, p); bctx.lineTo(res, p); bctx.stroke();
-          rctx.beginPath(); rctx.moveTo(p, 0); rctx.lineTo(p, res); rctx.stroke();
-          rctx.beginPath(); rctx.moveTo(0, p); rctx.lineTo(res, p); rctx.stroke();
-        }
+          for (let i = 0; i <= cells; i++) {
+            const p = i * step;
+            cctx.beginPath(); cctx.moveTo(p, 0); cctx.lineTo(p, res); cctx.stroke();
+            cctx.beginPath(); cctx.moveTo(0, p); cctx.lineTo(res, p); cctx.stroke();
+            bctx.beginPath(); bctx.moveTo(p, 0); bctx.lineTo(p, res); bctx.stroke();
+            bctx.beginPath(); bctx.moveTo(0, p); bctx.lineTo(res, p); bctx.stroke();
+            rctx.beginPath(); rctx.moveTo(p, 0); rctx.lineTo(p, res); rctx.stroke();
+            rctx.beginPath(); rctx.moveTo(0, p); rctx.lineTo(res, p); rctx.stroke();
+          }
 
-        // Raised chamfered baseplate studs.
-        for (let gx = 0; gx < cells; gx++) {
-          for (let gz = 0; gz < cells; gz++) {
-            const cx = (gx + 0.5) * step;
-            const cy = (gz + 0.5) * step;
+          // Raised chamfered baseplate studs.
+          for (let gx = 0; gx < cells; gx++) {
+            for (let gz = 0; gz < cells; gz++) {
+              const cx = (gx + 0.5) * step;
+              const cy = (gz + 0.5) * step;
 
-            cctx.fillStyle = nightRain ? '#2a3b54' : '#3f4854';
+              cctx.fillStyle = nightRain ? '#2a3b54' : '#3f4854';
+              cctx.beginPath();
+              cctx.arc(cx, cy, step * 0.25, 0, Math.PI * 2);
+              cctx.fill();
+              cctx.strokeStyle = 'rgba(0,0,0,0.48)';
+              cctx.lineWidth = Math.max(1.5, 7 * s);
+              cctx.stroke();
+
+              bctx.fillStyle = '#dcdcdc';
+              bctx.beginPath();
+              bctx.arc(cx, cy, step * 0.24, 0, Math.PI * 2);
+              bctx.fill();
+              bctx.strokeStyle = '#505050';
+              bctx.lineWidth = Math.max(1.5, 8 * s);
+              bctx.stroke();
+            }
+          }
+
+          // Mirror-wet rain puddles + subtle concentric ripple rings.
+          const puddles: [number, number, number, number][] = [
+            [230 * s, 320 * s, 240 * s, 148 * s],
+            [760 * s, 260 * s, 216 * s, 132 * s],
+            [520 * s, 770 * s, 296 * s, 172 * s],
+            [184 * s, 824 * s, 164 * s, 108 * s],
+          ];
+          for (const [px, py, rx, ry] of puddles) {
+            const grad = rctx.createRadialGradient(px, py, rx * 0.14, px, py, rx);
+            grad.addColorStop(0.0, '#101010');
+            grad.addColorStop(0.62, '#242424');
+            grad.addColorStop(1.0, 'rgba(170,170,170,0)');
+            rctx.fillStyle = grad;
+            rctx.beginPath();
+            rctx.ellipse(px, py, rx, ry, 0.22, 0, Math.PI * 2);
+            rctx.fill();
+
+            const cgrad = cctx.createRadialGradient(px, py, rx * 0.1, px, py, rx);
+            cgrad.addColorStop(0, 'rgba(16, 18, 22, 0.36)');
+            cgrad.addColorStop(1, 'rgba(16, 18, 22, 0)');
+            cctx.fillStyle = cgrad;
             cctx.beginPath();
-            cctx.arc(cx, cy, step * 0.25, 0, Math.PI * 2);
+            cctx.ellipse(px, py, rx, ry, 0.22, 0, Math.PI * 2);
             cctx.fill();
-            cctx.strokeStyle = 'rgba(0,0,0,0.48)';
-            cctx.lineWidth = 7;
-            cctx.stroke();
 
-            bctx.fillStyle = '#dcdcdc';
-            bctx.beginPath();
-            bctx.arc(cx, cy, step * 0.24, 0, Math.PI * 2);
-            bctx.fill();
-            bctx.strokeStyle = '#505050';
-            bctx.lineWidth = 8;
-            bctx.stroke();
+            // Concentric raindrop ripples inside puddles.
+            for (const rr of [0.22, 0.38, 0.56]) {
+              bctx.strokeStyle = 'rgba(220,220,220,0.42)';
+              bctx.lineWidth = Math.max(1, 3 * s);
+              bctx.beginPath();
+              bctx.arc(px + (rr - 0.38) * 90 * s, py + (rr - 0.38) * 40 * s, rx * rr * 0.48, 0, Math.PI * 2);
+              bctx.stroke();
+            }
           }
         }
 
-        // Mirror-wet rain puddles + subtle concentric ripple rings.
-        const puddles: [number, number, number, number][] = [
-          [230, 320, 240, 148],
-          [760, 260, 216, 132],
-          [520, 770, 296, 172],
-          [184, 824, 164, 108],
-        ];
-        for (const [px, py, rx, ry] of puddles) {
-          const grad = rctx.createRadialGradient(px, py, rx * 0.14, px, py, rx);
-          grad.addColorStop(0.0, '#101010');
-          grad.addColorStop(0.62, '#242424');
-          grad.addColorStop(1.0, 'rgba(170,170,170,0)');
-          rctx.fillStyle = grad;
-          rctx.beginPath();
-          rctx.ellipse(px, py, rx, ry, 0.22, 0, Math.PI * 2);
-          rctx.fill();
-
-          const cgrad = cctx.createRadialGradient(px, py, rx * 0.1, px, py, rx);
-          cgrad.addColorStop(0, 'rgba(16, 18, 22, 0.36)');
-          cgrad.addColorStop(1, 'rgba(16, 18, 22, 0)');
-          cctx.fillStyle = cgrad;
-          cctx.beginPath();
-          cctx.ellipse(px, py, rx, ry, 0.22, 0, Math.PI * 2);
-          cctx.fill();
-
-          // Concentric raindrop ripples inside puddles.
-          for (const rr of [0.22, 0.38, 0.56]) {
-            bctx.strokeStyle = 'rgba(220,220,220,0.42)';
-            bctx.lineWidth = 3;
-            bctx.beginPath();
-            bctx.arc(px + (rr - 0.38) * 90, py + (rr - 0.38) * 40, rx * rr * 0.48, 0, Math.PI * 2);
-            bctx.stroke();
-          }
+        const colorTex = new THREE.CanvasTexture(colorCanvas);
+        const roughTex = new THREE.CanvasTexture(roughCanvas);
+        const normalTex = this.buildNormalTextureFromHeightCanvas(bumpCanvas, 2.8);
+        for (const t of [colorTex, roughTex, normalTex]) {
+          if (!t) continue;
+          t.wrapS = THREE.RepeatWrapping;
+          t.wrapT = THREE.RepeatWrapping;
         }
+        colorTex.colorSpace = THREE.SRGBColorSpace;
+        bundle = { colorTex, roughTex, normalTex };
+        cachedBaseplateTextures.set(cacheKey, bundle);
       }
 
-      const colorTex = new THREE.CanvasTexture(colorCanvas);
-      const roughTex = new THREE.CanvasTexture(roughCanvas);
-      const normalTex = this.buildNormalTextureFromHeightCanvas(bumpCanvas, 2.8);
+      const { colorTex, roughTex, normalTex } = bundle;
       const repeatVal = halfSize * 0.45;
       for (const t of [colorTex, roughTex, normalTex]) {
         if (!t) continue;
-        t.wrapS = THREE.RepeatWrapping;
-        t.wrapT = THREE.RepeatWrapping;
         t.repeat.set(repeatVal, repeatVal);
-        this.ownedResources.push(t);
       }
-      colorTex.colorSpace = THREE.SRGBColorSpace;
 
       const lowMat = new THREE.MeshStandardMaterial({
         map: colorTex,
@@ -1448,7 +1486,7 @@ export class ArenaBuilder {
     floor.receiveShadow = true;
     this.floorMesh = floor;
     this.applyFloorMaterial();
-    this.root.add(floor);
+    this.arenaGeometryGroup.add(floor);
 
     if (isCargoShip) {
       // Agitated dark storm ocean surrounding the cargo ship at y = -1.65m.
@@ -1473,7 +1511,7 @@ export class ArenaBuilder {
       ocean.position.y = -1.65;
       ocean.receiveShadow = true;
       this.oceanMesh = ocean;
-      this.root.add(ocean);
+      this.arenaGeometryGroup.add(ocean);
     } else {
       // Expanded urban ground skirt receiving Golden Hour aerial haze under all 3 skyline layers.
       const outerFloorGeom = new THREE.PlaneGeometry(520, 520);
@@ -1487,7 +1525,7 @@ export class ArenaBuilder {
       outerFloor.rotation.x = -Math.PI / 2;
       outerFloor.position.y = -0.18;
       outerFloor.receiveShadow = true;
-      this.root.add(outerFloor);
+      this.arenaGeometryGroup.add(outerFloor);
     }
   }
 
@@ -1517,7 +1555,7 @@ export class ArenaBuilder {
     geom.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
     const mat = new THREE.LineBasicMaterial({ color: 0x151b26, transparent: true, opacity: 0.85 });
     this.ownedResources.push(geom, mat);
-    this.root.add(new THREE.LineSegments(geom, mat));
+    this.arenaGeometryGroup.add(new THREE.LineSegments(geom, mat));
   }
 
   private addNightStormSky(): void {
@@ -1611,15 +1649,15 @@ export class ArenaBuilder {
 
     const sun = new THREE.DirectionalLight(0xffb56b, 3.7);
     sun.position.copy(GOLDEN_HOUR_SUN_DIR).multiplyScalar(58);
-    sun.castShadow = true;
-    sun.shadow.mapSize.width = 1536;
-    sun.shadow.mapSize.height = 1536;
+    sun.castShadow = this.currentQuality !== 'low';
+    sun.shadow.mapSize.width = this.currentQuality === 'ultra' ? 1024 : 768;
+    sun.shadow.mapSize.height = this.currentQuality === 'ultra' ? 1024 : 768;
     sun.shadow.camera.near = 8;
     sun.shadow.camera.far = 130;
-    sun.shadow.camera.left = -26;
-    sun.shadow.camera.right = 26;
-    sun.shadow.camera.top = 26;
-    sun.shadow.camera.bottom = -26;
+    sun.shadow.camera.left = -24;
+    sun.shadow.camera.right = 24;
+    sun.shadow.camera.top = 24;
+    sun.shadow.camera.bottom = -24;
     sun.shadow.radius = 2.6;
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.032;

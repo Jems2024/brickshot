@@ -29,7 +29,7 @@ export const STUD_CHAMFER_H = 0.11;
 
 /** Rounded edge bevel for brick bodies. */
 export const BEVEL_SIZE = 0.058;
-export const BEVEL_SEGMENTS = 4;
+export const BEVEL_SEGMENTS = 2;
 export const CORNER_RADIUS = 0.095;
 
 export type BrickHeightKind = 'plate' | 'tall';

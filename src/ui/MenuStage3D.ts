@@ -326,9 +326,9 @@ export class MenuStage3D {
     this.ownedDisposables.push(deckGeom, deckMat);
 
     const studGeom = geomFactory.getStudGeometry();
-    const studCols = mobile ? 10 : 22;
-    const studRows = mobile ? 6 : 14;
-    const studStep = mobile ? 1.45 : 0.68;
+    const studCols = mobile ? 9 : 14;
+    const studRows = mobile ? 5 : 9;
+    const studStep = mobile ? 1.62 : 1.06;
     const studInst = new THREE.InstancedMesh(studGeom, deckMat, studCols * studRows);
     studInst.receiveShadow = !mobile;
     const dummy = new THREE.Object3D();
@@ -340,7 +340,7 @@ export class MenuStage3D {
           -0.01,
           (iz - (studRows - 1) * 0.5) * studStep - 0.5,
         );
-        dummy.scale.set(mobile ? 1.55 : 1.4, 0.16, mobile ? 1.55 : 1.4);
+        dummy.scale.set(mobile ? 1.55 : 1.45, 0.16, mobile ? 1.55 : 1.45);
         dummy.updateMatrix();
         studInst.setMatrixAt(si++, dummy.matrix);
       }
@@ -509,11 +509,11 @@ export class MenuStage3D {
     this.teamGroup.add(this.swapFlashMesh);
     this.ownedDisposables.push(this.heroHaloMat, this.backHaloMat, flashGeom, this.swapFlashMat);
 
-    // Overhead hero yellow spotlight + volumetric beam cone
-    this.teamSpotLight = new THREE.SpotLight(TEAM_SPOT_LIGHT_HEX, 28, 11, 0.46, 0.72, 1.3);
+    // Overhead hero yellow spotlight kept on root so active light count stays invariant across menu tabs
+    this.teamSpotLight = new THREE.SpotLight(TEAM_SPOT_LIGHT_HEX, 0, 11, 0.46, 0.72, 1.3);
     this.teamSpotLight.position.set(0, 4.35, TEAM_HERO_POS.z + 0.35);
     this.teamSpotLight.target.position.set(TEAM_HERO_POS.x, 0.95, TEAM_HERO_POS.z);
-    this.teamGroup.add(this.teamSpotLight, this.teamSpotLight.target);
+    this.root.add(this.teamSpotLight, this.teamSpotLight.target);
 
     const beamGeom = new THREE.CylinderGeometry(0.28, 1.48, 4.25, 28, 1, true);
     this.teamBeamMat = new THREE.MeshBasicMaterial({
@@ -530,10 +530,10 @@ export class MenuStage3D {
     this.teamGroup.add(beamMesh);
     this.ownedDisposables.push(beamGeom, this.teamBeamMat);
 
-    // Team-colored backlight / rim light (enabled on desktop & mobile — single light!)
-    this.teamHeroRimLight = new THREE.PointLight(TEAM_BLUE_HEX, 13.0, 5.8);
+    // Team-colored backlight / rim light kept on root so shaders never recompile on first EQUIPO click
+    this.teamHeroRimLight = new THREE.PointLight(TEAM_BLUE_HEX, 0, 5.8);
     this.teamHeroRimLight.position.set(TEAM_HERO_POS.x, 1.85, TEAM_HERO_POS.z - 1.25);
-    this.teamGroup.add(this.teamHeroRimLight);
+    this.root.add(this.teamHeroRimLight);
 
     // Soft depth-blur haze veil hovering just in front of the unselected rear soldier
     const veilGeom = new THREE.PlaneGeometry(2.0, 2.5);
@@ -618,12 +618,17 @@ export class MenuStage3D {
     this.arsenalGroup.visible = this.page === 'arsenal';
 
     // Darken global stage lights dramatically on Team Selection so the spotlight dominates.
+    // Keep teamSpotLight and teamHeroRimLight visible across all menu tabs and modulate intensity only.
     if (this.page === 'team') {
       this.stageKeyLight.intensity = 0.22;
       this.stageFillLight.intensity = 0.14;
+      this.teamSpotLight.intensity = 28;
+      this.teamHeroRimLight.intensity = 13;
     } else {
       this.stageKeyLight.intensity = 1.55;
       this.stageFillLight.intensity = 0.90;
+      this.teamSpotLight.intensity = 0;
+      this.teamHeroRimLight.intensity = 0;
     }
 
     this.lobbySoldiers.red.root.visible = this.selectedTeam === 'red';
@@ -720,43 +725,62 @@ export class MenuStage3D {
     };
   }
 
+  getMenuLights(): {
+    key: THREE.DirectionalLight;
+    fill: THREE.DirectionalLight;
+    spot: THREE.SpotLight;
+    rim: THREE.PointLight;
+  } {
+    return {
+      key: this.stageKeyLight,
+      fill: this.stageFillLight,
+      spot: this.teamSpotLight,
+      rim: this.teamHeroRimLight,
+    };
+  }
+
   applyAssets(assets: AssetLibrary): void {
     if (!assets.getMeshyCharacter('red') && !assets.getMeshyCharacter('blue')) return;
+    this.replaceSoldierGroup(assets, 'lobby');
+    this.replaceSoldierGroup(assets, 'team');
+    this.finishApplyAssets();
+  }
 
-    for (const team of ['red', 'blue'] as const) {
-      const prevLobby = this.lobbySoldiers[team];
-      this.lobbyGroup.remove(prevLobby.root);
-      prevLobby.dispose();
-      const nextLobby = new BlockCharacterMesh(
-        team,
-        this.primaryWeaponId,
-        this.brickBuilder,
-        this.palette,
-        assets,
-        false,
-        true,
-      );
-      nextLobby.setShowcasePose('lobby');
-      this.lobbySoldiers[team] = nextLobby;
-      this.lobbyGroup.add(nextLobby.root);
-
-      const prevTeam = this.teamSoldiers[team];
-      this.teamGroup.remove(prevTeam.root);
-      prevTeam.dispose();
-      const nextTeam = new BlockCharacterMesh(
-        team,
-        this.primaryWeaponId,
-        this.brickBuilder,
-        this.palette,
-        assets,
-        false,
-        false,
-      );
-      nextTeam.setShowcasePose('team');
-      this.teamSoldiers[team] = nextTeam;
-      this.teamGroup.add(nextTeam.root);
+  async applyAssetsProgressive(assets: AssetLibrary): Promise<void> {
+    if (!assets.getMeshyCharacter('red') && !assets.getMeshyCharacter('blue')) return;
+    this.replaceSoldierGroup(assets, 'lobby');
+    this.applyVisibility();
+    if (typeof requestAnimationFrame === 'function') {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     }
+    this.replaceSoldierGroup(assets, 'team');
+    this.finishApplyAssets();
+  }
 
+  private replaceSoldierGroup(assets: AssetLibrary, which: 'lobby' | 'team'): void {
+    const isLobby = which === 'lobby';
+    const group = isLobby ? this.lobbyGroup : this.teamGroup;
+    const map = isLobby ? this.lobbySoldiers : this.teamSoldiers;
+    for (const team of ['red', 'blue'] as const) {
+      const prev = map[team];
+      group.remove(prev.root);
+      prev.dispose();
+      const next = new BlockCharacterMesh(
+        team,
+        this.primaryWeaponId,
+        this.brickBuilder,
+        this.palette,
+        assets,
+        false,
+        isLobby,
+      );
+      next.setShowcasePose(which);
+      map[team] = next;
+      group.add(next.root);
+    }
+  }
+
+  private finishApplyAssets(): void {
     this.applyVisibility();
     this.syncTeamStageTransforms(this.swapProgress);
     if (this.page === 'team') {

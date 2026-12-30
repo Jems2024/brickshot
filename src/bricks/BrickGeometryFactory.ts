@@ -129,7 +129,7 @@ export class BrickGeometryFactory {
       bevelThickness: BEVEL_SIZE,
       bevelSize: BEVEL_SIZE,
       bevelSegments: BEVEL_SEGMENTS,
-      curveSegments: 8,
+      curveSegments: 4,
     });
 
     // Extrude runs along +Z; rotate so extrusion height goes along +Y and rests at y = 0.
@@ -162,7 +162,7 @@ export class BrickGeometryFactory {
       new THREE.Vector2(0, STUD_HEIGHT - 0.025),
     ];
 
-    this.studGeom = new THREE.LatheGeometry(points, 24);
+    this.studGeom = new THREE.LatheGeometry(points, 12);
     this.studGeom.computeVertexNormals();
     return this.studGeom;
   }
@@ -193,7 +193,7 @@ export class BrickGeometryFactory {
       bevelThickness: BEVEL_SIZE,
       bevelSize: BEVEL_SIZE,
       bevelSegments: 2,
-      curveSegments: 16,
+      curveSegments: 8,
     });
 
     // Center thickness on X and map shape +X -> local -Z (forward muzzle direction).
@@ -234,7 +234,7 @@ export class BrickGeometryFactory {
       bevelThickness: BEVEL_SIZE,
       bevelSize: BEVEL_SIZE,
       bevelSegments: 2,
-      curveSegments: 14,
+      curveSegments: 8,
     });
     geom.translate(0, 0, -depth * 0.5);
     geom.computeBoundingBox();
@@ -275,8 +275,8 @@ export class BrickGeometryFactory {
       bevelEnabled: true,
       bevelThickness: bevel,
       bevelSize: bevel,
-      bevelSegments: 3,
-      curveSegments: 6,
+      bevelSegments: 1,
+      curveSegments: 3,
     });
     geom.center();
     geom.computeVertexNormals();

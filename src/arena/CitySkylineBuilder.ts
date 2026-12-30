@@ -31,6 +31,8 @@ interface FacadeTextureSet {
   emissiveTex: THREE.CanvasTexture;
 }
 
+const cachedFacadeTextures = new Map<string, FacadeTextureSet>();
+
 interface BrickPaletteDef {
   hex: number;
   rgb: readonly [number, number, number];
@@ -625,9 +627,16 @@ export class CitySkylineBuilder {
   }
 
   private createBrickFacadeTextures(colorId: BrickColorId): FacadeTextureSet | null {
+    const isCompact =
+      typeof window !== 'undefined' && (window.innerWidth <= 960 || 'ontouchstart' in window);
+    const w = isCompact ? 256 : 512;
+    const h = w;
+    const cacheKey = `${colorId}:${w}`;
+    const cached = cachedFacadeTextures.get(cacheKey);
+    if (cached) return cached;
+
     const pal = BRICK_PALETTES[colorId];
-    const w = 512;
-    const h = 512;
+    const k = w / 512;
     const cCanvas = document.createElement('canvas');
     const rCanvas = document.createElement('canvas');
     const eCanvas = document.createElement('canvas');
@@ -641,9 +650,9 @@ export class CitySkylineBuilder {
 
     const cols = 4;
     const rows = 8;
-    const brickW = w / cols; // 128 px
-    const brickH = h / rows; // 64 px
-    const seam = 5;
+    const brickW = w / cols;
+    const brickH = h / rows;
+    const seam = Math.max(2, Math.round(5 * k));
     const seed = BRICK_COLOR_IDS.indexOf(colorId) * 31 + 7;
 
     // Base recessed mortar/joint seams.
@@ -686,31 +695,38 @@ export class CitySkylineBuilder {
         rctx.fillRect(bx, by, bw, bh);
 
         // Subtle crisp ABS plastic top & left highlight bevel
+        const bev = Math.max(2, Math.round(5 * k));
         cctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
-        cctx.fillRect(bx, by, bw, 5);
-        cctx.fillRect(bx, by, 5, bh);
+        cctx.fillRect(bx, by, bw, bev);
+        cctx.fillRect(bx, by, bev, bh);
 
         // Subtle crisp bottom & right shadow bevel
         cctx.fillStyle = 'rgba(0, 0, 0, 0.30)';
-        cctx.fillRect(bx, by + bh - 5, bw, 5);
-        cctx.fillRect(bx + bw - 5, by, 5, bh);
+        cctx.fillRect(bx, by + bh - bev, bw, bev);
+        cctx.fillRect(bx + bw - bev, by, bev, bh);
 
         // Subtle horizontal molded brick face twin stud impressions for close-range reading
+        const impX = 14 * k;
+        const impW = 20 * k;
+        const impH = 6 * k;
         cctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-        cctx.fillRect(bx + 14, by + bh * 0.5 - 3, 20, 6);
-        cctx.fillRect(bx + bw - 34, by + bh * 0.5 - 3, 20, 6);
+        cctx.fillRect(bx + impX, by + bh * 0.5 - impH * 0.5, impW, impH);
+        cctx.fillRect(bx + bw - impX - impW, by + bh * 0.5 - impH * 0.5, impW, impH);
 
         // Glowing recessed block windows (~22% of bricks)
         const litRoll = hash2(c * 4.3 + seed, r * 2.9 + 11);
         if (litRoll > 0.78 && !isAccentBrick) {
-          const wx = bx + 26;
-          const wy = by + 13;
-          const ww = bw - 52;
-          const wh = bh - 26;
+          const padX = 26 * k;
+          const padY = 13 * k;
+          const framePad = Math.max(1.5, 3 * k);
+          const wx = bx + padX;
+          const wy = by + padY;
+          const ww = bw - padX * 2;
+          const wh = bh - padY * 2;
           const winCol = pal.windowColors[Math.floor(hash2(c + 17, r + 3) * pal.windowColors.length)];
 
           cctx.fillStyle = '#18202c';
-          cctx.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+          cctx.fillRect(wx - framePad, wy - framePad, ww + framePad * 2, wh + framePad * 2);
           cctx.fillStyle = winCol;
           cctx.fillRect(wx, wy, ww, wh);
           rctx.fillStyle = '#1a1a1a'; // ~0.10 glass roughness
@@ -719,8 +735,9 @@ export class CitySkylineBuilder {
           ectx.fillStyle = winCol;
           ectx.fillRect(wx, wy, ww, wh);
           // Central vertical mullion divider inside glowing window block
+          const mull = Math.max(1.5, 4 * k);
           ectx.fillStyle = 'rgba(10, 14, 24, 0.72)';
-          ectx.fillRect(wx + ww * 0.5 - 2, wy, 4, wh);
+          ectx.fillRect(wx + ww * 0.5 - mull * 0.5, wy, mull, wh);
         }
       }
     }
@@ -737,10 +754,11 @@ export class CitySkylineBuilder {
       t.magFilter = THREE.LinearFilter;
       t.minFilter = THREE.LinearMipmapLinearFilter;
       t.generateMipmaps = true;
-      t.anisotropy = 4;
-      this.ownedResources.push(t);
+      t.anisotropy = isCompact ? 1 : 4;
     }
 
-    return { colorTex, roughTex, emissiveTex };
+    const set: FacadeTextureSet = { colorTex, roughTex, emissiveTex };
+    cachedFacadeTextures.set(cacheKey, set);
+    return set;
   }
 }

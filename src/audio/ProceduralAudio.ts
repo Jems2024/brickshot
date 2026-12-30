@@ -188,6 +188,7 @@ export class ProceduralAudio {
   private noiseBuffer: AudioBuffer | null = null;
   private sampleBuffers = new Map<string, AudioBuffer>();
   private prefetchedBytes = new Map<string, ArrayBuffer>();
+  private decodingUrls = new Set<string>();
   private prefetchStarted = false;
   private preloadStarted = false;
   private visibilityBound = false;
@@ -579,7 +580,10 @@ export class ProceduralAudio {
 
     const url = MUSIC_AUDIO_PATHS[targetTrack];
     const buf = this.sampleBuffers.get(url);
-    if (!buf) return;
+    if (!buf) {
+      this.ensureTrackDecoded(targetTrack);
+      return;
+    }
 
     const spec = MUSIC_LOOP_SPECS[targetTrack];
     const loopStart = Math.max(0, Math.min(spec.loopStart, Math.max(0, buf.duration - 0.1)));
@@ -884,90 +888,97 @@ export class ProceduralAudio {
   }
 
   /**
-   * Prefetches lightweight MP3/SFX bytes in the background without creating an AudioContext
-   * before the first user gesture and without delaying initial game render.
+   * Prefetches only the menu track first so character GLBs get full startup bandwidth.
    */
   prefetchAudioBuffers(): void {
     if (this.prefetchStarted || typeof fetch !== 'function') return;
     this.prefetchStarted = true;
-    const priorityUrls = [
-      MUSIC_AUDIO_PATHS.menu,
-      MUSIC_AUDIO_PATHS.combatNeon,
-      MUSIC_AUDIO_PATHS.combatWobble,
-      MUSIC_AUDIO_PATHS.victory,
-    ];
-    for (const url of priorityUrls) {
-      void fetch(url)
-        .then((res) => (res.ok ? res.arrayBuffer() : null))
-        .then((arr) => {
-          if (!arr) return;
-          if (this.ctx && !this.sampleBuffers.has(url)) {
-            return this.ctx
-              .decodeAudioData(arr.slice(0))
-              .then((buf) => {
-                this.sampleBuffers.set(url, buf);
-                const wanted = this.resolveDesiredTrackId();
-                if (wanted && url === MUSIC_AUDIO_PATHS[wanted] && !this.activeMusicNode) {
-                  this.applyMusicTransition();
-                }
-              })
-              .catch(() => {});
-          }
-          this.prefetchedBytes.set(url, arr);
-        })
-        .catch(() => {});
+    const url = MUSIC_AUDIO_PATHS.menu;
+    void fetch(url)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((arr) => {
+        if (!arr) return;
+        if (this.ctx && !this.sampleBuffers.has(url)) {
+          return this.ctx
+            .decodeAudioData(arr.slice(0))
+            .then((buf) => {
+              this.sampleBuffers.set(url, buf);
+              const wanted = this.resolveDesiredTrackId();
+              if (wanted && url === MUSIC_AUDIO_PATHS[wanted] && !this.activeMusicNode) {
+                this.applyMusicTransition();
+              }
+            })
+            .catch(() => {});
+        }
+        this.prefetchedBytes.set(url, arr);
+      })
+      .catch(() => {});
+  }
+
+  private ensureTrackDecoded(track: MusicTrackId): void {
+    if (!this.ctx || typeof fetch !== 'function') return;
+    const url = MUSIC_AUDIO_PATHS[track];
+    if (this.sampleBuffers.has(url) || this.decodingUrls.has(url)) return;
+    void this.loadAndDecodeUrl(url);
+  }
+
+  private async loadAndDecodeUrl(url: string): Promise<void> {
+    if (!this.ctx || this.sampleBuffers.has(url) || this.decodingUrls.has(url)) return;
+    this.decodingUrls.add(url);
+    try {
+      let arr = this.prefetchedBytes.get(url);
+      if (arr) {
+        this.prefetchedBytes.delete(url);
+        arr = arr.slice(0);
+      } else {
+        const res = await fetch(url);
+        if (!res.ok) return;
+        arr = await res.arrayBuffer();
+      }
+      const buf = await this.ctx.decodeAudioData(arr);
+      this.sampleBuffers.set(url, buf);
+      const wanted = this.resolveDesiredTrackId();
+      if (wanted && url === MUSIC_AUDIO_PATHS[wanted] && !this.activeMusicNode) {
+        this.applyMusicTransition();
+      }
+    } catch {
+      // Graceful fallback to procedural synthesis if fetch/decode fails.
+    } finally {
+      this.decodingUrls.delete(url);
     }
   }
 
   private async preloadWeaponSamples(): Promise<void> {
     if (this.preloadStarted || !this.ctx || typeof fetch !== 'function') return;
     this.preloadStarted = true;
-    const ctx = this.ctx;
-    const musicUrls = [
-      MUSIC_AUDIO_PATHS.menu,
+    const menuUrl = MUSIC_AUDIO_PATHS.menu;
+    const restUrls: string[] = [
       MUSIC_AUDIO_PATHS.combatNeon,
       MUSIC_AUDIO_PATHS.combatWobble,
       MUSIC_AUDIO_PATHS.victory,
     ];
-    const sfxUrls: string[] = [];
     for (const pair of Object.values(WEAPON_AUDIO_PATHS.shots)) {
-      sfxUrls.push(pair[0], pair[1]);
+      restUrls.push(pair[0], pair[1]);
     }
     for (const url of Object.values(WEAPON_AUDIO_PATHS.mechanics)) {
-      sfxUrls.push(url);
+      restUrls.push(url);
     }
-    sfxUrls.push(
+    restUrls.push(
       GAMEPLAY_SFX_PATHS.steps[0],
       GAMEPLAY_SFX_PATHS.steps[1],
       GAMEPLAY_SFX_PATHS.explosion,
       GAMEPLAY_SFX_PATHS.impact,
     );
 
-    const loadAndDecode = async (url: string): Promise<void> => {
-      if (this.sampleBuffers.has(url)) return;
-      try {
-        let arr = this.prefetchedBytes.get(url);
-        if (arr) {
-          this.prefetchedBytes.delete(url);
-          arr = arr.slice(0);
-        } else {
-          const res = await fetch(url);
-          if (!res.ok) return;
-          arr = await res.arrayBuffer();
-        }
-        const buf = await ctx.decodeAudioData(arr);
-        this.sampleBuffers.set(url, buf);
-        const wanted = this.resolveDesiredTrackId();
-        if (wanted && url === MUSIC_AUDIO_PATHS[wanted] && !this.activeMusicNode) {
-          this.applyMusicTransition();
-        }
-      } catch {
-        // Graceful fallback to procedural synthesis if fetch/decode fails.
+    // Decode menu music immediately, then stagger remaining tracks & SFX in small batches (2 at a time).
+    await this.loadAndDecodeUrl(menuUrl);
+    for (let i = 0; i < restUrls.length; i += 2) {
+      const batch = restUrls.slice(i, i + 2);
+      await Promise.all(batch.map((url) => this.loadAndDecodeUrl(url)));
+      if (i + 2 < restUrls.length) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 30));
       }
-    };
-
-    // Prioritize music tracks first so menu starts immediately after unlock, while SFX decode in parallel.
-    await Promise.all([...musicUrls.map(loadAndDecode), ...sfxUrls.map(loadAndDecode)]);
+    }
   }
 
   private createSoftClipCurve(drive: number): Float32Array<ArrayBuffer> {
