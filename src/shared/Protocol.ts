@@ -22,8 +22,8 @@ export const NET_CONFIG = {
   MAX_PLAYERS_TDM: 8,
   MAX_PLAYERS_FFA: 6,
   EMPTY_ROOM_GRACE_MS: 30_000,
-  SCORE_LIMIT: 50,
-  TIME_LIMIT_SEC: 180,
+  SCORE_LIMIT: 100,
+  TIME_LIMIT_SEC: 300,
 } as const;
 
 export function isValidMatchRule(v: unknown): v is MatchRule {

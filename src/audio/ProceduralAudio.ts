@@ -105,9 +105,9 @@ export const MUSIC_LOOP_SPECS: Record<MusicTrackId, MusicLoopSpec> = {
 
 export const MUSIC_STATE_MIX = {
   menu: 0.60,
-  combat: 0.40,
-  victory: 0.60,
-  defeat: 0.60,
+  combat: 0.68,
+  victory: 0.65,
+  defeat: 0.65,
 } as const;
 
 export function getCombatTrackForMap(mapId: MapId): CombatMusicTrackId {
@@ -117,7 +117,7 @@ export function getCombatTrackForMap(mapId: MapId): CombatMusicTrackId {
 }
 
 export const MUSIC_FADE_SEC = 0.5;
-export const MUSIC_HEADROOM = 0.62;
+export const MUSIC_HEADROOM = 0.85;
 
 export const GAMEPLAY_SFX_PATHS = {
   steps: ['/assets/audio/sfx/step_0.mp3', '/assets/audio/sfx/step_1.mp3'] as readonly [string, string],
@@ -518,7 +518,7 @@ export class ProceduralAudio {
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const stateMix = MUSIC_STATE_MIX[this.desiredMusicState];
     const pauseMult = this.isMusicPaused ? 0.5 : 1.0;
-    const duckMult = this.isLowHpDuck || nowMs < this.duckUntilMs ? 0.55 : 1.0;
+    const duckMult = this.isLowHpDuck || nowMs < this.duckUntilMs ? 0.78 : 1.0;
     return this.musicVolume * stateMix * pauseMult * duckMult * MUSIC_HEADROOM;
   }
 

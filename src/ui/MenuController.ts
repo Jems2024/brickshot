@@ -484,19 +484,19 @@ export class MenuController {
           <button type="button" class="cm-rule-card ${this.selectedRule === 'kills' ? 'active' : ''} ${warn ? 'needs-pick' : ''}" data-rule="kills">
             <span class="cm-rule-top">
               <span class="cm-rule-title">POR KILLS</span>
-              <span class="cm-rule-badge">50</span>
+              <span class="cm-rule-badge">100</span>
             </span>
-            <span class="cm-rule-sub">Primero en 50 bajas</span>
+            <span class="cm-rule-sub">Primero en 100 bajas</span>
           </button>
           <button type="button" class="cm-rule-card ${this.selectedRule === 'time' ? 'active' : ''} ${warn ? 'needs-pick' : ''}" data-rule="time">
             <span class="cm-rule-top">
               <span class="cm-rule-title">POR TIEMPO</span>
-              <span class="cm-rule-badge">3 MIN</span>
+              <span class="cm-rule-badge">5 MIN</span>
             </span>
-            <span class="cm-rule-sub">Más bajas en 03:00</span>
+            <span class="cm-rule-sub">Más bajas en 05:00</span>
           </button>
         </div>
-        <div class="cm-rule-hint ${warn ? 'visible' : ''}" id="cm-rule-hint">Selecciona primero si quieres jugar por 50 Kills o por 3 Minutos.</div>
+        <div class="cm-rule-hint ${warn ? 'visible' : ''}" id="cm-rule-hint">Selecciona primero si quieres jugar por 100 Kills o por 5 Minutos.</div>
       </div>
     `;
   }
@@ -507,15 +507,15 @@ export class MenuController {
     const teamLabel = this.config.playerTeam === 'red' ? 'ROJO' : 'AZUL';
     const ruleSummary =
       this.selectedRule === 'time'
-        ? '3 MIN'
+        ? '5 MIN'
         : this.selectedRule === 'kills'
-          ? '50 KILLS'
+          ? '100 KILLS'
           : 'ELIGE KILLS O TIEMPO';
     const playCtaLabel =
       this.selectedRule === 'time'
-        ? '▶ JUGAR · 3 MINUTOS'
+        ? '▶ JUGAR · 5 MINUTOS'
         : this.selectedRule === 'kills'
-          ? '▶ JUGAR · 50 KILLS'
+          ? '▶ JUGAR · 100 KILLS'
           : 'ELIGE KILLS O TIEMPO PARA JUGAR';
 
     const modeBody =
@@ -990,7 +990,7 @@ export class MenuController {
 
   private renderMapPicker(): string {
     const currentMap = this.config.mapId ?? 'neonBlocks';
-    const ruleLabel = this.selectedRule === 'time' ? '3 MIN' : '50 KILLS';
+    const ruleLabel = this.selectedRule === 'time' ? '5 MIN' : '100 KILLS';
     const modeLabel = this.mapPickerMode === 'online' ? 'ONLINE' : 'LOCAL';
     const confirmLabel = this.getMapConfirmLabel(currentMap);
 
@@ -1226,7 +1226,7 @@ export class MenuController {
           syncServerUrl();
           if (!this.selectedRule) {
             this.ruleWarning = true;
-            this.lobbyError = 'Selecciona primero si la sala es por 50 Kills o por 3 Minutos.';
+            this.lobbyError = 'Selecciona primero si la sala es por 100 Kills o por 5 Minutos.';
             this.cbs.onUiClick?.();
             this.showStartMenu();
             return;

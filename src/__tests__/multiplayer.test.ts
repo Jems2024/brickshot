@@ -185,9 +185,9 @@ describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
     b.ws.close();
   });
 
-  it('supports both match rules: 50 kills and 3-minute timed countdown', async () => {
-    expect(getMatchRuleLimits('kills')).toEqual({ scoreLimit: 50, timeLimitSec: 0 });
-    expect(getMatchRuleLimits('time')).toEqual({ scoreLimit: 0, timeLimitSec: 180 });
+  it('supports both match rules: 100 kills and 5-minute timed countdown', async () => {
+    expect(getMatchRuleLimits('kills')).toEqual({ scoreLimit: 100, timeLimitSec: 0 });
+    expect(getMatchRuleLimits('time')).toEqual({ scoreLimit: 0, timeLimitSec: 300 });
 
     const c = await connectClient(port);
     c.ws.send(JSON.stringify({
@@ -210,8 +210,8 @@ describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
     const snap = await c.waitFor((p) => p.type === 's:snapshot');
     expect(snap.type).toBe('s:snapshot');
     if (snap.type === 's:snapshot') {
-      expect(snap.timeRemainingSec).toBeGreaterThan(170);
-      expect(snap.timeRemainingSec).toBeLessThanOrEqual(180);
+      expect(snap.timeRemainingSec).toBeGreaterThan(290);
+      expect(snap.timeRemainingSec).toBeLessThanOrEqual(300);
     }
     c.ws.close();
   });

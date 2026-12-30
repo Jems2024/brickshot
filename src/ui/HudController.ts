@@ -496,8 +496,8 @@ export class HudController {
       this.els.goal,
       s.matchRule === 'time'
         ? s.mode === 'tdm'
-          ? 'TIEMPO · 3 MIN'
-          : 'SOLO · 3 MIN'
+          ? 'TIEMPO · 5 MIN'
+          : 'SOLO · 5 MIN'
         : s.mode === 'tdm'
           ? `OBJ ${s.scoreLimit} KILLS`
           : `SOLO · ${s.scoreLimit} KILLS`,

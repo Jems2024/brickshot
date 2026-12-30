@@ -181,7 +181,7 @@ export class GameEngine {
     loadout: loadSavedLoadout(),
     graphicsQuality: undefined,
     autoFire: loadAutoFirePref(),
-    scoreLimit: 50,
+    scoreLimit: 100,
     timeLimitSec: 0,
     sensitivity: 1.0,
     volume: 0.7,
@@ -1263,7 +1263,7 @@ export class GameEngine {
     this.loading.show({
       mode: 'full',
       title: mapMeta.name,
-      badge: `ONLINE · ${rule === 'time' ? '3 MIN' : '50 KILLS'}`,
+      badge: `ONLINE · ${rule === 'time' ? '5 MIN' : '100 KILLS'}`,
       subtitle: `SALA ${pkt.roomCode}`,
       detail: 'Sincronizando escenario...',
       progress: 40,
@@ -1384,7 +1384,7 @@ export class GameEngine {
     const ruleLimits = getMatchRuleLimits(rule);
     const mapId: MapId = cfg.mapId ?? 'neonBlocks';
     const mapMeta = getMapMeta(mapId);
-    const ruleBadge = rule === 'time' ? '3 MIN' : '50 KILLS';
+    const ruleBadge = rule === 'time' ? '5 MIN' : '100 KILLS';
 
     this.menu.hide();
     this.hud.setVisible(false);
