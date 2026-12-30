@@ -533,8 +533,16 @@ export class BlockCharacterMesh {
     }
   }
 
+  private isPistolEquipped(): boolean {
+    return WEAPON_STATS[this.weaponId].category === 'pistol';
+  }
+
+  private isPistolClipActive(): boolean {
+    return this.currentClipName.startsWith('pistol_');
+  }
+
   private applyMeshyPistolGrip(aimPitch = 0): void {
-    if (!this.isMeshy || !this.weaponMount.visible || WEAPON_STATS[this.weaponId].category !== 'pistol') return;
+    if (!this.isMeshy || !this.weaponMount.visible || !this.isPistolEquipped()) return;
     const spine2 = this.meshyBones.get('mixamorigSpine2');
     const rArm = this.meshyBones.get('mixamorigRightArm');
     const rFore = this.meshyBones.get('mixamorigRightForeArm');
@@ -547,6 +555,18 @@ export class BlockCharacterMesh {
     this.root.updateMatrixWorld(true);
     spine2.getWorldPosition(this.ikChestLocal);
     this.root.worldToLocal(this.ikChestLocal);
+
+    if (this.isPistolClipActive()) {
+      // Keep the authentic Mixamo right shooting arm untouched; pull only left support arm to cup live palmR.
+      this.tmpInvRoot.copy(this.root.matrixWorld).invert();
+      this.tmpPalmR.set(0, 5.5, 0).applyMatrix4(rHand.matrixWorld).applyMatrix4(this.tmpInvRoot);
+      this.ikTargetWorld.set(this.tmpPalmR.x - 0.036, this.tmpPalmR.y - 0.014, this.tmpPalmR.z - 0.008);
+      this.root.localToWorld(this.ikTargetWorld);
+      this.ikPoleWorld.set(-0.28, this.ikChestLocal.y - 0.28, this.ikChestLocal.z - 0.04);
+      this.root.localToWorld(this.ikPoleWorld);
+      this.solveTwoBoneArmWorld(lArm, 'mixamorigLeftArm', lFore, 'mixamorigLeftForeArm', lHand, this.ikTargetWorld, this.ikPoleWorld);
+      return;
+    }
 
     const fwdDist = 0.28;
     const dy = Math.sin(aimPitch) * fwdDist - 0.04;
@@ -959,7 +979,11 @@ export class BlockCharacterMesh {
 
   setWeapon(weaponId: WeaponId, brickBuilder: BrickBuilder): void {
     if (weaponId === this.weaponId) return;
+    const wasPistol = this.isPistolEquipped();
     this.buildAndMountWeapon(weaponId, brickBuilder);
+    if (wasPistol !== this.isPistolEquipped()) {
+      this.locoHoldTimer = 0;
+    }
   }
 
   getWeaponId(): WeaponId {
@@ -1269,8 +1293,8 @@ export class BlockCharacterMesh {
   triggerShoot(): void {
     this.shootKick = 1.0;
     if (!this.isDead && this.isSkeletal) {
-      // Avoid full-body shoot overlay fighting moving leg locomotion on Meshy rigs.
-      if (this.isMeshy && (this.lastMoveSpeed > 0.65 || this.wasCrouching)) return;
+      // Avoid full-body rifle shoot overlay fighting moving leg locomotion or pistol stance on Meshy rigs.
+      if (this.isMeshy && (this.lastMoveSpeed > 0.65 || this.wasCrouching || this.isPistolEquipped())) return;
       this.playOneShotClip(this.isMeshy ? 'shoot' : 'Pistol_Shoot', this.isMeshy ? 0.22 : 0.16);
     }
   }
@@ -1318,7 +1342,11 @@ export class BlockCharacterMesh {
       this.mixer.stopAllAction();
       this.currentClipName = '';
       if (this.isMeshy) {
-        this.playLoopClip(1.0, 'idle');
+        if (this.isPistolEquipped()) {
+          this.playLoopClip(1.0, 'pistol_idle', 'idle');
+        } else {
+          this.playLoopClip(1.0, 'idle');
+        }
       } else {
         this.playLoopClip(1.0, 'Pistol_Idle_Loop', 'Idle_Loop');
       }
@@ -1423,7 +1451,11 @@ export class BlockCharacterMesh {
           this.root.position.set(pos.x, pos.y, pos.z);
           this.root.rotation.order = 'YXZ';
           this.root.rotation.set(0, yaw + pEnv * 0.16, 0);
-          this.playLoopClip(0.95, 'walk_rifle', 'walk', 'idle');
+          if (this.isPistolEquipped()) {
+            this.playLoopClip(0.95, 'pistol_walk', 'pistol_idle', 'walk_rifle', 'idle');
+          } else {
+            this.playLoopClip(0.95, 'walk_rifle', 'walk', 'idle');
+          }
           this.restoreMeshyPostureOverrides();
           this.mixer.update(dt);
           this.applyMeshyUprightPosture(false);
@@ -1468,7 +1500,11 @@ export class BlockCharacterMesh {
       this.root.position.set(pos.x, pos.y, pos.z);
       this.root.rotation.order = 'YXZ';
       this.root.rotation.set(0, yaw, 0);
-      this.playLoopClip(0.90, 'walk_rifle', 'walk', 'idle');
+      if (this.isPistolEquipped()) {
+        this.playLoopClip(0.90, 'pistol_walk', 'pistol_idle', 'walk_rifle', 'idle');
+      } else {
+        this.playLoopClip(0.90, 'walk_rifle', 'walk', 'idle');
+      }
       this.restoreMeshyPostureOverrides();
       this.mixer.update(dt);
       this.applyMeshyUprightPosture(false);
@@ -1572,9 +1608,14 @@ export class BlockCharacterMesh {
 
       if (!this.isDead) {
         if (this.isMeshy) {
+          const pistol = this.isPistolEquipped();
           if (!grounded) {
             this.wasCrouching = false;
-            this.playLoopClip(1.0, 'jump', 'idle');
+            if (pistol) {
+              this.playLoopClip(1.0, 'pistol_jump', 'jump', 'idle');
+            } else {
+              this.playLoopClip(1.0, 'jump', 'idle');
+            }
           } else {
             if (!this.wasGrounded) {
               this.landDip = 0.08;
@@ -1584,55 +1625,74 @@ export class BlockCharacterMesh {
               this.playLoopClip(1.0, 'slide', 'run', 'idle');
             } else {
               if (!this.wasCrouching && crouching && speed <= 0.55) {
-                this.playOneShotClip('stand_to_crouch', 0.28, 2.4);
+                const enterClip = pistol && this.actions.has('pistol_stand_to_crouch') ? 'pistol_stand_to_crouch' : 'stand_to_crouch';
+                this.playOneShotClip(enterClip, 0.28, 2.4);
               } else if (this.wasCrouching && !crouching) {
-                this.playOneShotClip('crouch_to_stand', 0.28, 2.4);
+                const exitClip = pistol && this.actions.has('pistol_crouch_to_stand') ? 'pistol_crouch_to_stand' : 'crouch_to_stand';
+                this.playOneShotClip(exitClip, 0.28, 2.4);
               }
               if (crouching && speed <= 0.55) {
-                this.playLoopClip(1.0, 'crouch_idle', 'idle');
+                if (pistol) {
+                  this.playLoopClip(1.0, 'pistol_crouch_idle', 'crouch_idle', 'idle');
+                } else {
+                  this.playLoopClip(1.0, 'crouch_idle', 'idle');
+                }
               } else if (crouching && speed > 0.55) {
-                this.playLoopClip(THREE.MathUtils.clamp(speed / 3.4, 0.78, 1.38), 'crouch_walk', 'walk', 'run');
+                this.playLoopClip(
+                  THREE.MathUtils.clamp(speed / 3.4, 0.78, 1.38),
+                  'crouch_walk',
+                  pistol ? 'pistol_walk' : 'walk',
+                  'walk',
+                  'run',
+                );
               } else if (speed > 0.55) {
-                let desiredClip = 'walk';
+                let desiredBase = 'walk';
                 let desiredScale = THREE.MathUtils.clamp(speed / 3.4, 0.82, 1.48);
                 if (Math.abs(localRight) > Math.abs(localFwd) * 1.55 && Math.abs(localRight) > 1.05) {
-                  desiredClip = localRight > 0 ? 'strafe_right' : 'strafe_left';
+                  desiredBase = localRight > 0 ? 'strafe_right' : 'strafe_left';
                   desiredScale = THREE.MathUtils.clamp(speed / 5.0, 0.78, 1.35);
                 } else if (localFwd < -0.55) {
                   if (speed > 4.2) {
-                    desiredClip = 'run_back';
+                    desiredBase = 'run_back';
                     desiredScale = THREE.MathUtils.clamp(speed / 6.2, 0.8, 1.35);
                   } else {
-                    desiredClip = 'walk_back';
+                    desiredBase = 'walk_back';
                     desiredScale = THREE.MathUtils.clamp(speed / 3.0, 0.75, 1.35);
                   }
                 } else if (sprinting && speed > 5.8 && localFwd > 3.5) {
-                  desiredClip = 'run';
+                  desiredBase = 'run';
                   desiredScale = THREE.MathUtils.clamp(speed / 7.2, 0.85, 1.32);
                 }
+
+                const pistolDesired = `pistol_${desiredBase}`;
+                const desiredClip = pistol && this.actions.has(pistolDesired) ? pistolDesired : desiredBase;
 
                 const cur = this.currentClipName;
                 const isLateralFlicker =
                   (cur === 'walk' && (desiredClip === 'strafe_left' || desiredClip === 'strafe_right')) ||
-                  ((cur === 'strafe_left' || cur === 'strafe_right') && desiredClip === 'walk');
+                  ((cur === 'strafe_left' || cur === 'strafe_right') && desiredClip === 'walk') ||
+                  (cur === 'pistol_walk' && (desiredClip === 'pistol_strafe_left' || desiredClip === 'pistol_strafe_right')) ||
+                  ((cur === 'pistol_strafe_left' || cur === 'pistol_strafe_right') && desiredClip === 'pistol_walk');
                 if (this.locoHoldTimer > 0 && isLateralFlicker) {
-                  this.playLoopClip(desiredScale, cur, 'walk', 'run');
+                  this.playLoopClip(desiredScale, cur, pistol ? 'pistol_walk' : 'walk', 'walk', 'run');
                 } else {
                   if (cur !== desiredClip) {
                     this.locoHoldTimer = 0.14;
                   }
                   const fallback =
-                    desiredClip === 'walk_back'
+                    desiredBase === 'walk_back'
                       ? 'run_back'
-                      : desiredClip === 'run_back'
+                      : desiredBase === 'run_back'
                         ? 'walk_back'
-                        : desiredClip === 'run'
-                          ? 'walk'
-                          : 'walk';
-                  this.playLoopClip(desiredScale, desiredClip, fallback, 'run');
+                        : 'walk';
+                  this.playLoopClip(desiredScale, desiredClip, desiredBase, fallback, 'run');
                 }
               } else {
-                this.playLoopClip(1.0, 'idle');
+                if (pistol) {
+                  this.playLoopClip(1.0, 'pistol_idle', 'idle');
+                } else {
+                  this.playLoopClip(1.0, 'idle');
+                }
               }
               this.wasCrouching = crouching;
             }

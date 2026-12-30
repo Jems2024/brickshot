@@ -354,6 +354,17 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
       'crouch_to_stand',
       'stand_to_crouch',
       'walk_rifle',
+      'pistol_idle',
+      'pistol_walk',
+      'pistol_walk_back',
+      'pistol_run',
+      'pistol_run_back',
+      'pistol_strafe_left',
+      'pistol_strafe_right',
+      'pistol_jump',
+      'pistol_crouch_idle',
+      'pistol_stand_to_crouch',
+      'pistol_crouch_to_stand',
     ];
     for (const file of ['soldier_red.glb', 'soldier_blue.glb']) {
       const fullPath = path.resolve(process.cwd(), 'public/assets/characters/meshy', file);
@@ -763,24 +774,65 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
     expect(barrelUp.y - barrelDown.y).toBeGreaterThan(0.2);
     expect(headUp.y - headDown.y).toBeGreaterThan(0.3);
 
-    // 4. Switching to compact pistol brings both hands into a two-handed Weaver grip pointing forward;
-    // switching back to rifle restores the wide two-handed rifle hold.
+    // 4. Switching to compact pistol activates real Mixamo pistol_* clips, keeps left cup hand on palmR,
+    // keeps head upright forward, and switching back to rifle restores wide two-handed rifle hold.
     const rHand = trooper.root.getObjectByName('mixamorigRightHand')!;
     const lHand = trooper.root.getObjectByName('mixamorigLeftHand')!;
+    const pR = new THREE.Vector3();
+    const pL = new THREE.Vector3();
+
     trooper.setWeapon('snap9', builder);
+    trooper.updateVisual(0.02, pos, 0, 0, { grounded: true, localFwd: 0, localRight: 0 });
+    expect(trooper.getActiveClipName()).toBe('pistol_idle');
+    trooper.triggerShoot();
+    expect(trooper.getShootKick()).toBe(1.0);
+    expect(trooper.getActiveClipName()).toBe('pistol_idle');
+
     for (let i = 0; i < 15; i++) {
       trooper.updateVisual(0.02, pos, 0, 0, { grounded: true, localFwd: 0, localRight: 0, aimPitch: 0 });
     }
     trooper.root.updateMatrixWorld(true);
-    const pR = new THREE.Vector3();
-    const pL = new THREE.Vector3();
     rHand.getWorldPosition(pR);
     lHand.getWorldPosition(pL);
     const pistolBarrel = new THREE.Vector3(0, 0, -1).applyQuaternion(mount.getWorldQuaternion(new THREE.Quaternion()));
+    const pistolHeadFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(head.getWorldQuaternion(new THREE.Quaternion()));
     expect(pR.distanceTo(pL)).toBeLessThan(0.10);
     expect(pistolBarrel.z).toBeLessThan(-0.95);
+    expect(pistolHeadFwd.z).toBeLessThan(-0.9);
+    expect(Math.abs(pistolHeadFwd.y)).toBeLessThan(0.2);
 
+    // Check full combat pistol locomotion clip selection (advance 0.16s past lateral hysteresis when needed).
+    trooper.updateVisual(0.02, pos, 0, 3.0, { grounded: true, localFwd: 3.0, localRight: 0 });
+    expect(trooper.getActiveClipName()).toBe('pistol_walk');
+    trooper.updateVisual(0.02, pos, 0, 6.5, { grounded: true, localFwd: 6.5, localRight: 0, sprinting: true });
+    expect(trooper.getActiveClipName()).toBe('pistol_run');
+    trooper.updateVisual(0.02, pos, 0, 4.5, { grounded: true, localFwd: 0, localRight: 4.5 });
+    expect(trooper.getActiveClipName()).toBe('pistol_strafe_right');
+    trooper.updateVisual(0.02, pos, 0, 4.5, { grounded: true, localFwd: 0, localRight: -4.5 });
+    expect(trooper.getActiveClipName()).toBe('pistol_strafe_left');
+    trooper.updateVisual(0.02, pos, 0, 2.5, { grounded: true, localFwd: -2.5, localRight: 0 });
+    expect(trooper.getActiveClipName()).toBe('pistol_walk_back');
+    trooper.updateVisual(0.02, pos, 0, 5.0, { grounded: true, localFwd: -5.0, localRight: 0 });
+    expect(trooper.getActiveClipName()).toBe('pistol_run_back');
+    trooper.updateVisual(0.02, pos, 0, 0, { grounded: true, crouching: true });
+    expect(trooper.getActiveClipName()).toBe('pistol_crouch_idle');
+    trooper.updateVisual(0.02, pos, 0, 3.0, { grounded: false, velY: 4.0 });
+    expect(trooper.getActiveClipName()).toBe('pistol_jump');
+
+    // Menu showcases use pistol_walk when pistol is equipped.
+    trooper.setShowcasePose('lobby');
+    trooper.updateVisual(0.02, pos, Math.PI, 0);
+    expect(trooper.getActiveClipName()).toBe('pistol_walk');
+    trooper.setShowcasePose('team');
+    trooper.setWeaponVisible(true);
+    trooper.updateVisual(0.02, pos, Math.PI, 0);
+    expect(trooper.getActiveClipName()).toBe('pistol_walk');
+
+    // Switching back to rifle returns cleanly to idle/walk with wide two-handed hold.
+    trooper.setShowcasePose('combat');
     trooper.setWeapon('ak47', builder);
+    trooper.updateVisual(0.02, pos, 0, 0, { grounded: true, localFwd: 0, localRight: 0 });
+    expect(trooper.getActiveClipName()).toBe('idle');
     for (let i = 0; i < 15; i++) {
       trooper.updateVisual(0.02, pos, 0, 0, { grounded: true, localFwd: 0, localRight: 0, aimPitch: 0 });
     }
