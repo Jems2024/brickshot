@@ -15,7 +15,7 @@ export const BRICK8_RAIL_BLUEPRINT: WeaponBlueprint = {
   displayName: 'BRICK-8 RAIL',
   shortLabel: 'BRICK-8',
   isMelee: false,
-  scale: WEAPON_BRICK_SCALE * 0.78,
+  scale: WEAPON_BRICK_SCALE * 0.96,
   specs: [
     // --- CONTINUOUS 8x2 DARK GREEN TOP RAIL ---
     { gx: 0, y: 0.45, gz: -3.65, sx: 2.0, sz: 8.4, height: 0.72, color: 'darkGreen', studs: true, studCountX: 2, studCountZ: 8, partGroup: 'base' },
@@ -78,7 +78,7 @@ export const BRICK8_RAIL_BLUEPRINT: WeaponBlueprint = {
     { gx: 1.28, y: -0.82, gz: -11.2, sx: 0.5, sz: 1.35, height: 1.56, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 2.42, z: 2.6 },
-  hipPos: { x: 0.165, y: -0.14, z: -0.25 },
+  hipPos: { x: 0.172, y: -0.152, z: -0.27 },
   hipRot: { x: 0.03, y: -0.075, z: -0.015 },
   adsRot: { x: 0, y: 0, z: 0 },
   muzzleLocal: { x: 0, y: -0.2, z: -10.0 },
@@ -87,7 +87,7 @@ export const BRICK8_RAIL_BLUEPRINT: WeaponBlueprint = {
   handRightRot: { x: 0.12, y: 0.08, z: -0.05 },
   handLeftLocal: { x: -0.82, y: -1.1, z: -5.1 },
   handLeftRot: { x: -0.06, y: -0.22, z: 0.48 },
-  worldScale: 0.042,
+  worldScale: 0.0525,
 };
 
 /**
@@ -102,7 +102,7 @@ export const AK47_BLUEPRINT: WeaponBlueprint = {
   displayName: 'AK-BLOCK 47',
   shortLabel: 'AK-47',
   isMelee: false,
-  scale: WEAPON_BRICK_SCALE * 0.76,
+  scale: WEAPON_BRICK_SCALE * 0.95,
   specs: [
     // --- DARK GRAY STAMPED RECEIVER (5x2 studded top dust cover) ---
     { gx: 0, y: -1.25, gz: -0.45, sx: 2.02, sz: 5.4, height: 1.72, color: 'darkGray', studs: false, partGroup: 'base' },
@@ -157,7 +157,7 @@ export const AK47_BLUEPRINT: WeaponBlueprint = {
     { gx: 1.2, y: -0.58, gz: -12.15, sx: 0.5, sz: 1.4, height: 1.48, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 2.26, z: 2.6 },
-  hipPos: { x: 0.165, y: -0.145, z: -0.255 },
+  hipPos: { x: 0.174, y: -0.154, z: -0.275 },
   hipRot: { x: 0.03, y: -0.075, z: -0.015 },
   adsRot: { x: 0, y: 0, z: 0 },
   muzzleLocal: { x: 0, y: 0.0, z: -10.9 },
@@ -166,5 +166,5 @@ export const AK47_BLUEPRINT: WeaponBlueprint = {
   handRightRot: { x: 0.12, y: 0.08, z: -0.05 },
   handLeftLocal: { x: -0.86, y: -0.95, z: -4.95 },
   handLeftRot: { x: -0.06, y: -0.2, z: 0.48 },
-  worldScale: 0.04,
+  worldScale: 0.052,
 };

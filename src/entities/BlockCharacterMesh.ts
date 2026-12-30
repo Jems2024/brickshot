@@ -5,6 +5,7 @@ import { createRoundedBoxGeometry } from '../bricks/BrickGeometryFactory.ts';
 import type { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import type { TeamId, WeaponEvolutionLevel, WeaponId } from '../core/Types.ts';
 import { WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
+import { WEAPON_STATS } from '../weapons/WeaponStats.ts';
 
 export interface CharacterHitTest {
   hit: boolean;
@@ -346,6 +347,16 @@ export class BlockCharacterMesh {
   private readonly axisX = new THREE.Vector3(1, 0, 0);
   private readonly axisY = new THREE.Vector3(0, 1, 0);
   private readonly axisNegZ = new THREE.Vector3(0, 0, -1);
+  private ikPosA = new THREE.Vector3();
+  private ikPosB = new THREE.Vector3();
+  private ikPosC = new THREE.Vector3();
+  private ikToTarget = new THREE.Vector3();
+  private ikBendDir = new THREE.Vector3();
+  private ikDesiredElbow = new THREE.Vector3();
+  private ikDesiredHand = new THREE.Vector3();
+  private ikTargetWorld = new THREE.Vector3();
+  private ikPoleWorld = new THREE.Vector3();
+  private ikChestLocal = new THREE.Vector3();
   private locoHoldTimer = 0;
   private smoothedAimPitch = 0;
 
@@ -453,6 +464,109 @@ export class BlockCharacterMesh {
     this.alignMeshyWeaponToHands();
   }
 
+  private solveTwoBoneArmWorld(
+    upperArm: THREE.Object3D,
+    upperName: string,
+    foreArm: THREE.Object3D,
+    foreName: string,
+    hand: THREE.Object3D,
+    targetWorld: THREE.Vector3,
+    poleWorld: THREE.Vector3,
+  ): void {
+    if (!upperArm.parent || !foreArm.parent) return;
+    this.saveMeshyBoneQuat(upperName);
+    this.saveMeshyBoneQuat(foreName);
+
+    this.root.updateMatrixWorld(true);
+    upperArm.getWorldPosition(this.ikPosA);
+    foreArm.getWorldPosition(this.ikPosB);
+    hand.getWorldPosition(this.ikPosC);
+
+    const len1 = this.ikPosA.distanceTo(this.ikPosB);
+    const len2 = this.ikPosB.distanceTo(this.ikPosC);
+    if (len1 < 1e-4 || len2 < 1e-4) return;
+
+    this.ikToTarget.copy(targetWorld).sub(this.ikPosA);
+    const maxReach = (len1 + len2) * 0.992;
+    const minReach = Math.abs(len1 - len2) + 0.02;
+    const dist = THREE.MathUtils.clamp(this.ikToTarget.length(), minReach, maxReach);
+    if (this.ikToTarget.lengthSq() < 1e-8) return;
+    this.ikToTarget.normalize();
+
+    const cosAlpha = THREE.MathUtils.clamp((len1 * len1 + dist * dist - len2 * len2) / (2 * len1 * dist), -1, 1);
+    const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
+
+    this.ikBendDir.copy(poleWorld).sub(this.ikPosA);
+    this.ikBendDir.addScaledVector(this.ikToTarget, -this.ikBendDir.dot(this.ikToTarget));
+    if (this.ikBendDir.lengthSq() < 1e-6) {
+      this.ikBendDir.set(0, -1, 0);
+    }
+    this.ikBendDir.normalize();
+
+    this.ikDesiredElbow
+      .copy(this.ikPosA)
+      .addScaledVector(this.ikToTarget, len1 * cosAlpha)
+      .addScaledVector(this.ikBendDir, len1 * sinAlpha);
+    this.ikDesiredHand.copy(this.ikPosA).addScaledVector(this.ikToTarget, dist);
+
+    // 1. Swing upperArm in parent-local space toward desired elbow.
+    this.tmpVecA.copy(this.ikPosB).sub(this.ikPosA);
+    this.tmpVecB.copy(this.ikDesiredElbow).sub(this.ikPosA);
+    if (this.setDeltaBetweenUnitVectors(this.tmpVecA, this.tmpVecB, this.tmpDeltaQ)) {
+      upperArm.parent.getWorldQuaternion(this.tmpParentWorldQ);
+      this.tmpRootWorldQInv.copy(this.tmpParentWorldQ).invert();
+      this.tmpLocalPreQ.copy(this.tmpRootWorldQInv).multiply(this.tmpDeltaQ).multiply(this.tmpParentWorldQ);
+      upperArm.quaternion.premultiply(this.tmpLocalPreQ);
+    }
+
+    // 2. Recompute foreArm -> hand and swing foreArm toward desired hand.
+    this.root.updateMatrixWorld(true);
+    foreArm.getWorldPosition(this.ikPosB);
+    hand.getWorldPosition(this.ikPosC);
+    this.tmpVecA.copy(this.ikPosC).sub(this.ikPosB);
+    this.tmpVecB.copy(this.ikDesiredHand).sub(this.ikPosB);
+    if (this.setDeltaBetweenUnitVectors(this.tmpVecA, this.tmpVecB, this.tmpDeltaQ)) {
+      foreArm.parent.getWorldQuaternion(this.tmpParentWorldQ);
+      this.tmpRootWorldQInv.copy(this.tmpParentWorldQ).invert();
+      this.tmpLocalPreQ.copy(this.tmpRootWorldQInv).multiply(this.tmpDeltaQ).multiply(this.tmpParentWorldQ);
+      foreArm.quaternion.premultiply(this.tmpLocalPreQ);
+    }
+  }
+
+  private applyMeshyPistolGrip(aimPitch = 0): void {
+    if (!this.isMeshy || !this.weaponMount.visible || WEAPON_STATS[this.weaponId].category !== 'pistol') return;
+    const spine2 = this.meshyBones.get('mixamorigSpine2');
+    const rArm = this.meshyBones.get('mixamorigRightArm');
+    const rFore = this.meshyBones.get('mixamorigRightForeArm');
+    const rHand = this.meshyBones.get('mixamorigRightHand');
+    const lArm = this.meshyBones.get('mixamorigLeftArm');
+    const lFore = this.meshyBones.get('mixamorigLeftForeArm');
+    const lHand = this.meshyBones.get('mixamorigLeftHand');
+    if (!spine2 || !rArm || !rFore || !rHand || !lArm || !lFore || !lHand) return;
+
+    this.root.updateMatrixWorld(true);
+    spine2.getWorldPosition(this.ikChestLocal);
+    this.root.worldToLocal(this.ikChestLocal);
+
+    const fwdDist = 0.28;
+    const dy = Math.sin(aimPitch) * fwdDist - 0.04;
+    const dz = -Math.cos(aimPitch) * fwdDist;
+
+    // Right dominant shooting hand
+    this.ikTargetWorld.set(0.035, this.ikChestLocal.y + dy, this.ikChestLocal.z + dz);
+    this.root.localToWorld(this.ikTargetWorld);
+    this.ikPoleWorld.set(0.28, this.ikChestLocal.y - 0.28, this.ikChestLocal.z - 0.04);
+    this.root.localToWorld(this.ikPoleWorld);
+    this.solveTwoBoneArmWorld(rArm, 'mixamorigRightArm', rFore, 'mixamorigRightForeArm', rHand, this.ikTargetWorld, this.ikPoleWorld);
+
+    // Left support cup hand tucked neatly beside/under the right grip
+    this.ikTargetWorld.set(-0.005, this.ikChestLocal.y + dy - 0.012, this.ikChestLocal.z + dz - 0.01);
+    this.root.localToWorld(this.ikTargetWorld);
+    this.ikPoleWorld.set(-0.28, this.ikChestLocal.y - 0.28, this.ikChestLocal.z - 0.04);
+    this.root.localToWorld(this.ikPoleWorld);
+    this.solveTwoBoneArmWorld(lArm, 'mixamorigLeftArm', lFore, 'mixamorigLeftForeArm', lHand, this.ikTargetWorld, this.ikPoleWorld);
+  }
+
   /**
    * Aligns the equipped brick weapon directly between right and left Mixamo palms
    * in root-local space so every firearm aims forward along the soldier's hands
@@ -468,14 +582,26 @@ export class BlockCharacterMesh {
       .applyMatrix4(this.meshyRightHand.matrixWorld)
       .applyMatrix4(this.tmpInvRoot);
 
+    const bp = WEAPON_BLUEPRINTS[this.weaponId];
+    const ws = bp.worldScale;
+
+    if (WEAPON_STATS[this.weaponId].category === 'pistol') {
+      // Compact two-handed Weaver pistol stance aims straight forward along root -Z (+ smoothed pitch).
+      this.tmpEuler.set(this.showcasePose === 'combat' ? this.smoothedAimPitch : 0, 0, 0, 'YXZ');
+      this.weaponMount.quaternion.setFromEuler(this.tmpEuler);
+      this.tmpGripOffset
+        .set(0, bp.handRightLocal.y * ws, bp.handRightLocal.z * ws)
+        .applyQuaternion(this.weaponMount.quaternion);
+      this.weaponMount.position.copy(this.tmpPalmR).sub(this.tmpGripOffset);
+      return;
+    }
+
     if (this.meshyLeftHand) {
       this.tmpPalmL
         .set(0, 5.5, 0)
         .applyMatrix4(this.meshyLeftHand.matrixWorld)
         .applyMatrix4(this.tmpInvRoot);
 
-      const bp = WEAPON_BLUEPRINTS[this.weaponId];
-      const ws = bp.worldScale;
       const gripToForeY = (bp.handLeftLocal.y - bp.handRightLocal.y) * ws;
 
       this.tmpDir.set(
@@ -1081,7 +1207,13 @@ export class BlockCharacterMesh {
     }
 
     // 2. Align chest yaw so the palm-to-palm weapon line points straight forward (-Z).
-    if (this.meshyRightHand && this.meshyLeftHand && this.weaponMount.visible) {
+    // Skip for compact pistols whose palms cup side-by-side in Weaver stance.
+    if (
+      WEAPON_STATS[this.weaponId].category !== 'pistol' &&
+      this.meshyRightHand &&
+      this.meshyLeftHand &&
+      this.weaponMount.visible
+    ) {
       this.root.updateMatrixWorld(true);
       this.tmpInvRoot.copy(this.root.matrixWorld).invert();
       this.tmpPalmR.set(0, 5.5, 0).applyMatrix4(this.meshyRightHand.matrixWorld).applyMatrix4(this.tmpInvRoot);
@@ -1193,6 +1325,7 @@ export class BlockCharacterMesh {
       this.mixer.update(0.001);
       if (this.isMeshy) {
         this.applyMeshyUprightPosture(false, 0, false);
+        this.applyMeshyPistolGrip(0);
         this.alignMeshyWeaponToHands();
       }
     }
@@ -1294,6 +1427,7 @@ export class BlockCharacterMesh {
           this.restoreMeshyPostureOverrides();
           this.mixer.update(dt);
           this.applyMeshyUprightPosture(false);
+          this.applyMeshyPistolGrip(0);
           this.alignMeshyWeaponToHands();
           return;
         }
@@ -1338,6 +1472,7 @@ export class BlockCharacterMesh {
       this.restoreMeshyPostureOverrides();
       this.mixer.update(dt);
       this.applyMeshyUprightPosture(false);
+      this.applyMeshyPistolGrip(0);
       this.alignMeshyWeaponToHands();
       return;
     }
@@ -1547,6 +1682,9 @@ export class BlockCharacterMesh {
       if (this.isMeshy) {
         if (!this.isDead && grounded && !sliding) {
           this.applyMeshyUprightPosture(this.currentClipName === 'run', this.smoothedAimPitch, crouching);
+        }
+        if (!this.isDead) {
+          this.applyMeshyPistolGrip(this.smoothedAimPitch);
         }
         this.alignMeshyWeaponToHands();
       }

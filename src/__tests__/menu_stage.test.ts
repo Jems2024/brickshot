@@ -223,6 +223,21 @@ describe('4-Page Cyberpunk Menu Stage 3D, SettingsStore & Mobile Optimization', 
     stage.zoomWeapon(2000);
     expect(stage.getWeaponRotation().zoom).toBeGreaterThanOrEqual(0.72);
 
+    // Arsenal 360° preview preserves relative weapon class sizes (snipers >> pistols).
+    const measurePreviewZ = (id: 'snap9' | 'block50Cal'): number => {
+      stage.setPreviewWeapon(id);
+      const grp = stage.root.getObjectByName(`arsenal_preview_${id}`)!;
+      grp.updateMatrixWorld(true);
+      const prevVis = grp.visible;
+      grp.visible = true;
+      const box = new THREE.Box3().setFromObject(grp);
+      grp.visible = prevVis;
+      return box.getSize(new THREE.Vector3()).z;
+    };
+    const snapSpan = measurePreviewZ('snap9');
+    const fiftySpan = measurePreviewZ('block50Cal');
+    expect(fiftySpan / Math.max(0.01, snapSpan)).toBeGreaterThan(2.5);
+
     stage.dispose();
     palette.dispose();
     geom.dispose();

@@ -763,6 +763,32 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
     expect(barrelUp.y - barrelDown.y).toBeGreaterThan(0.2);
     expect(headUp.y - headDown.y).toBeGreaterThan(0.3);
 
+    // 4. Switching to compact pistol brings both hands into a two-handed Weaver grip pointing forward;
+    // switching back to rifle restores the wide two-handed rifle hold.
+    const rHand = trooper.root.getObjectByName('mixamorigRightHand')!;
+    const lHand = trooper.root.getObjectByName('mixamorigLeftHand')!;
+    trooper.setWeapon('snap9', builder);
+    for (let i = 0; i < 15; i++) {
+      trooper.updateVisual(0.02, pos, 0, 0, { grounded: true, localFwd: 0, localRight: 0, aimPitch: 0 });
+    }
+    trooper.root.updateMatrixWorld(true);
+    const pR = new THREE.Vector3();
+    const pL = new THREE.Vector3();
+    rHand.getWorldPosition(pR);
+    lHand.getWorldPosition(pL);
+    const pistolBarrel = new THREE.Vector3(0, 0, -1).applyQuaternion(mount.getWorldQuaternion(new THREE.Quaternion()));
+    expect(pR.distanceTo(pL)).toBeLessThan(0.10);
+    expect(pistolBarrel.z).toBeLessThan(-0.95);
+
+    trooper.setWeapon('ak47', builder);
+    for (let i = 0; i < 15; i++) {
+      trooper.updateVisual(0.02, pos, 0, 0, { grounded: true, localFwd: 0, localRight: 0, aimPitch: 0 });
+    }
+    trooper.root.updateMatrixWorld(true);
+    rHand.getWorldPosition(pR);
+    lHand.getWorldPosition(pL);
+    expect(pR.distanceTo(pL)).toBeGreaterThan(0.25);
+
     trooper.dispose();
     palette.dispose();
     geom.dispose();

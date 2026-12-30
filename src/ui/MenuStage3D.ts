@@ -594,7 +594,9 @@ export class MenuStage3D {
     bbox.getCenter(center);
 
     const maxDim = Math.max(0.1, size.x, size.y, size.z);
-    const normScale = 1.56 / maxDim;
+    const worldMaxDim = (maxDim / Math.max(1e-4, bp.scale)) * bp.worldScale;
+    const targetSpan = THREE.MathUtils.clamp(worldMaxDim * 1.45, 0.44, 1.82);
+    const normScale = targetSpan / maxDim;
     const wrapper = new THREE.Group();
     wrapper.name = `arsenal_preview_${id}`;
     model.root.scale.multiplyScalar(normScale);

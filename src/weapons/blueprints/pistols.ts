@@ -14,7 +14,7 @@ export const SNAP9_BLUEPRINT: WeaponBlueprint = {
   displayName: 'SNAP-9',
   shortLabel: 'PISTOLA',
   isMelee: false,
-  scale: WEAPON_BRICK_SCALE * 0.88,
+  scale: WEAPON_BRICK_SCALE * 0.72,
   specs: [
     // --- SLIDE (Orange rear + Red mid, 2 studs wide) ---
     { gx: 0, y: 0.05, gz: -0.9, sx: 2, sz: 3, height: 'plate', color: 'orange', studs: true, partGroup: 'slide' },
@@ -74,7 +74,7 @@ export const SNAP9_BLUEPRINT: WeaponBlueprint = {
     { gx: 1.32, y: -0.58, gz: -8.35, sx: 0.46, sz: 1.15, height: 1.38, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 1.72, z: 2.2 },
-  hipPos: { x: 0.145, y: -0.115, z: -0.255 },
+  hipPos: { x: 0.125, y: -0.125, z: -0.31 },
   hipRot: { x: 0.04, y: -0.12, z: -0.02 },
   adsRot: { x: 0, y: 0, z: 0 },
   muzzleLocal: { x: 0, y: 0.1, z: -7.45 },
@@ -83,7 +83,7 @@ export const SNAP9_BLUEPRINT: WeaponBlueprint = {
   handRightRot: { x: 0.12, y: 0.08, z: -0.06 },
   handLeftLocal: { x: -0.78, y: -2.18, z: 0.58 },
   handLeftRot: { x: 0.18, y: -0.26, z: 0.24 },
-  worldScale: 0.048,
+  worldScale: 0.03,
 };
 
 /**
@@ -100,7 +100,7 @@ export const EAGLE50_BLUEPRINT: WeaponBlueprint = {
   displayName: 'BLOCK EAGLE .50',
   shortLabel: 'EAGLE .50',
   isMelee: false,
-  scale: WEAPON_BRICK_SCALE * 0.85,
+  scale: WEAPON_BRICK_SCALE * 0.74,
   specs: [
     // --- HEAVY SILVER SLIDE (8x2 studded top barrel + rear sight ears) ---
     { gx: 0, y: 0.0, gz: -4.2, sx: 2.0, sz: 7.4, height: 1.02, color: 'silver', studs: false, partGroup: 'slide' },
@@ -159,7 +159,7 @@ export const EAGLE50_BLUEPRINT: WeaponBlueprint = {
     { gx: 1.42, y: -0.64, gz: -10.35, sx: 0.48, sz: 1.28, height: 1.68, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 1.96, z: 2.4 },
-  hipPos: { x: 0.155, y: -0.115, z: -0.275 },
+  hipPos: { x: 0.132, y: -0.122, z: -0.305 },
   hipRot: { x: 0.04, y: -0.12, z: -0.02 },
   adsRot: { x: 0, y: 0, z: 0 },
   muzzleLocal: { x: 0, y: 0.25, z: -9.3 },
@@ -168,5 +168,5 @@ export const EAGLE50_BLUEPRINT: WeaponBlueprint = {
   handRightRot: { x: 0.12, y: 0.08, z: -0.06 },
   handLeftLocal: { x: -0.82, y: -2.35, z: 0.35 },
   handLeftRot: { x: 0.18, y: -0.26, z: 0.24 },
-  worldScale: 0.046,
+  worldScale: 0.0295,
 };

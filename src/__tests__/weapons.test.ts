@@ -571,4 +571,70 @@ describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
     palette.dispose();
     geom.dispose();
   });
+
+  it('enforces true-to-class weapon length hierarchy in both first-person and third-person scales', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+
+    const measureBaseLength = (id: (typeof ALL_WEAPON_IDS)[number], scale: number): number => {
+      const bp = WEAPON_BLUEPRINTS[id];
+      const model = builder.buildModel(bp.specs, scale);
+      model.parts.evo2.visible = false;
+      model.parts.evo3.visible = false;
+      model.parts.evo4.visible = false;
+      model.root.updateMatrixWorld(true);
+      const box = new THREE.Box3();
+      model.root.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.geometry) return;
+        let cur: THREE.Object3D | null = mesh;
+        while (cur) {
+          if (!cur.visible) return;
+          cur = cur.parent;
+        }
+        mesh.geometry.computeBoundingBox();
+        if (mesh.geometry.boundingBox) {
+          box.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld));
+        }
+      });
+      return box.getSize(new THREE.Vector3()).z;
+    };
+
+    const fpLen = Object.fromEntries(ALL_WEAPON_IDS.map((id) => [id, measureBaseLength(id, WEAPON_BLUEPRINTS[id].scale)]));
+    const wpLen = Object.fromEntries(
+      ALL_WEAPON_IDS.map((id) => [id, measureBaseLength(id, WEAPON_BLUEPRINTS[id].worldScale)]),
+    );
+
+    const maxPistolFp = Math.max(fpLen.snap9, fpLen.eagle50);
+    const minSmgFp = Math.min(fpLen.brickP90, fpLen.arcBlaster);
+    const minLongFp = Math.min(fpLen.brick8Rail, fpLen.ak47, fpLen.brickPump12, fpLen.auto12);
+    const minSniperFp = Math.min(fpLen.boltAwp, fpLen.block50Cal);
+
+    expect(maxPistolFp).toBeLessThan(minSmgFp);
+    expect(Math.max(fpLen.brickP90, fpLen.arcBlaster)).toBeLessThan(minLongFp);
+    expect(Math.max(fpLen.brick8Rail, fpLen.ak47, fpLen.brickPump12, fpLen.auto12)).toBeLessThan(minSniperFp);
+
+    expect(fpLen.brick8Rail / fpLen.snap9).toBeGreaterThan(2.4);
+    expect(fpLen.ak47 / fpLen.snap9).toBeGreaterThan(2.4);
+    expect(fpLen.boltAwp / fpLen.snap9).toBeGreaterThan(3.2);
+    expect(fpLen.block50Cal / fpLen.snap9).toBeGreaterThan(3.2);
+
+    const maxPistolWp = Math.max(wpLen.snap9, wpLen.eagle50);
+    const minSmgWp = Math.min(wpLen.brickP90, wpLen.arcBlaster);
+    const minLongWp = Math.min(wpLen.brick8Rail, wpLen.ak47, wpLen.brickPump12, wpLen.auto12);
+    const minSniperWp = Math.min(wpLen.boltAwp, wpLen.block50Cal);
+
+    expect(maxPistolWp).toBeLessThan(minSmgWp);
+    expect(Math.max(wpLen.brickP90, wpLen.arcBlaster)).toBeLessThan(minLongWp);
+    expect(Math.max(wpLen.brick8Rail, wpLen.ak47, wpLen.brickPump12, wpLen.auto12)).toBeLessThan(minSniperWp);
+
+    expect(wpLen.brick8Rail / wpLen.snap9).toBeGreaterThan(3.3);
+    expect(wpLen.ak47 / wpLen.snap9).toBeGreaterThan(3.3);
+    expect(wpLen.boltAwp / wpLen.snap9).toBeGreaterThan(4.4);
+    expect(wpLen.block50Cal / wpLen.snap9).toBeGreaterThan(4.4);
+
+    palette.dispose();
+    geom.dispose();
+  });
 });

@@ -15,7 +15,7 @@ export const ARC_BLASTER_BLUEPRINT: WeaponBlueprint = {
   displayName: 'ARC-BLASTER',
   shortLabel: 'ARC SMG',
   isMelee: false,
-  scale: WEAPON_BRICK_SCALE * 0.82,
+  scale: WEAPON_BRICK_SCALE * 0.86,
   specs: [
     // --- TOP DARK GREEN RAIL (5x2 + rear) + FRONT SIGHT ---
     { gx: 0, y: 0.45, gz: -3.1, sx: 2.0, sz: 8.6, height: 0.64, color: 'darkGreen', studs: true, studCountX: 2, studCountZ: 8, partGroup: 'base' },
@@ -78,7 +78,7 @@ export const ARC_BLASTER_BLUEPRINT: WeaponBlueprint = {
     { gx: 1.26, y: -0.68, gz: -9.95, sx: 0.48, sz: 1.25, height: 1.48, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 2.24, z: 2.6 },
-  hipPos: { x: 0.16, y: -0.145, z: -0.27 },
+  hipPos: { x: 0.158, y: -0.145, z: -0.275 },
   hipRot: { x: 0.03, y: -0.09, z: -0.02 },
   adsRot: { x: 0, y: 0, z: 0 },
   muzzleLocal: { x: 0, y: -0.1, z: -8.9 },
@@ -87,7 +87,7 @@ export const ARC_BLASTER_BLUEPRINT: WeaponBlueprint = {
   handRightRot: { x: 0.12, y: 0.06, z: -0.05 },
   handLeftLocal: { x: -0.78, y: -2.1, z: -5.2 },
   handLeftRot: { x: 0.06, y: -0.18, z: 0.34 },
-  worldScale: 0.044,
+  worldScale: 0.045,
 };
 
 /**
@@ -103,7 +103,7 @@ export const BRICK_P90_BLUEPRINT: WeaponBlueprint = {
   displayName: 'BRICK-P90',
   shortLabel: 'P90',
   isMelee: false,
-  scale: WEAPON_BRICK_SCALE * 0.82,
+  scale: WEAPON_BRICK_SCALE * 0.86,
   specs: [
     // --- OLIVE BULLPUP REAR BODY (4x3 solid block stack) ---
     { gx: 0, y: -1.65, gz: 1.55, sx: 2.1, sz: 5.0, height: 2.2, color: 'olive', studs: false, partGroup: 'base' },
@@ -158,7 +158,7 @@ export const BRICK_P90_BLUEPRINT: WeaponBlueprint = {
     { gx: 1.24, y: -0.68, gz: -8.05, sx: 0.48, sz: 1.22, height: 1.5, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 1.78, z: 2.8 },
-  hipPos: { x: 0.165, y: -0.125, z: -0.24 },
+  hipPos: { x: 0.155, y: -0.13, z: -0.27 },
   hipRot: { x: 0.03, y: -0.09, z: -0.02 },
   adsRot: { x: 0, y: 0, z: 0 },
   muzzleLocal: { x: 0, y: 0.0, z: -6.9 },
@@ -167,5 +167,5 @@ export const BRICK_P90_BLUEPRINT: WeaponBlueprint = {
   handRightRot: { x: 0.1, y: 0.06, z: -0.05 },
   handLeftLocal: { x: -0.78, y: -1.55, z: -3.55 },
   handLeftRot: { x: 0.06, y: -0.2, z: 0.36 },
-  worldScale: 0.044,
+  worldScale: 0.045,
 };

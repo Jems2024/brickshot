@@ -14,7 +14,7 @@ export const BOLT_AWP_BLUEPRINT: WeaponBlueprint = {
   displayName: 'BOLT-AWP .338',
   shortLabel: 'AWP .338',
   isMelee: false,
-  scale: WEAPON_BRICK_SCALE * 0.72,
+  scale: WEAPON_BRICK_SCALE * 0.98,
   specs: [
     // --- OLIVE 8x2 CHASSIS & THUMBHOLE STOCK ---
     { gx: 0, y: -1.35, gz: -2.6, sx: 1.9, sz: 7.4, height: 1.35, color: 'olive', studs: false, partGroup: 'base' },
@@ -75,7 +75,7 @@ export const BOLT_AWP_BLUEPRINT: WeaponBlueprint = {
     { gx: 1.24, y: -0.52, gz: -15.2, sx: 0.5, sz: 1.55, height: 1.72, color: 'energyGold', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 2.24, z: 2.8 },
-  hipPos: { x: 0.175, y: -0.155, z: -0.245 },
+  hipPos: { x: 0.184, y: -0.164, z: -0.285 },
   hipRot: { x: 0.03, y: -0.075, z: -0.015 },
   adsRot: { x: 0, y: 0, z: 0 },
   muzzleLocal: { x: 0, y: 0.2, z: -13.6 },
@@ -84,7 +84,7 @@ export const BOLT_AWP_BLUEPRINT: WeaponBlueprint = {
   handRightRot: { x: 0.12, y: 0.08, z: -0.05 },
   handLeftLocal: { x: -0.82, y: -1.25, z: -4.4 },
   handLeftRot: { x: -0.05, y: -0.2, z: 0.44 },
-  worldScale: 0.034,
+  worldScale: 0.054,
 };
 
 /**
@@ -100,7 +100,7 @@ export const BLOCK_50CAL_BLUEPRINT: WeaponBlueprint = {
   displayName: 'BLOCK-50 CAL',
   shortLabel: '.50 CAL',
   isMelee: false,
-  scale: WEAPON_BRICK_SCALE * 0.68,
+  scale: WEAPON_BRICK_SCALE * 1.0,
   specs: [
     // --- HEAVY DARK GRAY RECEIVER & VENTED SHROUD ---
     { gx: 0, y: -1.35, gz: -0.15, sx: 2.15, sz: 6.2, height: 2.15, color: 'darkGray', studs: true, studCountX: 2, studCountZ: 6, partGroup: 'base' },
@@ -173,7 +173,7 @@ export const BLOCK_50CAL_BLUEPRINT: WeaponBlueprint = {
     { gx: 1.62, y: -0.88, gz: -18.5, sx: 0.56, sz: 1.65, height: 2.24, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 2.35, z: 3.0 },
-  hipPos: { x: 0.185, y: -0.155, z: -0.25 },
+  hipPos: { x: 0.192, y: -0.168, z: -0.29 },
   hipRot: { x: 0.03, y: -0.075, z: -0.015 },
   adsRot: { x: 0, y: 0, z: 0 },
   muzzleLocal: { x: 0, y: 0.15, z: -17.1 },
@@ -182,5 +182,5 @@ export const BLOCK_50CAL_BLUEPRINT: WeaponBlueprint = {
   handRightRot: { x: 0.12, y: 0.08, z: -0.05 },
   handLeftLocal: { x: -0.88, y: -1.05, z: -5.2 },
   handLeftRot: { x: -0.05, y: -0.2, z: 0.44 },
-  worldScale: 0.031,
+  worldScale: 0.053,
 };

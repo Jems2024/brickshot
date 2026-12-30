@@ -14,7 +14,7 @@ export const BRICK_PUMP12_BLUEPRINT: WeaponBlueprint = {
   displayName: 'BRICK-PUMP 12',
   shortLabel: 'PUMP 12',
   isMelee: false,
-  scale: WEAPON_BRICK_SCALE * 0.78,
+  scale: WEAPON_BRICK_SCALE * 0.96,
   specs: [
     // --- DARK GRAY RECEIVER & SILVER EJECTION PORT ---
     { gx: 0, y: -1.15, gz: 0.1, sx: 2.04, sz: 4.5, height: 1.72, color: 'darkGray', studs: true, studCountX: 2, studCountZ: 4, partGroup: 'base' },
@@ -69,7 +69,7 @@ export const BRICK_PUMP12_BLUEPRINT: WeaponBlueprint = {
     { gx: 1.36, y: -0.38, gz: -11.6, sx: 0.5, sz: 1.35, height: 1.56, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 1.55, z: 2.6 },
-  hipPos: { x: 0.165, y: -0.145, z: -0.255 },
+  hipPos: { x: 0.172, y: -0.152, z: -0.28 },
   hipRot: { x: 0.03, y: -0.075, z: -0.015 },
   adsRot: { x: 0, y: 0, z: 0 },
   muzzleLocal: { x: 0, y: 0.2, z: -9.8 },
@@ -78,7 +78,7 @@ export const BRICK_PUMP12_BLUEPRINT: WeaponBlueprint = {
   handRightRot: { x: 0.18, y: 0.08, z: -0.04 },
   handLeftLocal: { x: -0.85, y: -1.25, z: -5.2 },
   handLeftRot: { x: -0.04, y: -0.2, z: 0.45 },
-  worldScale: 0.04,
+  worldScale: 0.053,
 };
 
 /**
@@ -94,7 +94,7 @@ export const AUTO12_BLUEPRINT: WeaponBlueprint = {
   displayName: 'AUTO-12 BLOCK',
   shortLabel: 'AUTO-12',
   isMelee: false,
-  scale: WEAPON_BRICK_SCALE * 0.76,
+  scale: WEAPON_BRICK_SCALE * 0.94,
   specs: [
     // --- DARK GRAY BOXY 5x2 RECEIVER & WIDE STUDDED FOREND ---
     { gx: 0, y: -1.2, gz: -0.35, sx: 2.15, sz: 5.2, height: 2.0, color: 'darkGray', studs: true, studCountX: 2, studCountZ: 6, partGroup: 'base' },
@@ -145,7 +145,7 @@ export const AUTO12_BLUEPRINT: WeaponBlueprint = {
     { gx: 1.38, y: -0.86, gz: -10.65, sx: 0.52, sz: 1.38, height: 1.66, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 2.38, z: 2.6 },
-  hipPos: { x: 0.17, y: -0.14, z: -0.245 },
+  hipPos: { x: 0.178, y: -0.154, z: -0.27 },
   hipRot: { x: 0.03, y: -0.08, z: -0.015 },
   adsRot: { x: 0, y: 0, z: 0 },
   muzzleLocal: { x: 0, y: -0.1, z: -9.4 },
@@ -154,5 +154,5 @@ export const AUTO12_BLUEPRINT: WeaponBlueprint = {
   handRightRot: { x: 0.12, y: 0.08, z: -0.05 },
   handLeftLocal: { x: -0.92, y: -1.05, z: -4.95 },
   handLeftRot: { x: -0.05, y: -0.2, z: 0.45 },
-  worldScale: 0.039,
+  worldScale: 0.051,
 };
