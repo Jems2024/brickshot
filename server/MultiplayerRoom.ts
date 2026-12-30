@@ -630,6 +630,10 @@ export class MultiplayerRoom {
     victim.state.hitStunTimer = 0.14;
     victim.hitFlashSeq++;
 
+    if (victim.hp > 0) {
+      victim.ai?.notifyHit(attacker.state.pos, attacker.id);
+    }
+
     if (victim.hp <= 0) {
       victim.hp = 0;
       victim.alive = false;
@@ -799,6 +803,7 @@ export class MultiplayerRoom {
           c.reloadTimer = 0;
           c.reloadWeaponId = null;
           c.inputQueue.length = 0;
+          c.ai?.resetOnRespawn();
         }
         continue;
       }
@@ -879,11 +884,13 @@ export class MultiplayerRoom {
           cubePositions,
           this.mode === 'ffa',
           this.world,
+          c.hp / Math.max(1, c.maxHp),
         );
         let diff = dec.desiredYaw - c.state.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         c.state.yaw += diff * Math.min(1, dt * 8.5);
+        c.state.pitch = dec.aimPitch;
         stepCharacterPhysics(
           c.state,
           {

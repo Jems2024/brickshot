@@ -634,4 +634,137 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
     palette.dispose();
     geom.dispose();
   });
+
+  it('stops clamped death blend on respawn and aligns spine, rifle yaw, and aimPitch in root space on real Meshy GLB', () => {
+    const fullPath = path.resolve(process.cwd(), 'public/assets/characters/meshy/soldier_blue.glb');
+    const buf = fs.readFileSync(fullPath);
+    const jsonLen = buf.readUInt32LE(12);
+    const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as {
+      nodes: { name?: string; translation?: number[]; rotation?: number[]; scale?: number[]; children?: number[] }[];
+      accessors: { bufferView: number; byteOffset?: number; count: number; type: string }[];
+      bufferViews: { byteOffset?: number }[];
+      animations: {
+        name: string;
+        samplers: { input: number; output: number }[];
+        channels: { sampler: number; target: { node: number; path: string } }[];
+      }[];
+    };
+    const bin = buf.subarray(20 + jsonLen + 8);
+    const readAccessor = (idx: number): Float32Array => {
+      const acc = gltf.accessors[idx];
+      const bv = gltf.bufferViews[acc.bufferView];
+      const off = (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0);
+      const comps = acc.type === 'VEC4' ? 4 : acc.type === 'VEC3' ? 3 : 1;
+      const arr = new Float32Array(acc.count * comps);
+      for (let i = 0; i < arr.length; i++) arr[i] = bin.readFloatLE(off + i * 4);
+      return arr;
+    };
+
+    const objs = gltf.nodes.map((n) => {
+      const o = new THREE.Object3D();
+      o.name = n.name ?? '';
+      if (n.translation) o.position.fromArray(n.translation);
+      if (n.rotation) o.quaternion.fromArray(n.rotation);
+      if (n.scale) o.scale.fromArray(n.scale);
+      return o;
+    });
+    gltf.nodes.forEach((n, i) => (n.children ?? []).forEach((c) => objs[i].add(objs[c])));
+    const rigRoot = new THREE.Group();
+    objs.filter((o) => !o.parent).forEach((r) => rigRoot.add(r));
+
+    const clips = gltf.animations.map((anim) => {
+      const tracks: THREE.KeyframeTrack[] = [];
+      for (const ch of anim.channels) {
+        const samp = anim.samplers[ch.sampler];
+        const times = Array.from(readAccessor(samp.input));
+        const vals = Array.from(readAccessor(samp.output));
+        const nodeName = gltf.nodes[ch.target.node].name ?? '';
+        if (ch.target.path === 'rotation') {
+          tracks.push(new THREE.QuaternionKeyframeTrack(`${nodeName}.quaternion`, times, vals));
+        } else if (ch.target.path === 'translation') {
+          tracks.push(new THREE.VectorKeyframeTrack(`${nodeName}.position`, times, vals));
+        }
+      }
+      return new THREE.AnimationClip(anim.name, -1, tracks);
+    });
+
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+    const assets = {
+      cloneMeshyCharacter: () => ({ scene: rigRoot, animations: clips }),
+    } as unknown as AssetLibrary;
+
+    const trooper = new BlockCharacterMesh('blue', 'brick8Rail', builder, palette, assets);
+    const pos = { x: 0, y: 0, z: 0 };
+    const head = trooper.root.getObjectByName('mixamorigHead')!;
+    const hips = trooper.root.getObjectByName('mixamorigHips')!;
+    const spine2 = trooper.root.getObjectByName('mixamorigSpine2')!;
+    const mount = trooper.root.getObjectByName('trooper_weapon_mount')!;
+
+    // 1. Death -> Respawn must completely clear clamped death corpse weight (zero zombie-crab pose).
+    trooper.updateVisual(0.016, pos, 0, 3.5, { grounded: true, localFwd: 3.5, localRight: 0 });
+    trooper.triggerDeath();
+    for (let i = 0; i < 180; i++) trooper.updateVisual(0.02, pos, 0, 0);
+    trooper.resetAlive();
+    for (let i = 0; i < 60; i++) {
+      trooper.updateVisual(0.016, pos, 0, 3.5, { grounded: true, localFwd: 3.5, localRight: 0 });
+    }
+    trooper.root.updateMatrixWorld(true);
+    const headP = new THREE.Vector3();
+    const hipsP = new THREE.Vector3();
+    const spineQ = new THREE.Quaternion();
+    head.getWorldPosition(headP);
+    hips.getWorldPosition(hipsP);
+    spine2.getWorldQuaternion(spineQ);
+    const spineUp = new THREE.Vector3(0, 1, 0).applyQuaternion(spineQ);
+    const tiltDeg = (Math.acos(Math.max(-1, Math.min(1, spineUp.y))) * 180) / Math.PI;
+    expect(hipsP.y).toBeGreaterThan(0.78);
+    expect(headP.y).toBeGreaterThan(1.35);
+    expect(tiltDeg).toBeLessThan(15);
+
+    // 2. Root-space posture & rifle yaw solver across idle, walk, strafe_right, and crouch_walk.
+    const checkCases: [string, number, { grounded: boolean; crouching?: boolean; localFwd: number; localRight: number }][] = [
+      ['idle', 0, { grounded: true, localFwd: 0, localRight: 0 }],
+      ['walk', 3.5, { grounded: true, localFwd: 3.5, localRight: 0 }],
+      ['strafe_right', 4.5, { grounded: true, localFwd: 0, localRight: 4.5 }],
+      ['crouch_walk', 2.8, { grounded: true, crouching: true, localFwd: 2.8, localRight: 0 }],
+    ];
+    for (const [label, spd, motion] of checkCases) {
+      for (let i = 0; i < 20; i++) trooper.updateVisual(0.02, pos, 0.7, spd, motion);
+      trooper.root.updateMatrixWorld(true);
+      const qRootInv = trooper.root.getWorldQuaternion(new THREE.Quaternion()).invert();
+      const sUpInRoot = new THREE.Vector3(0, 1, 0).applyQuaternion(
+        qRootInv.clone().multiply(spine2.getWorldQuaternion(new THREE.Quaternion())),
+      );
+      const barrelInRoot = new THREE.Vector3(0, 0, -1).applyQuaternion(
+        qRootInv.clone().multiply(mount.getWorldQuaternion(new THREE.Quaternion())),
+      );
+      const yawErrDeg = Math.abs((Math.atan2(-barrelInRoot.x, -barrelInRoot.z) * 180) / Math.PI);
+      expect(sUpInRoot.y, `${label} spineUp.y`).toBeGreaterThan(0.94);
+      expect(yawErrDeg, `${label} barrel yawErrDeg`).toBeLessThan(8);
+    }
+
+    // 3. aimPitch visibly pitches both head gaze and rifle barrel up/down.
+    for (let i = 0; i < 30; i++) {
+      trooper.updateVisual(0.02, pos, 0, 0, { grounded: true, localFwd: 0, localRight: 0, aimPitch: 0.3 });
+    }
+    trooper.root.updateMatrixWorld(true);
+    const barrelUp = new THREE.Vector3(0, 0, -1).applyQuaternion(mount.getWorldQuaternion(new THREE.Quaternion()));
+    const headUp = new THREE.Vector3(0, 0, 1).applyQuaternion(head.getWorldQuaternion(new THREE.Quaternion()));
+
+    for (let i = 0; i < 30; i++) {
+      trooper.updateVisual(0.02, pos, 0, 0, { grounded: true, localFwd: 0, localRight: 0, aimPitch: -0.3 });
+    }
+    trooper.root.updateMatrixWorld(true);
+    const barrelDown = new THREE.Vector3(0, 0, -1).applyQuaternion(mount.getWorldQuaternion(new THREE.Quaternion()));
+    const headDown = new THREE.Vector3(0, 0, 1).applyQuaternion(head.getWorldQuaternion(new THREE.Quaternion()));
+
+    expect(barrelUp.y - barrelDown.y).toBeGreaterThan(0.2);
+    expect(headUp.y - headDown.y).toBeGreaterThan(0.3);
+
+    trooper.dispose();
+    palette.dispose();
+    geom.dispose();
+  });
 });

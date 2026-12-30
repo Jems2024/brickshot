@@ -44,6 +44,26 @@ export class RemoteCombatants {
 
   setAssetLibrary(assets: AssetLibrary): void {
     this.assets = assets;
+    if (!assets.getMeshyCharacter('red') && !assets.getMeshyCharacter('blue')) return;
+    // Upgrade any already-spawned remote fallback meshes to the rigged Meshy soldiers.
+    for (const entry of this.entries.values()) {
+      if (entry.mesh.isUsingMeshyRig()) continue;
+      this.root.remove(entry.mesh.root);
+      entry.mesh.dispose();
+      const st = entry.latest;
+      const nextMesh = new BlockCharacterMesh(
+        st.team,
+        st.weaponId,
+        this.brickBuilder,
+        this.palette,
+        assets,
+      );
+      nextMesh.setEvolutionVisual(st.evolution);
+      nextMesh.setNightRimBoost(this.nightVisibilityBoost);
+      nextMesh.updateVisual(0.016, st.pos, st.yaw, 0, { aimPitch: st.pitch });
+      entry.mesh = nextMesh;
+      this.root.add(nextMesh.root);
+    }
   }
 
   setNightVisibilityBoost(enabled: boolean): void {
@@ -155,6 +175,7 @@ export class RemoteCombatants {
           velY: last.state.vel.y,
           localFwd,
           localRight,
+          aimPitch: last.state.pitch,
         });
         continue;
       }
@@ -188,6 +209,7 @@ export class RemoteCombatants {
         velY: newer.state.vel.y,
         localFwd,
         localRight,
+        aimPitch: lerpAngle(older.state.pitch, newer.state.pitch, t),
       });
     }
   }

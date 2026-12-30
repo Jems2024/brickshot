@@ -2008,7 +2008,7 @@ export class GameEngine {
           if (isAlly && distXZ > 22) continue;
           const inLos = this.world.hasLineOfSight(pEye, { x: st.pos.x, y: st.pos.y + 1.5, z: st.pos.z });
           if (!isAlly && !inLos) continue;
-          this.tmpNamePos.set(st.pos.x, st.pos.y + 2.25, st.pos.z);
+          this.tmpNamePos.set(st.pos.x, st.pos.y + st.height + 0.24, st.pos.z);
           const sp = this.projectToScreen(this.tmpNamePos);
           if (sp.visible) {
             if (isAlly && !inLos && Math.hypot(sp.x - 0.5, sp.y - 0.5) < 0.14) continue;
@@ -2054,7 +2054,7 @@ export class GameEngine {
             z: bot.state.pos.z,
           });
           if (!isAlly && !inLos) continue;
-          this.tmpNamePos.set(bot.state.pos.x, bot.state.pos.y + 2.25, bot.state.pos.z);
+          this.tmpNamePos.set(bot.state.pos.x, bot.state.pos.y + bot.state.height + 0.24, bot.state.pos.z);
           const sp = this.projectToScreen(this.tmpNamePos);
           if (sp.visible) {
             if (isAlly && !inLos && Math.hypot(sp.x - 0.5, sp.y - 0.5) < 0.14) continue;

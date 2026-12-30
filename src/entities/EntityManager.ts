@@ -350,6 +350,7 @@ export class EntityManager {
           bot.alive = true;
           bot.spawnInvuln = 1.1;
           bot.recentlyHitTimer = 0;
+          bot.ai.resetOnRespawn();
           bot.mesh.resetAlive();
           bot.mesh.root.visible = true;
         } else {
@@ -374,11 +375,13 @@ export class EntityManager {
         cubePositions,
         ffa,
         world,
+        bot.hp / Math.max(1, bot.maxHp),
       );
 
       // Smooth bot turning so motion feels natural & readable.
       const diff = normalizeAngle(dec.desiredYaw - bot.state.yaw);
       bot.state.yaw += diff * Math.min(1, dt * 8.5);
+      bot.state.pitch = dec.aimPitch;
 
       stepCharacterPhysics(
         bot.state,
@@ -408,6 +411,7 @@ export class EntityManager {
         velY: bot.state.vel.y,
         localFwd,
         localRight,
+        aimPitch: bot.state.pitch,
       });
 
       if (dec.shouldFire) {
@@ -645,6 +649,14 @@ export class EntityManager {
     bot.recentlyHitTimer = 1.6;
     bot.state.hitStunTimer = 0.14;
     bot.mesh.triggerHitFlash(headshot);
+
+    if (bot.hp > 0) {
+      const attackerPos =
+        killerId === this.player.id
+          ? this.player.state.pos
+          : this.bots.find((b) => b.id === killerId)?.state.pos;
+      bot.ai.notifyHit(attackerPos, killerId);
+    }
 
     if (bot.hp <= 0) {
       bot.hp = 0;
