@@ -44,6 +44,25 @@ function connectClient(port: number): Promise<{
   });
 }
 
+it('returns 404 for missing game assets and preserves SPA navigation', async () => {
+  const app = createGameServer({ staticDir: process.cwd() });
+  const port = await app.start(0, '127.0.0.1');
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    for (const path of ['/assets/missing.glb?rev=1', '/assets/missing', '/missing.mp3']) {
+      const response = await fetch(base + path);
+      expect(response.status).toBe(404);
+      expect(await response.text()).not.toContain('<html');
+    }
+    const nav = await fetch(base + '/lobby?room=ABC123');
+    expect(nav.status).toBe(200);
+    expect(nav.headers.get('content-type')).toContain('text/html');
+    expect(await nav.text()).toContain('<html');
+  } finally {
+    await app.close();
+  }
+});
+
 describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
   let server: GameServerInstance;
   let port = 0;

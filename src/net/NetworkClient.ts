@@ -5,6 +5,7 @@ const SERVER_URL_STORAGE_KEY = 'brickshot_server_url';
 export function normalizeServerBaseUrl(raw: string): string {
   let clean = raw.trim();
   if (!clean) return '';
+  clean = clean.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://');
   clean = clean.replace(/\/+$/, '').replace(/\/ws$/i, '').replace(/\/+$/, '');
   if (!/^https?:\/\//i.test(clean)) {
     const isLocal = /^(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(clean);
@@ -15,6 +16,9 @@ export function normalizeServerBaseUrl(raw: string): string {
 
 export class NetworkClient {
   private ws: WebSocket | null = null;
+  private connecting: Promise<void> | null = null;
+  private generation = 0;
+  private roomTimer: number | null = null;
   private pingTimer: number | null = null;
   private keepAliveTimer: number | null = null;
   private customServerUrl = '';
@@ -65,7 +69,7 @@ export class NetworkClient {
   setCustomServerUrl(raw: string): void {
     const normalized = normalizeServerBaseUrl(raw);
     if (normalized === this.customServerUrl) return;
-    if (this.connected || this.ws) {
+    if (this.connecting || this.connected || this.ws) {
       this.disconnect();
     }
     this.customServerUrl = normalized;
@@ -103,9 +107,11 @@ export class NetworkClient {
       const ws = new WebSocket(url);
       this.ws = ws;
       let settled = false;
+      const timeout = window.setTimeout(() => onError(), 12_000);
 
       const onOpen = (): void => {
-        if (settled) return;
+        if (settled || this.ws !== ws) return;
+        window.clearTimeout(timeout);
         settled = true;
         this.connected = true;
         this.onStatusChange?.(true);
@@ -116,12 +122,13 @@ export class NetworkClient {
       const onError = (): void => {
         if (settled) return;
         settled = true;
+        window.clearTimeout(timeout);
+        if (this.ws === ws) this.ws = null;
         try {
           ws.close();
         } catch {
           // ignore
         }
-        if (this.ws === ws) this.ws = null;
         reject(new Error('No se pudo conectar al servidor WebSocket.'));
       };
 
@@ -129,6 +136,7 @@ export class NetworkClient {
       ws.addEventListener('error', onError, { once: true });
 
       ws.addEventListener('message', (ev) => {
+        if (this.ws !== ws) return;
         let packet: ServerPacket;
         try {
           packet = JSON.parse(String(ev.data)) as ServerPacket;
@@ -136,6 +144,7 @@ export class NetworkClient {
           return;
         }
 
+        if (packet.type === 's:welcome' || packet.type === 's:error') this.clearRoomTimer();
         if (packet.type === 's:welcome' || packet.type === 's:snapshot') {
           this.noteServerTime(packet.serverTime);
         } else if (packet.type === 's:pong') {
@@ -147,25 +156,38 @@ export class NetworkClient {
       });
 
       ws.addEventListener('close', () => {
-        if (this.ws === ws) {
-          this.connected = false;
-          this.stopPingLoop();
-          this.onStatusChange?.(false);
-          this.ws = null;
-        }
+        window.clearTimeout(timeout);
         if (!settled) {
           settled = true;
+          if (this.ws === ws) this.ws = null;
           reject(new Error('Conexión WebSocket cerrada antes de completarse.'));
+          return;
         }
+        if (this.ws !== ws) return;
+        this.ws = null;
+        this.connected = false;
+        this.stopPingLoop();
+        if (this.roomTimer !== null) {
+          this.clearRoomTimer();
+          this.onPacket?.({ type: 's:error', message: 'Se perdió la conexión al entrar en la sala.' });
+        }
+        this.onStatusChange?.(false);
       });
     });
   }
 
   async connect(onStatusHint?: (msg: string) => void): Promise<void> {
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
-      return;
-    }
+    // Listing rooms and entering one can overlap, including during a cold-start retry.
+    const generation = this.generation;
+    if (!this.connecting && this.ws?.readyState === WebSocket.OPEN) return;
+    this.connecting ??= this.connectWithRetry(generation, onStatusHint).finally(() => {
+      if (generation === this.generation) this.connecting = null;
+    });
+    await this.connecting;
+    if (generation !== this.generation) throw new Error('Conexión cancelada.');
+  }
 
+  private async connectWithRetry(generation: number, onStatusHint?: (msg: string) => void): Promise<void> {
     if (this.isStaticHostWithoutServer()) {
       throw new Error(
         'Pega la URL de tu servidor Render en "Servidor WS" (ej. https://brickshot.onrender.com) o abre tu link de Render directamente.',
@@ -187,6 +209,7 @@ export class NetworkClient {
 
     let hintFired = false;
     const hintTimer = window.setTimeout(() => {
+      if (generation !== this.generation) return;
       hintFired = true;
       onStatusHint?.('Despertando servidor gratuito (~25-40s en primer arranque)...');
     }, 2500);
@@ -195,11 +218,13 @@ export class NetworkClient {
       const maxAttempts = 6;
       let lastErr: unknown = null;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (generation !== this.generation) throw new Error('Conexión cancelada.');
         try {
           await this.openSocketOnce(url);
           if (hintFired) onStatusHint?.('');
           return;
         } catch (err) {
+          if (generation !== this.generation) throw new Error('Conexión cancelada.');
           lastErr = err;
           if (attempt < maxAttempts) {
             await new Promise((r) => window.setTimeout(r, 3500));
@@ -212,9 +237,26 @@ export class NetworkClient {
     }
   }
 
+  private clearRoomTimer(): void {
+    if (this.roomTimer !== null) window.clearTimeout(this.roomTimer);
+    this.roomTimer = null;
+  }
+
   send(packet: ClientPacket): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(packet));
+    const entering = packet.type === 'c:create_room' || packet.type === 'c:join_room';
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      if (entering || packet.type === 'c:list_rooms') throw new Error('El servidor no está conectado.');
+      return;
+    }
+    this.ws.send(JSON.stringify(packet));
+    if (entering) {
+      this.clearRoomTimer();
+      this.roomTimer = window.setTimeout(() => {
+        // Ignore a late welcome after returning to the lobby.
+        this.disconnect();
+        this.onStatusChange?.(false);
+        this.onPacket?.({ type: 's:error', message: 'La sala no respondió. Vuelve a intentarlo.' });
+      }, 15_000);
     }
   }
 
@@ -258,11 +300,13 @@ export class NetworkClient {
   }
 
   disconnect(): void {
+    this.generation++;
+    this.connecting = null;
+    this.clearRoomTimer();
     this.stopPingLoop();
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
-    }
+    const ws = this.ws;
+    this.ws = null;
+    ws?.close();
     this.connected = false;
   }
 }

@@ -485,8 +485,14 @@ export class HudController {
   }
 
   update(s: HudState): void {
-    this.setText(this.els.redScore, String(s.redScore));
-    this.setText(this.els.blueScore, String(s.blueScore));
+    if (s.mode === 'ffa') {
+      const bestRival = s.scoreboard.reduce((best, row) => row.isLocal ? best : Math.max(best, row.kills), 0);
+      this.setText(this.els.redScore, `RIVAL ${bestRival}`);
+      this.setText(this.els.blueScore, `TÚ ${s.playerKills}`);
+    } else {
+      this.setText(this.els.redScore, String(s.redScore));
+      this.setText(this.els.blueScore, String(s.blueScore));
+    }
     const secs = Math.max(0, Math.ceil(s.timeRemainingSec));
     const mm = String(Math.floor(secs / 60)).padStart(2, '0');
     const ss = String(secs % 60).padStart(2, '0');
@@ -825,7 +831,7 @@ export class HudController {
         ctx.fillStyle = '#d4a259';
         ctx.fillRect(px - 2, py - 2, 4, 4);
       } else {
-        ctx.fillStyle = blip.team === s.playerTeam ? '#6baec0' : '#cf5d56';
+        ctx.fillStyle = s.mode === 'tdm' && blip.team === s.playerTeam ? '#6baec0' : '#cf5d56';
         ctx.beginPath();
         ctx.arc(px, py, 3.2, 0, Math.PI * 2);
         ctx.fill();

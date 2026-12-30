@@ -22,6 +22,7 @@ import {
 import { WorldCollider } from '../src/physics/WorldCollider.ts';
 import {
   DEFAULT_LOADOUT,
+  getFfaWinnerId,
   getMatchRuleLimits,
   NET_CONFIG,
   sanitizeCallsign,
@@ -149,6 +150,7 @@ export class MultiplayerRoom {
   timeRemainingSec: number = NET_CONFIG.TIME_LIMIT_SEC;
   matchEnded = false;
   winnerTeam: TeamId | 'draw' | null = null;
+  winnerId: string | null = null;
   private intermissionTimer = 0;
   lastHumanLeftAt: number | null = null;
 
@@ -623,7 +625,7 @@ export class MultiplayerRoom {
     headshot: boolean,
     weaponId: WeaponId,
   ): { cracked: boolean; killed: boolean } {
-    if (!victim.alive || victim.spawnInvuln > 0) return { cracked: false, killed: false };
+    if (this.matchEnded || !victim.alive || victim.spawnInvuln > 0) return { cracked: false, killed: false };
     const prevHp = victim.hp;
     victim.hp -= dmg;
     victim.timeSinceDamage = 0;
@@ -675,7 +677,9 @@ export class MultiplayerRoom {
 
       if (
         this.matchRule === 'kills' &&
-        (this.redScore >= this.scoreLimit || this.blueScore >= this.scoreLimit)
+        (this.mode === 'ffa'
+          ? attacker.kills >= this.scoreLimit
+          : this.redScore >= this.scoreLimit || this.blueScore >= this.scoreLimit)
       ) {
         this.endMatch();
       }
@@ -702,18 +706,19 @@ export class MultiplayerRoom {
 
   private endMatch(): void {
     this.matchEnded = true;
-    this.winnerTeam =
-      this.redScore > this.blueScore
-        ? 'red'
-        : this.blueScore > this.redScore
-          ? 'blue'
-          : 'draw';
+    if (this.mode === 'ffa') {
+      this.winnerId = getFfaWinnerId(this.combatants.values());
+      this.winnerTeam = this.winnerId === null ? 'draw' : null;
+    } else {
+      this.winnerTeam = this.redScore > this.blueScore ? 'red' : this.blueScore > this.redScore ? 'blue' : 'draw';
+    }
     this.intermissionTimer = 8.0;
   }
 
   private resetRound(): void {
     this.matchEnded = false;
     this.winnerTeam = null;
+    this.winnerId = null;
     this.redScore = 0;
     this.blueScore = 0;
     this.timeRemainingSec = this.matchRule === 'time' ? this.timeLimitSec : 0;
@@ -1064,6 +1069,7 @@ export class MultiplayerRoom {
       timeRemainingSec: this.timeRemainingSec,
       matchEnded: this.matchEnded,
       winnerTeam: this.winnerTeam,
+      winnerId: this.winnerId,
       players,
       cubes,
     });

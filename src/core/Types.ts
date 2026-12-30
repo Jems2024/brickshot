@@ -272,7 +272,7 @@ export interface HudState {
 
 export interface MatchSummary {
   winnerText: string;
-  winnerTeam: TeamId | 'draw';
+  winnerTeam: TeamId | 'draw' | null;
   won: boolean;
   redScore: number;
   blueScore: number;

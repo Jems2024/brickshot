@@ -34,7 +34,7 @@ export interface GameEvents {
   footstep: { sprint: boolean; slide: boolean };
   slideCancel: { speed: number };
   adsChange: { active: boolean; weaponId: WeaponId };
-  matchEnd: { winnerTeam: TeamId | 'draw'; playerWon: boolean };
+  matchEnd: { winnerTeam: TeamId | 'draw' | null; playerWon: boolean };
 }
 
 type Listener<T> = (payload: T) => void;

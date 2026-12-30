@@ -42,6 +42,21 @@ export function getMatchRuleLimits(rule: MatchRule): { scoreLimit: number; timeL
     : { scoreLimit: NET_CONFIG.SCORE_LIMIT, timeLimitSec: 0 };
 }
 
+/** A tie for first place has no individual winner, regardless of team or cubes. */
+export function getFfaWinnerId(players: Iterable<{ id: string; kills: number }>): string | null {
+  let best = -1;
+  let winner: string | null = null;
+  for (const player of players) {
+    if (player.kills > best) {
+      best = player.kills;
+      winner = player.id;
+    } else if (player.kills === best) {
+      winner = null;
+    }
+  }
+  return winner;
+}
+
 export const VALID_WEAPONS: readonly WeaponId[] = [
   'snap9',
   'eagle50',
@@ -244,6 +259,7 @@ export type ServerPacket =
       timeRemainingSec: number;
       matchEnded: boolean;
       winnerTeam: TeamId | 'draw' | null;
+      winnerId?: string | null;
       players: NetCombatantSnapshot[];
       cubes: NetCubeSnapshot[];
     }

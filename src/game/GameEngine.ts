@@ -52,7 +52,9 @@ import { createCharacterState, stepCharacterPhysics } from '../physics/Character
 import { DebrisPhysics } from '../physics/DebrisPhysics.ts';
 import { WorldCollider } from '../physics/WorldCollider.ts';
 import {
+  getFfaWinnerId,
   getMatchRuleLimits,
+  NET_CONFIG,
   type NetCubeSnapshot,
   type NetInputCommand,
   type ServerPacket,
@@ -181,7 +183,7 @@ export class GameEngine {
     loadout: loadSavedLoadout(),
     graphicsQuality: undefined,
     autoFire: loadAutoFirePref(),
-    scoreLimit: 100,
+    scoreLimit: NET_CONFIG.SCORE_LIMIT,
     timeLimitSec: 0,
     sensitivity: 1.0,
     volume: 0.7,
@@ -284,7 +286,7 @@ export class GameEngine {
       musicMuted: savedSettings.musicMuted,
       preferredRenderer: savedSettings.preferredRenderer,
       nickname: savedSettings.nickname,
-      scoreLimit: 50,
+      scoreLimit: NET_CONFIG.SCORE_LIMIT,
       timeLimitSec: 0,
       sensitivity: savedSettings.sensitivity,
       volume: savedSettings.masterVolume,
@@ -959,12 +961,16 @@ export class GameEngine {
     this.net.onPacket = (pkt: ServerPacket) => this.handleServerPacket(pkt);
     this.net.onStatusChange = (connected) => {
       this.menu.setBackendStatus(this.backend, connected);
-      if (!connected && this.isOnline && this.phase === 'playing') {
-        this.leaveToMenu();
-        this.menu.setLobbyError('Se perdió la conexión con el servidor.');
-        this.menu.showStartMenu();
+      if (!connected && this.isOnline && (this.phase === 'playing' || this.phase === 'paused')) {
+        this.handleLostConnection();
       }
     };
+  }
+
+  private handleLostConnection(): void {
+    this.leaveToMenu();
+    this.menu.setLobbyError('Se perdió la conexión con el servidor.');
+    this.menu.showStartMenu();
   }
 
   private async refreshOnlineRooms(): Promise<void> {
@@ -1111,8 +1117,8 @@ export class GameEngine {
         }
 
         this.remotes.pushSnapshot(pkt.players, this.localNetId, this.debris, pkt.serverTime);
-        if (pkt.matchEnded && this.phase === 'playing') {
-          this.finishMatch(pkt.winnerTeam ?? 'draw');
+        if (pkt.matchEnded && (this.phase === 'playing' || this.phase === 'paused')) {
+          this.finishMatch(pkt.winnerTeam ?? undefined, pkt.winnerId);
         }
         break;
       }
@@ -1356,6 +1362,11 @@ export class GameEngine {
     if (seq !== this.transitionSeq) return;
 
     this.isTransitioning = false;
+    if (!this.net.connected) {
+      this.loading.hide(true);
+      this.handleLostConnection();
+      return;
+    }
     this.accumulator = 0;
     this.lastTimeMs = performance.now();
     this.phase = 'playing';
@@ -1618,7 +1629,7 @@ export class GameEngine {
     if (!this.isTouch) this.input.requestPointerLock();
   }
 
-  private finishMatch(forcedWinner?: TeamId | 'draw'): void {
+  private finishMatch(forcedWinner?: TeamId | 'draw', forcedWinnerId?: string | null): void {
     this.phase = 'ended';
     this.input.setAllowPointerLock(false);
     this.input.exitPointerLock();
@@ -1646,11 +1657,16 @@ export class GameEngine {
     const r = this.isOnline ? this.netRedScore : this.entities.redScore;
     const b = this.isOnline ? this.netBlueScore : this.entities.blueScore;
     const pTeam = this.config.playerTeam;
-    const winnerTeam: TeamId | 'draw' = forcedWinner ?? (r > b ? 'red' : b > r ? 'blue' : 'draw');
-    const won = winnerTeam === pTeam;
+    const scoreboard = this.buildCurrentScoreboard();
+    const solo = this.config.mode === 'ffa';
+    // Older servers omit winnerId. Use the final individual scores in that case.
+    const winnerId = solo && forcedWinnerId === undefined ? getFfaWinnerId(scoreboard) : forcedWinnerId;
+    const winnerTeam = solo
+      ? (winnerId == null ? 'draw' : null)
+      : forcedWinner ?? (r > b ? 'red' : b > r ? 'blue' : 'draw');
+    const won = solo ? scoreboard.some(row => row.isLocal && row.id === winnerId) : winnerTeam === pTeam;
     const winnerText = winnerTeam === 'draw' ? '¡EMPATE!' : won ? '¡VICTORIA!' : '¡DERROTA!';
     const mapName = getMapMeta(this.config.mapId ?? 'neonBlocks').name;
-    const scoreboard = this.buildCurrentScoreboard();
 
     this.audio.setMusicState(won ? 'victory' : winnerTeam === 'draw' ? 'menu' : 'defeat');
 

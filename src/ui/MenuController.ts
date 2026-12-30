@@ -150,9 +150,10 @@ export function computeSummaryPoints(kills: number, cubes: number): number {
 export function buildSummaryLeaderboard(
   rows: ScoreboardRow[],
   limit = 5,
+  solo = false,
 ): SummaryLeaderboardRow[] {
   return rows
-    .map((r) => ({ ...r, points: computeSummaryPoints(r.kills, r.cubes) }))
+    .map((r) => ({ ...r, points: solo ? r.kills : computeSummaryPoints(r.kills, r.cubes) }))
     .sort((a, b) => b.points - a.points || b.kills - a.kills || a.deaths - b.deaths)
     .slice(0, Math.max(1, limit));
 }
@@ -1525,8 +1526,9 @@ export class MenuController {
     const isDraw = summary.winnerTeam === 'draw';
     const isWin = !isDraw && summary.won;
     const outcomeClass = isDraw ? 'ms-draw' : isWin ? 'ms-win' : 'ms-loss';
-    const redWon = !isDraw && (summary.winnerTeam === 'red' || summary.redScore > summary.blueScore);
-    const blueWon = !isDraw && (summary.winnerTeam === 'blue' || summary.blueScore > summary.redScore);
+    const solo = summary.mode === 'ffa';
+    const redWon = solo ? !isDraw && !isWin : summary.winnerTeam === 'red';
+    const blueWon = solo ? isWin : summary.winnerTeam === 'blue';
     const mapLabel = (summary.mapName ?? 'NEON BLOCKS').toUpperCase();
 
     const fallbackRows: ScoreboardRow[] = [
@@ -1544,8 +1546,10 @@ export class MenuController {
     ];
     const leaderboard = buildSummaryLeaderboard(
       summary.scoreboard && summary.scoreboard.length > 0 ? summary.scoreboard : fallbackRows,
-      5,
+      solo ? 6 : 5,
+      solo,
     );
+    const rival = leaderboard.find(row => !row.isLocal);
 
     const rowsHtml = leaderboard
       .map((row, idx) => {
@@ -1589,17 +1593,17 @@ export class MenuController {
             <div class="ms-subtitle">PARTIDA FINALIZADA • ${escapeSummaryHtml(mapLabel)}</div>
           </header>
 
-          <section class="ms-teams-bar" aria-label="Marcador de equipos">
+          <section class="ms-teams-bar" aria-label="${solo ? 'Marcador individual' : 'Marcador de equipos'}">
             <div class="ms-team-box ms-team-red${redWon ? ' is-winner' : ''}">
               ${redWon ? '<span class="ms-winner-pill ms-winner-red">GANADOR</span>' : ''}
-              <span class="ms-team-name">EQUIPO ROJO</span>
-              <span class="ms-team-score"><span class="ms-bracket">[</span> ${summary.redScore} <span class="ms-bracket">]</span></span>
+              <span class="ms-team-name">${solo ? 'MEJOR RIVAL' : 'EQUIPO ROJO'}</span>
+              <span class="ms-team-score"><span class="ms-bracket">[</span> ${solo ? rival?.kills ?? 0 : summary.redScore} <span class="ms-bracket">]</span></span>
             </div>
             <div class="ms-vs" aria-hidden="true">VS</div>
             <div class="ms-team-box ms-team-blue${blueWon ? ' is-winner' : ''}">
               ${blueWon ? '<span class="ms-winner-pill ms-winner-blue">GANADOR</span>' : ''}
-              <span class="ms-team-score"><span class="ms-bracket">[</span> ${summary.blueScore} <span class="ms-bracket">]</span></span>
-              <span class="ms-team-name">EQUIPO AZUL</span>
+              <span class="ms-team-score"><span class="ms-bracket">[</span> ${solo ? summary.kills : summary.blueScore} <span class="ms-bracket">]</span></span>
+              <span class="ms-team-name">${solo ? 'TÚ' : 'EQUIPO AZUL'}</span>
             </div>
           </section>
 

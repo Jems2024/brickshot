@@ -91,13 +91,14 @@ export function createGameServer(options: { staticDir?: string } = {}): GameServ
     }
 
     // Serve built Vite SPA static assets in production / Cloud Run.
+    const isAsset = reqUrl.startsWith('/assets/') || extname(reqUrl) !== '';
     if (existsSync(staticDir)) {
       const safeRel = reqUrl === '/' ? 'index.html' : reqUrl.replace(/^\/+/, '').replace(/\.\./g, '');
       const candidate = join(staticDir, safeRel);
       const filePath = existsSync(candidate) && statSync(candidate).isFile()
         ? candidate
-        : join(staticDir, 'index.html');
-      if (existsSync(filePath)) {
+        : isAsset ? null : join(staticDir, 'index.html');
+      if (filePath && existsSync(filePath)) {
         const ext = extname(filePath).toLowerCase();
         res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream' });
         createReadStream(filePath).pipe(res);
@@ -105,6 +106,11 @@ export function createGameServer(options: { staticDir?: string } = {}): GameServ
       }
     }
 
+    if (isAsset) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('BRICKSHOT WebSocket Multiplayer Server online.\n');
   };
