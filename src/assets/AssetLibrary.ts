@@ -326,6 +326,14 @@ export class AssetLibrary {
     return this.loaded;
   }
 
+  hasCharacterAssets(): boolean {
+    return this.charactersLoaded;
+  }
+
+  hasEnvironmentAssets(): boolean {
+    return this.envLoaded;
+  }
+
   getEnvironmentTexture(): THREE.DataTexture | null {
     return this.envTex;
   }

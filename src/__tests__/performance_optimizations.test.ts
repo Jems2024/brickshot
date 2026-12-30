@@ -8,8 +8,13 @@ import { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import { AdaptivePerformanceGovernor } from '../core/AdaptivePerformance.ts';
+import { EventBus } from '../core/EventBus.ts';
+import type { MapId } from '../core/Types.ts';
 import { BlockCharacterMesh } from '../entities/BlockCharacterMesh.ts';
+import { EntityManager } from '../entities/EntityManager.ts';
 import { WorldCollider } from '../physics/WorldCollider.ts';
+import { LoadingOverlay } from '../ui/LoadingOverlay.ts';
+import { MenuController } from '../ui/MenuController.ts';
 import { MenuStage3D } from '../ui/MenuStage3D.ts';
 
 function buildMockMeshyRig(): { scene: THREE.Group; animations: THREE.AnimationClip[] } {
@@ -310,5 +315,182 @@ describe('Performance Optimizations & Adaptive Frame Pacing', () => {
     trooper.dispose();
     palette.dispose();
     geom.dispose();
+  });
+
+  it('tracks LoadingOverlay state, clamping, modes, hide and headless waitForPaint cleanly', async () => {
+    const overlay = new LoadingOverlay();
+    expect(overlay.isVisible()).toBe(false);
+
+    overlay.show({
+      mode: 'map',
+      title: 'CARGO SHIP',
+      subtitle: 'CARGANDO VISTA PREVIA',
+      detail: 'Construyendo bloques...',
+      progress: 140,
+    });
+    expect(overlay.isVisible()).toBe(true);
+    expect(overlay.getMode()).toBe('map');
+    expect(overlay.getProgress()).toBe(100);
+    expect(overlay.getTitle()).toBe('CARGO SHIP');
+
+    overlay.setProgress(-25, 'Reintentando...');
+    expect(overlay.getProgress()).toBe(0);
+    expect(overlay.getDetail()).toBe('Reintentando...');
+
+    await LoadingOverlay.waitForPaint();
+
+    overlay.show({ mode: 'full', title: 'BRICKSHOT', progress: 50 });
+    expect(overlay.getMode()).toBe('full');
+    expect(overlay.getProgress()).toBe(50);
+
+    overlay.hide(true);
+    expect(overlay.isVisible()).toBe(false);
+  });
+
+  it('toggles MenuStage3D visuals visibility while keeping all 4 lights visible with zeroed intensity', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+    const stage = new MenuStage3D(builder, geom, palette, false);
+    const lights = stage.getMenuLights();
+
+    stage.setPage('team');
+    expect(stage.areVisualsVisible()).toBe(true);
+    expect(lights.spot.intensity).toBeGreaterThan(0);
+
+    stage.setVisualsVisible(false);
+    expect(stage.areVisualsVisible()).toBe(false);
+    expect(lights.key.visible).toBe(true);
+    expect(lights.fill.visible).toBe(true);
+    expect(lights.spot.visible).toBe(true);
+    expect(lights.rim.visible).toBe(true);
+    expect(lights.key.intensity).toBe(0);
+    expect(lights.fill.intensity).toBe(0);
+    expect(lights.spot.intensity).toBe(0);
+    expect(lights.rim.intensity).toBe(0);
+
+    stage.setVisualsVisible(true);
+    expect(stage.areVisualsVisible()).toBe(true);
+    expect(lights.spot.intensity).toBeGreaterThan(0);
+    expect(lights.rim.intensity).toBeGreaterThan(0);
+
+    stage.dispose();
+    palette.dispose();
+    geom.dispose();
+  });
+
+  it('spawns bots progressively in EntityManager for both TDM (7) and FFA (5) with monotonic progress', async () => {
+    const bp = createArenaBlueprint('neonBlocks');
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+    const bus = new EventBus();
+    const world = new WorldCollider();
+    const manager = new EntityManager(bp, builder, palette, bus);
+
+    const tdmProgress: number[] = [];
+    await manager.setupMatchProgressive('tdm', 'normal', 'blue', world, (p) => tdmProgress.push(p));
+    expect(manager.bots).toHaveLength(7);
+    expect(tdmProgress.length).toBeGreaterThanOrEqual(3);
+    expect(tdmProgress[tdmProgress.length - 1]).toBe(1);
+    for (let i = 1; i < tdmProgress.length; i++) {
+      expect(tdmProgress[i]).toBeGreaterThanOrEqual(tdmProgress[i - 1]);
+    }
+
+    const ffaProgress: number[] = [];
+    await manager.setupMatchProgressive('ffa', 'veteran', 'red', world, (p) => ffaProgress.push(p));
+    expect(manager.bots).toHaveLength(5);
+    expect(ffaProgress[ffaProgress.length - 1]).toBe(1);
+
+    palette.dispose();
+    geom.dispose();
+  });
+
+  it('does not reset map preview back to neonBlocks when confirming a selected map', () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: { search: '' },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        clearTimeout: () => {},
+      },
+    });
+
+    const handlers = new Map<string, () => void>();
+    const mapCards = new Map<string, { dataset: { pickMap: string }; addEventListener: (ev: string, fn: () => void) => void }>();
+    for (const id of ['neonBlocks', 'cargoShip', 'brickHouse']) {
+      mapCards.set(id, {
+        dataset: { pickMap: id },
+        addEventListener: (ev, fn) => {
+          if (ev === 'click') handlers.set(`pick:${id}`, fn);
+        },
+      });
+    }
+    const ruleCards = ['kills', 'time'].map((rule) => ({
+      dataset: { rule },
+      addEventListener: (ev: string, fn: () => void) => {
+        if (ev === 'click') handlers.set(`rule:${rule}`, fn);
+      },
+    }));
+
+    const fakeRoot = {
+      classList: { remove: () => {}, add: () => {} },
+      innerHTML: '',
+      querySelector: (sel: string) => ({
+        addEventListener: (ev: string, fn: () => void) => {
+          if (ev === 'click') handlers.set(sel, fn);
+        },
+      }),
+      querySelectorAll: (sel: string) => {
+        if (sel === '[data-rule]') return ruleCards;
+        if (sel === '[data-pick-map]') return Array.from(mapCards.values());
+        return [];
+      },
+    } as unknown as HTMLElement;
+
+    const previewCalls: Array<MapId | null> = [];
+    const startedMaps: MapId[] = [];
+    let ctrl: MenuController | null = null;
+    try {
+      ctrl = new MenuController(
+        fakeRoot,
+        {
+          mode: 'tdm',
+          difficulty: 'normal',
+          playerTeam: 'blue',
+          loadout: ['brick8Rail', 'snap9'],
+          scoreLimit: 50,
+          timeLimitSec: 0,
+          sensitivity: 1,
+          volume: 0.7,
+        },
+        {
+          onStart: (cfg) => { startedMaps.push(cfg.mapId ?? 'neonBlocks'); },
+          onResume: () => {},
+          onSettingsChange: () => {},
+          onCreateOnlineRoom: () => {},
+          onJoinOnlineRoom: () => {},
+          onRefreshRooms: () => {},
+          onLeaveToMenu: () => {},
+          onMapPreview: (mapId) => { previewCalls.push(mapId); },
+        },
+      );
+
+      ctrl.showStartMenu();
+      handlers.get('rule:kills')?.();
+      handlers.get('#btn-play')?.();
+      handlers.get('pick:cargoShip')?.();
+      previewCalls.length = 0;
+
+      // Confirming cargoShip must NOT invoke onMapPreview(null) before onStart.
+      handlers.get('#btn-map-confirm')?.();
+      expect(previewCalls).toEqual([]);
+      expect(startedMaps).toEqual(['cargoShip']);
+    } finally {
+      ctrl?.dispose();
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });
+    }
   });
 });

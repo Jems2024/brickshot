@@ -1023,8 +1023,8 @@ export class MenuController {
         const rule: MatchRule = this.selectedRule ?? 'kills';
         const mapId: MapId = this.config.mapId ?? 'neonBlocks';
         this.cbs.onUiClick?.(true);
+        // Clear mapPickerMode first so hide() does not reset the preview back to neonBlocks.
         this.mapPickerMode = null;
-        this.cbs.onMapPreview?.(null);
         if (mode === 'online') {
           saveUserSettings(this.settings);
           this.lobbyError = '';

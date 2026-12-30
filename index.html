@@ -18,6 +18,33 @@
       <div id="hud-root"></div>
       <div id="mobile-controls-root" class="hidden"></div>
       <div id="menu-root"></div>
+      <div id="loading-root" class="ls-overlay ls-mode-full" aria-live="polite">
+        <div class="ls-kicker">BRICKSHOT // SISTEMA DE DESPLIEGUE</div>
+        <div class="ls-card">
+          <span class="ls-corner ls-corner-tl" aria-hidden="true"></span>
+          <span class="ls-corner ls-corner-tr" aria-hidden="true"></span>
+          <span class="ls-corner ls-corner-bl" aria-hidden="true"></span>
+          <span class="ls-corner ls-corner-br" aria-hidden="true"></span>
+          <div class="ls-head">
+            <span class="ls-spinner" aria-hidden="true"></span>
+            <div class="ls-head-copy">
+              <div class="ls-title-row">
+                <h2 class="ls-title">BRICKSHOT</h2>
+                <span class="ls-badge">INICIANDO</span>
+              </div>
+              <div class="ls-sub">CARGANDO MOTOR 3D</div>
+            </div>
+          </div>
+          <div class="ls-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="8">
+            <div class="ls-bar-fill" style="width:8%"></div>
+          </div>
+          <div class="ls-meta">
+            <span class="ls-detail">Iniciando motor 3D...</span>
+            <span class="ls-pct">8%</span>
+          </div>
+          <div class="ls-tip">Preparando arena, armas y soldados tácticos...</div>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

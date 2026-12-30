@@ -340,7 +340,7 @@ describe('Paso 3.6 Minimalist Golden Hour HUD & Mobile Layout Integrity', () => 
 
       listeners.get('#btn-map-confirm')!();
       expect(startedMap).toBe('cargoShip');
-      expect(previews.at(-1)).toBeNull();
+      expect(previews.at(-1)).toBe('cargoShip');
     } finally {
       ctrl?.dispose();
       Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow });

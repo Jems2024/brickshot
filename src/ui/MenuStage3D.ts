@@ -233,6 +233,7 @@ export interface TeamShowcaseState {
 export class MenuStage3D {
   readonly root = new THREE.Group();
 
+  private stageVisualsGroup = new THREE.Group();
   private lobbyGroup = new THREE.Group();
   private teamGroup = new THREE.Group();
   private arsenalGroup = new THREE.Group();
@@ -302,6 +303,8 @@ export class MenuStage3D {
     this.palette = palette;
     this.root.name = 'menu_stage_3d';
     this.root.position.set(0, STAGE_Y, 0);
+    this.stageVisualsGroup.name = 'menu_stage_visuals';
+    this.root.add(this.stageVisualsGroup);
 
     // ==================== ELEVATED STUDDED ROOFTOP DECK ====================
     const deckGeom = new THREE.BoxGeometry(16, 0.5, 11);
@@ -322,7 +325,7 @@ export class MenuStage3D {
     const deck = new THREE.Mesh(deckGeom, deckMat);
     deck.position.set(0, -0.25, -0.5);
     deck.receiveShadow = !mobile;
-    this.root.add(deck);
+    this.stageVisualsGroup.add(deck);
     this.ownedDisposables.push(deckGeom, deckMat);
 
     const studGeom = geomFactory.getStudGeometry();
@@ -346,7 +349,7 @@ export class MenuStage3D {
       }
     }
     studInst.instanceMatrix.needsUpdate = true;
-    this.root.add(studInst);
+    this.stageVisualsGroup.add(studInst);
 
     const wallGeom = new THREE.BoxGeometry(1, 1, 1);
     const cyanStripMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
@@ -370,7 +373,7 @@ export class MenuStage3D {
       m.scale.set(w, h, d);
       m.castShadow = !mobile;
       m.receiveShadow = !mobile;
-      this.root.add(m);
+      this.stageVisualsGroup.add(m);
     };
 
     addDecorBlock(-5.6, 0, -2.6, 2.4, 2.0, 1.2, darkWallMat);
@@ -432,7 +435,7 @@ export class MenuStage3D {
     lobbyBlue.setShowcasePose('lobby');
     this.lobbySoldiers = { red: lobbyRed, blue: lobbyBlue };
     this.lobbyGroup.add(lobbyRed.root, lobbyBlue.root);
-    this.root.add(this.lobbyGroup);
+    this.stageVisualsGroup.add(this.lobbyGroup);
 
     // ==================== PAGE 2: DRAMATIC SPOTLIGHT TEAM SELECTION (EQUIPO) ====================
     const plinthGeom = new THREE.CylinderGeometry(0.92, 1.04, 0.1, mobile ? 20 : 36);
@@ -555,7 +558,7 @@ export class MenuStage3D {
     teamBlue.setShowcasePose('team');
     this.teamSoldiers = { red: teamRed, blue: teamBlue };
     this.teamGroup.add(teamRed.root, teamBlue.root);
-    this.root.add(this.teamGroup);
+    this.stageVisualsGroup.add(this.teamGroup);
 
     // ==================== PAGE 3: ARSENAL 360° WORKBENCH ====================
     const benchGeom = new THREE.CylinderGeometry(1.1, 1.2, 0.12, mobile ? 20 : 36);
@@ -574,7 +577,7 @@ export class MenuStage3D {
     this.arsenalGroup.add(this.arsenalStagePivot);
 
     this.ensureWeaponPreview(this.previewWeaponId);
-    this.root.add(this.arsenalGroup);
+    this.stageVisualsGroup.add(this.arsenalGroup);
 
     this.applyVisibility();
     this.syncTeamStageTransforms(1);
@@ -790,6 +793,30 @@ export class MenuStage3D {
 
   setVisible(visible: boolean): void {
     this.root.visible = visible;
+    if (visible) {
+      this.stageVisualsGroup.visible = true;
+      this.applyVisibility();
+    }
+  }
+
+  /**
+   * Hides stage geometry and zeroes menu light intensities without toggling light visibility,
+   * avoiding GPU shader recompilations when switching between the lobby and live map previews.
+   */
+  setVisualsVisible(visible: boolean): void {
+    this.stageVisualsGroup.visible = visible;
+    if (!visible) {
+      this.stageKeyLight.intensity = 0;
+      this.stageFillLight.intensity = 0;
+      this.teamSpotLight.intensity = 0;
+      this.teamHeroRimLight.intensity = 0;
+    } else {
+      this.applyVisibility();
+    }
+  }
+
+  areVisualsVisible(): boolean {
+    return this.root.visible && this.stageVisualsGroup.visible;
   }
 
   setPage(page: MenuPageId): void {

@@ -59,6 +59,7 @@ import {
   RecoilController,
 } from '../shared/RecoilPattern.ts';
 import { HudController } from '../ui/HudController.ts';
+import { LoadingOverlay } from '../ui/LoadingOverlay.ts';
 import {
   loadSavedLoadout,
   MenuController,
@@ -126,6 +127,7 @@ export class GameEngine {
   private entities: EntityManager;
   private input: InputManager;
   private hud: HudController;
+  private loading: LoadingOverlay;
   private menu: MenuController;
   private menuStage: MenuStage3D;
   private baseFov = BASE_FOV;
@@ -178,6 +180,8 @@ export class GameEngine {
   private simTime = 0;
   private menuOrbitAngle = 0;
   private mapPreviewId: MapId | null = null;
+  private isTransitioning = false;
+  private transitionSeq = 0;
   private rafId = 0;
 
   // Game-feel & Feedback
@@ -233,6 +237,7 @@ export class GameEngine {
   ) {
     this.canvas = canvas;
     this.isTouch = isTouchDevice();
+    this.loading = new LoadingOverlay(menuRoot.parentElement);
     this.brickBuilder = new BrickBuilder(this.geomFactory, this.palette);
     this.arenaBlueprint = createArenaBlueprint('neonBlocks');
     this.arenaBuilder = new ArenaBuilder(this.geomFactory, this.palette);
@@ -441,6 +446,15 @@ export class GameEngine {
   }
 
   async init(): Promise<void> {
+    this.loading.show({
+      mode: 'full',
+      title: 'BRICKSHOT',
+      badge: 'INICIALIZANDO',
+      subtitle: 'CARGANDO MOTOR 3D',
+      detail: 'Inicializando WebGPU / WebGL 2...',
+      progress: 12,
+    });
+
     const mobileEnv = this.isTouch || isCompactViewport();
     const bundle = await createRenderer(this.canvas, this.config.preferredRenderer);
     this.renderer = bundle.renderer;
@@ -489,7 +503,29 @@ export class GameEngine {
       this.debugEl = el;
     }
 
-    // Show interactive menu and start render loop IMMEDIATELY (zero startup stall on phones!).
+    this.loading.setProgress(32, 'Cargando personajes tácticos...');
+    let charsReady = false;
+    const charPromise = this.assets.loadCharacters().then(() => {
+      charsReady = true;
+    });
+    await Promise.race([
+      charPromise,
+      new Promise<void>((resolve) => setTimeout(resolve, 3200)),
+    ]);
+
+    const applyChars = async (): Promise<void> => {
+      await this.menuStage.applyAssetsProgressive(this.assets);
+      this.entities.setAssetLibrary(this.assets);
+      this.remotes.setAssetLibrary(this.assets);
+    };
+
+    if (charsReady) {
+      this.loading.setProgress(68, 'Preparando soldados y escenario...');
+      await applyChars();
+    } else {
+      void charPromise.then(() => applyChars());
+    }
+
     this.arenaBuilder.setBackdropOnly(true);
     this.debris.group.visible = false;
     this.vfx.root.visible = false;
@@ -531,26 +567,24 @@ export class GameEngine {
     } else {
       this.menu.showStartMenu();
     }
+
+    this.loading.setProgress(88, 'Compilando gráficos del menú...');
+    await LoadingOverlay.waitForPaint();
+    this.renderCurrentFrame(false, true);
+
+    this.loading.setProgress(100, '¡Listo!');
     this.lastTimeMs = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
+    this.loading.hide();
 
     // Load desktop CC0 HDRI/PBR/props in the background without blocking first frame.
-    void this.loadBackgroundAssets();
+    void this.loadDesktopEnvironmentIfNeeded();
   }
 
   private async yieldFrame(): Promise<void> {
     if (typeof requestAnimationFrame === 'function') {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     }
-  }
-
-  private async loadBackgroundAssets(): Promise<void> {
-    await this.assets.loadCharacters();
-    await this.yieldFrame();
-    await this.menuStage.applyAssetsProgressive(this.assets);
-    this.entities.setAssetLibrary(this.assets);
-    this.remotes.setAssetLibrary(this.assets);
-    void this.loadDesktopEnvironmentIfNeeded();
   }
 
   private async loadDesktopEnvironmentIfNeeded(): Promise<void> {
@@ -646,23 +680,117 @@ export class GameEngine {
   }
 
   private setMapPreview(mapId: MapId | null): void {
-    this.mapPreviewId = mapId;
+    void this.setMapPreviewAsync(mapId);
+  }
+
+  private async setMapPreviewAsync(mapId: MapId | null): Promise<void> {
     if (mapId !== null) {
-      this.menuStage.root.visible = false;
+      if (this.arenaBlueprint.id === mapId) {
+        // Fast path: map already built, just reveal arena geometry without rebuilding or loading flash.
+        this.transitionSeq++;
+        this.isTransitioning = false;
+        this.mapPreviewId = mapId;
+        this.menuStage.setVisualsVisible(false);
+        this.arenaBuilder.setBackdropOnly(false);
+        this.debris.group.visible = false;
+        this.vfx.root.visible = false;
+        this.arenaBuilder.resetDestructibles(this.arenaBlueprint, this.world);
+        this.positionMapPreviewCamera(mapId);
+        this.loading.hide(true);
+        return;
+      }
+
+      const seq = ++this.transitionSeq;
+      this.isTransitioning = true;
+      const meta = getMapMeta(mapId);
+      this.loading.show({
+        mode: 'map',
+        title: meta.name,
+        badge: meta.tag,
+        subtitle: 'CARGANDO VISTA PREVIA',
+        detail: 'Construyendo bloques del escenario...',
+        progress: 22,
+      });
+
+      await LoadingOverlay.waitForPaint();
+      if (seq !== this.transitionSeq) return;
+
+      this.mapPreviewId = mapId;
+      this.menuStage.setVisualsVisible(false);
       this.arenaBuilder.setBackdropOnly(false);
       this.debris.group.visible = false;
       this.vfx.root.visible = false;
       this.buildWorld(mapId);
-    } else if (this.phase === 'menu') {
-      if (this.arenaBlueprint.id !== 'neonBlocks') {
-        this.buildWorld('neonBlocks');
-      }
+      this.loading.setProgress(72, 'Preparando iluminación y clima...');
+
+      await this.yieldFrame();
+      if (seq !== this.transitionSeq) return;
+
+      this.positionMapPreviewCamera(mapId);
+      this.loading.setProgress(94, 'Compilando vista previa GPU...');
+      this.renderCurrentFrame(false, true);
+      this.loading.setProgress(100, 'Vista previa lista');
+      this.isTransitioning = false;
+      this.lastTimeMs = performance.now();
+      this.loading.hide();
+      return;
+    }
+
+    if (this.phase !== 'menu') return;
+    if (this.arenaBlueprint.id === 'neonBlocks') {
+      this.transitionSeq++;
+      this.isTransitioning = false;
+      this.mapPreviewId = null;
       this.arenaBuilder.setBackdropOnly(true);
       this.debris.group.visible = false;
       this.vfx.root.visible = false;
-      this.menuStage.setVisible(true);
+      this.menuStage.setVisualsVisible(true);
       this.menuStage.snapCamera(this.camera);
+      this.loading.hide(true);
+      return;
     }
+
+    const seq = ++this.transitionSeq;
+    this.isTransitioning = true;
+    this.loading.show({
+      mode: 'map',
+      title: 'NEON BLOCKS',
+      badge: 'MENÚ',
+      subtitle: 'VOLVIENDO AL LOBBY',
+      detail: 'Restaurando escenario del menú...',
+      progress: 35,
+    });
+    await LoadingOverlay.waitForPaint();
+    if (seq !== this.transitionSeq) return;
+
+    this.mapPreviewId = null;
+    this.buildWorld('neonBlocks');
+    this.arenaBuilder.setBackdropOnly(true);
+    this.debris.group.visible = false;
+    this.vfx.root.visible = false;
+    this.menuStage.setVisualsVisible(true);
+    this.menuStage.snapCamera(this.camera);
+    this.loading.setProgress(88, 'Preparando menú...');
+    this.renderCurrentFrame(false, true);
+    this.loading.setProgress(100, '¡Listo!');
+    this.isTransitioning = false;
+    this.lastTimeMs = performance.now();
+    this.loading.hide();
+  }
+
+  private positionMapPreviewCamera(mapId: MapId): void {
+    if (Math.abs(this.camera.fov - 56) > 0.1) {
+      this.camera.fov = 56;
+      this.camera.updateProjectionMatrix();
+    }
+    const orbitR = mapId === 'cargoShip' ? 24.0 : 21.0;
+    const orbitH = mapId === 'brickHouse' ? 11.2 : 10.6;
+    this.camera.position.set(
+      Math.cos(this.menuOrbitAngle * 0.85) * orbitR,
+      orbitH + Math.sin(this.menuOrbitAngle * 0.6) * 0.8,
+      Math.sin(this.menuOrbitAngle * 0.85) * orbitR,
+    );
+    this.camera.lookAt(0, mapId === 'brickHouse' ? 2.8 : 2.2, 0);
   }
 
   private buildWorld(mapId?: MapId): void {
@@ -696,7 +824,7 @@ export class GameEngine {
     });
     this.arenaBuilder.build(this.arenaBlueprint, this.world);
     if (switchedMap) {
-      if (this.assets.isLoaded()) {
+      if (this.assets.hasEnvironmentAssets() && !this.isMobileRenderer && this.currentQuality !== 'low') {
         this.arenaBuilder.applyAssets(this.assets);
       }
       this.arenaBuilder.setQuality(this.currentQuality);
@@ -831,8 +959,17 @@ export class GameEngine {
   }
 
   private async createOnlineRoom(opts: OnlineLobbyCreateOptions): Promise<void> {
+    this.loading.show({
+      mode: 'full',
+      title: 'MULTIJUGADOR ONLINE',
+      badge: 'CONECTANDO',
+      subtitle: 'SERVIDOR DE SALAS',
+      detail: 'Estableciendo conexión para crear sala...',
+      progress: 22,
+    });
     try {
       await this.net.connect((hint) => this.menu.setLobbyError(hint));
+      this.loading.setProgress(48, 'Creando sala de combate...');
       this.net.send({
         type: 'c:create_room',
         name: opts.name,
@@ -845,6 +982,10 @@ export class GameEngine {
         loadout: opts.loadout,
       });
     } catch (err) {
+      this.loading.hide(true);
+      if (this.mapPreviewId !== null) {
+        this.menu.showStartMenu();
+      }
       this.menu.setLobbyError(
         err instanceof Error ? err.message : 'No se pudo conectar para crear sala.',
       );
@@ -857,10 +998,20 @@ export class GameEngine {
     team: TeamId,
     loadout: LoadoutPair,
   ): Promise<void> {
+    this.loading.show({
+      mode: 'full',
+      title: 'MULTIJUGADOR ONLINE',
+      badge: roomCode,
+      subtitle: 'SERVIDOR DE SALAS',
+      detail: `Conectando a la sala ${roomCode}...`,
+      progress: 22,
+    });
     try {
       await this.net.connect((hint) => this.menu.setLobbyError(hint));
+      this.loading.setProgress(48, 'Entrando a la sala...');
       this.net.send({ type: 'c:join_room', roomCode, name, team, loadout });
     } catch (err) {
+      this.loading.hide(true);
       this.menu.setLobbyError(
         err instanceof Error ? err.message : 'No se pudo conectar para unirse a la sala.',
       );
@@ -875,93 +1026,20 @@ export class GameEngine {
         break;
 
       case 's:error':
+        this.loading.hide(true);
+        if (this.phase === 'menu' && this.mapPreviewId !== null) {
+          this.menu.showStartMenu();
+        }
         this.menu.setLobbyError(pkt.message);
         break;
 
       case 's:welcome': {
-        this.menu.setLobbyError('');
-        this.isOnline = true;
-        this.roomCode = pkt.roomCode;
-        this.localNetId = pkt.playerId;
-        this.config.mode = pkt.mode;
-        this.config.matchRule = pkt.matchRule ?? 'kills';
-        this.config.mapId = pkt.mapId ?? 'neonBlocks';
-        const onlineLimits = getMatchRuleLimits(this.config.matchRule);
-        this.config.scoreLimit = onlineLimits.scoreLimit;
-        this.config.timeLimitSec = onlineLimits.timeLimitSec;
-        this.config.difficulty = pkt.difficulty;
-        this.config.playerTeam = pkt.team;
-        this.config.loadout = pkt.loadout;
-
-        // Reuse persistent arena & reset destructible bricks (zero VRAM leak).
-        this.buildWorld(this.config.mapId);
-        for (const bid of pkt.destroyedBricks) {
-          this.arenaBuilder.hideDestructibleBrick(bid);
-          this.world.deactivateBrick(bid);
-        }
-        this.entities.botRoot.visible = false;
-        this.remotes.clear();
-        this.remotes.root.visible = true;
-        this.arenaBuilder.setBackdropOnly(false);
-        this.debris.group.visible = true;
-        this.vfx.root.visible = true;
-        this.menuStage.setVisible(false);
-        this.camera.fov = this.baseFov;
-        this.camera.updateProjectionMatrix();
-        this.debris.clear();
-        this.vfx.clear();
-        this.prediction.clear();
-        this.pendingSendCmds.length = 0;
-        this.recentSentCmds.length = 0;
-        this.visualCorrectionOffset = { x: 0, y: 0, z: 0 };
-        this.slideCameraRoll = 0;
-        this.slideCancelFovBoost = 0;
-        this.slideCancelPitchKick = 0;
-        this.recoil.reset();
-        this.shake.reset();
-        this.weapons.resetForNewMatch(pkt.loadout);
-        this.weapons.setTeam(pkt.team);
-        this.dmgPopups.length = 0;
-        this.damageIndicators.length = 0;
-        this.lastHitPacketDamageMs = 0;
-        this.damageFlash = 0;
-        this.audio.updateLowHealth(1, false, 0);
-        this.netCubes = [];
-        this.netKillFeed.length = 0;
-
-        this.timeRemainingSec = this.config.matchRule === 'time' ? this.config.timeLimitSec : 0;
-        this.matchElapsedSec = 0;
-        this.autoFireLockAccum = 0;
-        this.autoFireHoldTimer = 0;
-        this.autoFireLocked = false;
-        this.entities.player.id = pkt.playerId;
-        this.entities.player.team = pkt.team;
-        this.entities.player.state = createCharacterState(pkt.spawn, pkt.yaw);
-        this.prevPlayerPos = { ...pkt.spawn };
-        this.prevEyeHeight = this.entities.player.state.eyeHeight;
-        this.entities.player.hp = 100;
-        this.entities.player.alive = true;
-
-        this.audio.unlock();
-        this.audio.setVolume(this.config.volume);
-        this.audio.setMusicPaused(false);
-        this.audio.setMusicState('combat', true);
-        this.phase = 'playing';
-        this.weapons.viewModelRoot.visible = true;
-        this.menu.hide();
-        this.hud.setVisible(true);
-        this.mobileControls?.setVisible(this.isTouch);
-        this.input.setAllowPointerLock(!this.isTouch);
-        if (this.isTouch) {
-          requestFullscreenSafe();
-        } else {
-          this.input.requestPointerLock();
-        }
+        void this.enterOnlineMatchAsync(pkt);
         break;
       }
 
       case 's:snapshot': {
-        if (!this.isOnline || !this.localNetId) return;
+        if (!this.isOnline || !this.localNetId || this.isTransitioning) return;
         this.netCubes = pkt.cubes;
         this.netRedScore = pkt.redScore;
         this.netBlueScore = pkt.blueScore;
@@ -1148,24 +1226,168 @@ export class GameEngine {
     if (this.dmgPopups.length > 16) this.dmgPopups.shift();
   }
 
+  private async enterOnlineMatchAsync(pkt: Extract<ServerPacket, { type: 's:welcome' }>): Promise<void> {
+    const seq = ++this.transitionSeq;
+    this.isTransitioning = true;
+    this.mapPreviewId = null;
+    this.menu.setLobbyError('');
+    this.menu.hide();
+    this.hud.setVisible(false);
+    if (this.isTouch) {
+      requestFullscreenSafe();
+    }
+
+    const mapId = pkt.mapId ?? 'neonBlocks';
+    const mapMeta = getMapMeta(mapId);
+    const rule = pkt.matchRule ?? 'kills';
+    this.loading.show({
+      mode: 'full',
+      title: mapMeta.name,
+      badge: `ONLINE · ${rule === 'time' ? '3 MIN' : '50 KILLS'}`,
+      subtitle: `SALA ${pkt.roomCode}`,
+      detail: 'Sincronizando escenario...',
+      progress: 40,
+    });
+
+    await LoadingOverlay.waitForPaint();
+    if (seq !== this.transitionSeq) return;
+
+    this.isOnline = true;
+    this.roomCode = pkt.roomCode;
+    this.localNetId = pkt.playerId;
+    this.config.mode = pkt.mode;
+    this.config.matchRule = rule;
+    this.config.mapId = mapId;
+    const onlineLimits = getMatchRuleLimits(this.config.matchRule);
+    this.config.scoreLimit = onlineLimits.scoreLimit;
+    this.config.timeLimitSec = onlineLimits.timeLimitSec;
+    this.config.difficulty = pkt.difficulty;
+    this.config.playerTeam = pkt.team;
+    this.config.loadout = pkt.loadout;
+
+    // Reuse persistent arena & reset destructible bricks (zero VRAM leak).
+    this.buildWorld(this.config.mapId);
+    for (const bid of pkt.destroyedBricks) {
+      this.arenaBuilder.hideDestructibleBrick(bid);
+      this.world.deactivateBrick(bid);
+    }
+    this.entities.botRoot.visible = false;
+    this.remotes.clear();
+    this.remotes.root.visible = true;
+    this.arenaBuilder.setBackdropOnly(false);
+    this.debris.group.visible = true;
+    this.vfx.root.visible = true;
+    this.menuStage.setVisible(false);
+    this.debris.clear();
+    this.vfx.clear();
+    this.prediction.clear();
+    this.pendingSendCmds.length = 0;
+    this.recentSentCmds.length = 0;
+    this.visualCorrectionOffset = { x: 0, y: 0, z: 0 };
+    this.slideCameraRoll = 0;
+    this.slideCancelFovBoost = 0;
+    this.slideCancelPitchKick = 0;
+    this.recoil.reset();
+    this.shake.reset();
+    this.weapons.resetForNewMatch(pkt.loadout);
+    this.weapons.setTeam(pkt.team);
+    this.dmgPopups.length = 0;
+    this.damageIndicators.length = 0;
+    this.lastHitPacketDamageMs = 0;
+    this.damageFlash = 0;
+    this.audio.updateLowHealth(1, false, 0);
+    this.netCubes = [];
+    this.netKillFeed.length = 0;
+
+    this.timeRemainingSec = this.config.matchRule === 'time' ? this.config.timeLimitSec : 0;
+    this.matchElapsedSec = 0;
+    this.autoFireLockAccum = 0;
+    this.autoFireHoldTimer = 0;
+    this.autoFireLocked = false;
+    this.entities.player.id = pkt.playerId;
+    this.entities.player.team = pkt.team;
+    this.entities.player.state = createCharacterState(pkt.spawn, pkt.yaw);
+    this.prevPlayerPos = { ...pkt.spawn };
+    this.prevEyeHeight = this.entities.player.state.eyeHeight;
+    this.entities.player.hp = 100;
+    this.entities.player.alive = true;
+
+    this.camera.fov = this.baseFov;
+    this.camera.updateProjectionMatrix();
+    this.camera.position.set(pkt.spawn.x, pkt.spawn.y + this.entities.player.state.eyeHeight, pkt.spawn.z);
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.set(0, pkt.yaw, 0);
+
+    this.audio.unlock();
+    this.audio.setVolume(this.config.volume);
+    this.audio.setMusicPaused(false);
+    this.audio.setMusicState('combat', true);
+    this.weapons.viewModelRoot.visible = true;
+
+    this.loading.setProgress(72, 'Compilando gráficos de combate...');
+    await this.yieldFrame();
+    if (seq !== this.transitionSeq) return;
+
+    this.renderCurrentFrame(true, false);
+    this.renderCurrentFrame(true, false);
+
+    this.loading.setProgress(100, '¡A combatir!');
+    await this.yieldFrame();
+    if (seq !== this.transitionSeq) return;
+
+    this.isTransitioning = false;
+    this.accumulator = 0;
+    this.lastTimeMs = performance.now();
+    this.phase = 'playing';
+    this.hud.setVisible(true);
+    this.mobileControls?.setVisible(this.isTouch);
+    this.input.setAllowPointerLock(!this.isTouch);
+    this.loading.hide();
+    if (!this.isTouch) {
+      this.input.requestPointerLock();
+    }
+  }
+
   startLocalMatch(cfg: MatchConfig): void {
+    if (this.isTouch) {
+      requestFullscreenSafe();
+    }
+    void this.startLocalMatchAsync(cfg);
+  }
+
+  private async startLocalMatchAsync(cfg: MatchConfig): Promise<void> {
+    const seq = ++this.transitionSeq;
+    this.isTransitioning = true;
+    this.mapPreviewId = null;
+
+    const rule = cfg.matchRule ?? 'kills';
+    const ruleLimits = getMatchRuleLimits(rule);
+    const mapId: MapId = cfg.mapId ?? 'neonBlocks';
+    const mapMeta = getMapMeta(mapId);
+    const ruleBadge = rule === 'time' ? '3 MIN' : '50 KILLS';
+
+    this.menu.hide();
+    this.hud.setVisible(false);
+    this.loading.show({
+      mode: 'full',
+      title: mapMeta.name,
+      badge: `${cfg.mode === 'tdm' ? 'TDM' : 'SOLO'} · ${ruleBadge}`,
+      subtitle: 'PREPARANDO PARTIDA',
+      detail: 'Configurando escenario...',
+      progress: 14,
+    });
+
+    await LoadingOverlay.waitForPaint();
+    if (seq !== this.transitionSeq) return;
+
     this.isOnline = false;
     this.roomCode = null;
     this.localNetId = null;
     this.net.disconnect();
     this.remotes.clear();
     this.remotes.root.visible = false;
-    this.entities.botRoot.visible = true;
-    this.arenaBuilder.setBackdropOnly(false);
-    this.debris.group.visible = true;
-    this.vfx.root.visible = true;
     this.menuStage.setVisible(false);
-    this.camera.fov = this.baseFov;
-    this.camera.updateProjectionMatrix();
 
-    const rule = cfg.matchRule ?? 'kills';
-    const ruleLimits = getMatchRuleLimits(rule);
-    const mapId: MapId = cfg.mapId ?? 'neonBlocks';
     this.config = {
       ...cfg,
       matchRule: rule,
@@ -1181,19 +1403,37 @@ export class GameEngine {
     this.input.setSensitivity(cfg.sensitivity);
 
     this.buildWorld(mapId);
-    this.debris.clear();
-    this.vfx.clear();
-    this.recoil.reset();
-    this.shake.reset();
-    this.weapons.resetForNewMatch(cfg.loadout);
-    this.weapons.setTeam(cfg.playerTeam);
-    this.entities.setupMatch(cfg.mode, cfg.difficulty, cfg.playerTeam, this.world);
+    this.arenaBuilder.setBackdropOnly(false);
+    this.loading.setProgress(34, 'Desplegando escuadrones...');
+    await this.yieldFrame();
+    if (seq !== this.transitionSeq) return;
+
+    await this.entities.setupMatchProgressive(
+      cfg.mode,
+      cfg.difficulty,
+      cfg.playerTeam,
+      this.world,
+      (frac) => {
+        if (seq === this.transitionSeq) {
+          this.loading.setProgress(34 + Math.round(frac * 34), 'Desplegando escuadrones...');
+        }
+      },
+    );
+    if (seq !== this.transitionSeq) return;
+
+    this.loading.setProgress(74, 'Preparando armamento y física...');
     if (new URLSearchParams(window.location.search).get('corner') === '1') {
       this.entities.player.state = createCharacterState({ x: -3.2, y: 0.1, z: -3.2 }, Math.PI * 0.25);
     }
     this.prevPlayerPos = { ...this.entities.player.state.pos };
     this.prevEyeHeight = this.entities.player.state.eyeHeight;
     this.visualCorrectionOffset = { x: 0, y: 0, z: 0 };
+    this.debris.clear();
+    this.vfx.clear();
+    this.recoil.reset();
+    this.shake.reset();
+    this.weapons.resetForNewMatch(cfg.loadout);
+    this.weapons.setTeam(cfg.playerTeam);
     this.dmgPopups.length = 0;
     this.netCubes = [];
 
@@ -1203,7 +1443,6 @@ export class GameEngine {
     this.damageFlash = 0;
     this.damageIndicators.length = 0;
     this.lastHitPacketDamageMs = 0;
-    this.netCubes = [];
     this.audio.updateLowHealth(1, false, 0);
     this.killBannerTimer = 0;
     this.evoBannerTimer = 0;
@@ -1213,20 +1452,68 @@ export class GameEngine {
     this.autoFireLockAccum = 0;
     this.autoFireHoldTimer = 0;
     this.autoFireLocked = false;
-    this.phase = 'playing';
+
+    const pState = this.entities.player.state;
+    this.camera.fov = this.baseFov;
+    this.camera.updateProjectionMatrix();
+    this.camera.position.set(pState.pos.x, pState.pos.y + pState.eyeHeight, pState.pos.z);
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.set(pState.pitch, pState.yaw, 0);
+
+    this.entities.botRoot.visible = true;
+    this.debris.group.visible = true;
+    this.vfx.root.visible = true;
     this.weapons.viewModelRoot.visible = true;
 
-    this.menu.hide();
+    this.loading.setProgress(88, 'Compilando gráficos de combate...');
+    await this.yieldFrame();
+    if (seq !== this.transitionSeq) return;
+
+    this.renderCurrentFrame(true, false);
+    this.renderCurrentFrame(true, false);
+
+    this.loading.setProgress(100, '¡A combatir!');
+    await this.yieldFrame();
+    if (seq !== this.transitionSeq) return;
+
+    this.isTransitioning = false;
+    this.accumulator = 0;
+    this.lastTimeMs = performance.now();
+    this.phase = 'playing';
     this.hud.setVisible(true);
     this.mobileControls?.setVisible(this.isTouch);
     this.input.setAllowPointerLock(!this.isTouch);
+    this.loading.hide();
     if (!this.isTouch) this.input.requestPointerLock();
   }
 
   private leaveToMenu(): void {
+    void this.leaveToMenuAsync();
+  }
+
+  private async leaveToMenuAsync(): Promise<void> {
+    const needsRebuild = this.arenaBlueprint.id !== 'neonBlocks';
+    const seq = ++this.transitionSeq;
+
+    if (needsRebuild) {
+      this.isTransitioning = true;
+      this.hud.setVisible(false);
+      this.mobileControls?.setVisible(false);
+      this.loading.show({
+        mode: 'full',
+        title: 'BRICKSHOT',
+        badge: 'MENÚ',
+        subtitle: 'VOLVIENDO AL MENÚ',
+        detail: 'Restaurando escenario principal...',
+        progress: 35,
+      });
+      await LoadingOverlay.waitForPaint();
+      if (seq !== this.transitionSeq) return;
+    }
+
     this.phase = 'menu';
     this.mapPreviewId = null;
-    if (this.arenaBlueprint.id !== 'neonBlocks') {
+    if (needsRebuild) {
       this.buildWorld('neonBlocks');
     } else {
       this.audio.setRainAmbience(false);
@@ -1263,6 +1550,17 @@ export class GameEngine {
       this.remotes.clear();
       this.isOnline = false;
       this.roomCode = null;
+    }
+
+    if (needsRebuild) {
+      this.loading.setProgress(85, 'Preparando menú...');
+      await this.yieldFrame();
+      if (seq !== this.transitionSeq) return;
+      this.renderCurrentFrame(false, true);
+      this.loading.setProgress(100, '¡Listo!');
+      this.isTransitioning = false;
+      this.lastTimeMs = performance.now();
+      this.loading.hide();
     }
   }
 
@@ -1449,7 +1747,26 @@ export class GameEngine {
     }
   };
 
+  private renderCurrentFrame(showVm: boolean, isMenuRender: boolean): void {
+    if (!this.renderer) return;
+    if (this.postFx) {
+      this.postFx.render(showVm, isMenuRender);
+      return;
+    }
+    this.renderer.clear();
+    this.renderer.render(this.scene, this.camera);
+    if (showVm) {
+      this.renderer.clearDepth();
+      this.renderer.render(this.vmScene, this.vmCamera);
+    }
+  }
+
   private loop = (nowMs: number): void => {
+    if (this.isTransitioning) {
+      this.lastTimeMs = nowMs;
+      this.rafId = requestAnimationFrame(this.loop);
+      return;
+    }
     const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastTimeMs) / 1000));
     this.lastTimeMs = nowMs;
     this.lastFrameMs = this.lastFrameMs * 0.85 + rawDt * 1000 * 0.15;
@@ -1604,17 +1921,8 @@ export class GameEngine {
 
     if (this.renderer) {
       const showVm = this.phase === 'playing' && !this.weapons.isSniperScopeActive();
-      const isMenuRender = this.phase === 'menu' && this.mapPreviewId === null;
-      if (this.postFx) {
-        this.postFx.render(showVm, isMenuRender);
-      } else {
-        this.renderer.clear();
-        this.renderer.render(this.scene, this.camera);
-        if (showVm) {
-          this.renderer.clearDepth();
-          this.renderer.render(this.vmScene, this.vmCamera);
-        }
-      }
+      const isMenuRender = this.phase === 'menu';
+      this.renderCurrentFrame(showVm, isMenuRender);
     }
 
     if (this.debugEl) {

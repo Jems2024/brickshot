@@ -216,6 +216,73 @@ export class EntityManager {
     }
   }
 
+  /**
+   * Spawns bots in small batches (2 per animation frame) so match deployment keeps
+   * the loading screen responsive instead of freezing the main thread.
+   */
+  async setupMatchProgressive(
+    mode: GameMode,
+    difficulty: Difficulty,
+    playerTeam: TeamId,
+    world?: WorldCollider,
+    onProgress?: (fraction: number) => void,
+  ): Promise<void> {
+    this.clearBots();
+    this.mode = mode;
+    this.difficulty = difficulty;
+    this.redScore = 0;
+    this.blueScore = 0;
+    this.killFeed.length = 0;
+
+    const pSpawn = this.pickSpawn(playerTeam, true, 0, world);
+    const initialYaw = playerTeam === 'red' ? 0 : Math.PI;
+    this.player = {
+      id: 'player',
+      name: 'TÚ',
+      team: playerTeam,
+      hp: 100,
+      maxHp: 100,
+      alive: true,
+      respawnTimer: 0,
+      spawnInvuln: 1.5,
+      timeSinceDamage: 10,
+      kills: 0,
+      deaths: 0,
+      streak: 0,
+      maxStreak: 0,
+      cubesCollected: 0,
+      state: createCharacterState(pSpawn, initialYaw),
+    };
+
+    const specs: Array<{ team: TeamId; idx: number; weaponId: WeaponId }> = [];
+    if (mode === 'tdm') {
+      const oppTeam: TeamId = playerTeam === 'red' ? 'blue' : 'red';
+      for (let i = 0; i < 3; i++) {
+        specs.push({ team: playerTeam, idx: i, weaponId: BOT_WEAPONS[i % BOT_WEAPONS.length] });
+      }
+      for (let i = 0; i < 4; i++) {
+        specs.push({ team: oppTeam, idx: i, weaponId: BOT_WEAPONS[(i + 1) % BOT_WEAPONS.length] });
+      }
+    } else {
+      const oppTeam: TeamId = playerTeam === 'red' ? 'blue' : 'red';
+      for (let i = 0; i < 5; i++) {
+        specs.push({ team: oppTeam, idx: i, weaponId: BOT_WEAPONS[i % BOT_WEAPONS.length] });
+      }
+    }
+
+    const total = Math.max(1, specs.length);
+    for (let i = 0; i < specs.length; i += 2) {
+      const batch = specs.slice(i, i + 2);
+      for (const spec of batch) {
+        this.spawnBot(spec.team, spec.idx, spec.weaponId, world);
+      }
+      onProgress?.(Math.min(1, (i + batch.length) / total));
+      if (i + 2 < specs.length && typeof requestAnimationFrame === 'function') {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      }
+    }
+  }
+
   private spawnBot(team: TeamId, idx: number, weaponId: WeaponId, world?: WorldCollider): void {
     const names = team === 'red' ? BOT_NAMES_RED : BOT_NAMES_BLUE;
     const spawn = this.pickSpawn(team, false, idx, world);
