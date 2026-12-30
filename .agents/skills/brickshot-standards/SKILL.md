@@ -46,6 +46,7 @@ Authoritative rules for developing and improving **BRICKSHOT** (`juego cubos`). 
 ## 7. Hosting, Git Workflow & Godot 4 Readiness
 - Repo: `https://github.com/Jems2024/brickshot.git` (`main`).
 - **Always commit and push verified changes to `origin/main`** once `npm run typecheck`, `npm test`, and `npm run build` pass, and confirm zero uncommitted/unpushed files (`git status -sb`).
+- **Always verify and report the Vercel production deploy after every `git push origin main`**: run `vercel ls` / `vercel inspect <url>` for `jaredmisaelduron-8547s-projects/brickshot` until the Production deployment settles (`Ready` or `Error`), and always report its status, duration, and live URL (`https://brickshot-phi.vercel.app`) to the user.
 - Hosting: **Vercel** static frontend (`dist/`), **Render** Node WS + SPA (`render.yaml`, `/ws`, `/api/rooms`, `/healthz`), optional **Cloud Run** (`Dockerfile`).
 - Serve audio/3D MIME types explicitly in `server/index.ts` (`.mp3`, `.ogg`, `.wav`, `.glb`, `.gltf`, `.webp`).
 - Keep external assets in open standard formats (`.glb`, PBR `.png/.jpg`, `.mp3/.ogg`) so future migration to **Godot 4** reuses every asset directly.
