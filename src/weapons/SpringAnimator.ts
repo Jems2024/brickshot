@@ -268,21 +268,28 @@ export class SpringAnimator {
 
     this.resetSubParts(parts);
 
-    // Snappy mechanical blowback kick on slides during recoil.
-    this.blowbackAmt *= Math.exp(-dt * 26);
+    // Snappy mechanical blowback kick on slides during recoil (in unscaled brick-stud units).
+    this.blowbackAmt *= Math.exp(-dt * 24);
     if (this.blowbackAmt < 0.001) this.blowbackAmt = 0;
-    const blowback = Math.max(this.blowbackAmt * 0.055, this.kickPosSpring.val.z * 0.55);
-    if (blowback > 0.001 && cycleAction === 'none') {
+    const blowback = Math.max(this.blowbackAmt * 1.65, (this.kickPosSpring.val.z / Math.max(0.01, s)) * 0.45);
+    if (blowback > 0.01 && cycleAction === 'none') {
       parts.slide.position.z = blowback;
     }
 
-    // Post-shot cycle animations (shotgun pump & sniper bolt).
+    // Post-shot cycle animations (real stud-scale travel: ~5-6.5 cm!).
     if (cycleAction === 'pump' && cycleProgress > 0) {
-      const pumpWave = Math.sin(cycleProgress * Math.PI);
-      parts.pump.position.z = pumpWave * 0.068;
-      parts.pump.position.y = -pumpWave * 0.004;
-      rx += pumpWave * 0.09;
-      rz += pumpWave * 0.1;
+      const p = cycleProgress;
+      // Brief anticipation nudge before pulling pump hard back and slamming forward.
+      const stroke =
+        p < 0.14
+          ? -easeOutCubic(p / 0.14) * 0.18
+          : p < 0.56
+            ? easeInOutCubic((p - 0.14) / 0.42)
+            : 1 - easeOutBack((p - 0.56) / 0.44);
+      parts.pump.position.z = stroke * 2.5;
+      parts.pump.position.y = -Math.max(0, stroke) * 0.14;
+      rx += Math.max(0, stroke) * 0.11;
+      rz += Math.max(0, stroke) * 0.12;
     } else if (cycleAction === 'bolt' && cycleProgress > 0) {
       const p = cycleProgress;
       const pull =
@@ -299,91 +306,119 @@ export class SpringAnimator {
           : p < 0.78
             ? 1
             : 1 - easeInOutCubic((p - 0.78) / 0.22);
-      parts.bolt.position.z = pull * 0.06;
-      parts.bolt.position.y = lift * 0.012;
-      parts.bolt.rotation.z = -lift * 0.52;
-      rz -= lift * 0.18;
-      rx += pull * 0.06;
+      parts.bolt.position.z = pull * 2.4;
+      parts.bolt.position.y = lift * 0.55;
+      parts.bolt.rotation.z = -lift * 0.58;
+      rz -= lift * 0.2;
+      rx += pull * 0.08;
     }
 
-    // Distinct weighted eased reload choreographies by reloadMode (tactical vs dry).
+    // Distinct weighted eased reload choreographies in REAL brick-stud units (~10-16 cm travel!).
+    // Includes anticipation wind-up, hand-locked mag out/in, overshoot & elastic settle.
     if (reloadPhase === 'reloading') {
       const p = reloadProgress;
       const cant = Math.sin(easeInOutCubic(p) * Math.PI);
+      // Brief anticipation lift/tense right before pulling the mag free (p = 0..0.10).
+      const windUp = p < 0.10 ? Math.sin((p / 0.10) * Math.PI) : 0;
 
       if (reloadMode === 'topMag') {
-        rz -= cant * 0.34;
-        rx += cant * 0.18;
-        ty -= cant * 0.02;
-        if (p < 0.32) {
-          const k = easeInOutCubic(p / 0.32);
-          parts.magazine.position.y = k * 0.13;
-          parts.magazine.position.z = -k * 0.032;
-          parts.magazine.visible = k < 0.9;
-        } else if (p < 0.68) {
-          parts.magazine.visible = false;
-        } else if (p < 0.86) {
-          const ins = easeOutBack((p - 0.68) / 0.18);
+        rz -= cant * 0.36;
+        rx += cant * 0.2 - windUp * 0.06;
+        ty -= cant * 0.022 - windUp * 0.014;
+        if (p < 0.10) {
+          parts.magazine.position.y = windUp * 0.35;
+        } else if (p < 0.38) {
+          const k = easeInOutCubic((p - 0.10) / 0.28);
+          parts.magazine.position.y = k * 4.8;
+          parts.magazine.position.z = -k * 1.15;
           parts.magazine.visible = true;
-          parts.magazine.position.y = (1 - Math.min(1.06, ins)) * 0.13;
+        } else if (p < 0.52) {
+          parts.magazine.position.y = 6.0;
+          parts.magazine.position.z = -1.5;
+          parts.magazine.visible = false;
+        } else if (p < 0.80) {
+          const ins = easeOutBack((p - 0.52) / 0.28);
+          parts.magazine.visible = true;
+          parts.magazine.position.y = (1 - Math.min(1.06, ins)) * 5.0;
+          parts.magazine.position.z = -(1 - Math.min(1.0, ins)) * 0.8;
         } else {
-          const slap = Math.sin(easeOutCubic((p - 0.86) / 0.14) * Math.PI);
-          ty -= slap * 0.028;
-          if (isDryReload) parts.bolt.position.z = slap * 0.048;
+          const slap = Math.sin(easeOutCubic((p - 0.80) / 0.20) * Math.PI);
+          ty -= slap * 0.032;
+          if (isDryReload) parts.bolt.position.z = slap * 2.0;
         }
       } else if (reloadMode === 'drum') {
-        rz += cant * 0.56;
-        ry += cant * 0.25;
-        tx -= cant * 0.044;
-        if (p < 0.34) {
-          const drop = easeInOutCubic(p / 0.34);
-          parts.magazine.position.y = -drop * 0.18;
-          parts.magazine.visible = drop < 0.9;
-        } else if (p < 0.68) {
-          parts.magazine.visible = false;
-        } else if (p < 0.86) {
-          const ins = easeOutBack((p - 0.68) / 0.18);
+        rz += cant * 0.58;
+        ry += cant * 0.26;
+        tx -= cant * 0.048;
+        ty += windUp * 0.015;
+        if (p < 0.10) {
+          parts.magazine.position.y = windUp * 0.22;
+        } else if (p < 0.38) {
+          const drop = easeInOutCubic((p - 0.10) / 0.28);
+          parts.magazine.position.y = -drop * 6.8;
           parts.magazine.visible = true;
-          parts.magazine.position.y = -(1 - Math.min(1.06, ins)) * 0.16;
+        } else if (p < 0.52) {
+          parts.magazine.position.y = -7.6;
+          parts.magazine.visible = false;
+        } else if (p < 0.82) {
+          const ins = easeOutBack((p - 0.52) / 0.30);
+          parts.magazine.visible = true;
+          parts.magazine.position.y = -(1 - Math.min(1.06, ins)) * 6.5;
         } else if (isDryReload) {
-          const rack = Math.sin(easeOutCubic((p - 0.86) / 0.14) * Math.PI);
-          parts.bolt.position.z = rack * 0.056;
-          ty -= rack * 0.018;
+          const rack = Math.sin(easeOutCubic((p - 0.82) / 0.18) * Math.PI);
+          parts.bolt.position.z = rack * 2.2;
+          ty -= rack * 0.02;
         } else {
-          const seat = Math.sin(easeOutCubic((p - 0.86) / 0.14) * Math.PI);
-          ty += seat * 0.012;
+          const seat = Math.sin(easeOutCubic((p - 0.82) / 0.18) * Math.PI);
+          ty += seat * 0.016;
         }
       } else if (reloadMode === 'shellByShell') {
         const wave = Math.sin(easeInOutCubic(p) * Math.PI);
-        rz += 0.48;
-        ry += 0.16;
-        tx -= 0.03;
-        ty -= 0.018 + wave * 0.02;
-        rx += wave * 0.1;
+        rz += 0.52;
+        ry += 0.18;
+        tx -= 0.032;
+        ty -= 0.018 + wave * 0.022;
+        rx += wave * 0.12;
       } else {
-        // Classic magazine reload (pistols, SMGs, rifles, snipers): deeper tactical cant showing magwell & bolt.
-        rz += cant * (blueprint.id === 'ak47' ? 0.54 : 0.62);
-        ry += cant * 0.34;
-        tx -= cant * 0.048;
-        ty += cant * 0.016;
-        if (p < 0.28) {
-          const drop = easeInOutCubic(p / 0.28);
-          parts.magazine.position.y = -drop * 0.16;
-          if (blueprint.id === 'ak47') parts.magazine.rotation.x = -drop * 0.82;
-          parts.magazine.visible = drop < 0.88;
-        } else if (p < (isDryReload ? 0.68 : 0.72)) {
-          parts.magazine.visible = false;
-        } else if (p < (isDryReload ? 0.82 : 0.88)) {
-          const span = isDryReload ? 0.14 : 0.16;
-          const start = isDryReload ? 0.68 : 0.72;
-          const ins = easeOutBack((p - start) / span);
+        // Classic & AK rock-and-lock magazine reload: real 13-16cm mag travel + snappy bolt/slide rack!
+        rz += cant * (blueprint.id === 'ak47' ? 0.56 : 0.64);
+        ry += cant * 0.36;
+        tx -= cant * 0.05;
+        ty += cant * 0.018 + windUp * 0.016;
+        rx -= windUp * 0.07;
+
+        const outEnd = 0.36;
+        const grabEnd = isDryReload ? 0.48 : 0.52;
+        const inEnd = isDryReload ? 0.74 : 0.84;
+
+        if (p < 0.10) {
+          // Anticipation tension before mag drops
+          parts.magazine.position.y = windUp * 0.18;
+        } else if (p < outEnd) {
+          const drop = easeInOutCubic((p - 0.10) / (outEnd - 0.10));
+          parts.magazine.position.y = -drop * 6.2;
+          if (blueprint.id === 'ak47') parts.magazine.rotation.x = -drop * 0.72;
           parts.magazine.visible = true;
-          parts.magazine.position.y = -(1 - Math.min(1.06, ins)) * 0.12;
-          if (blueprint.id === 'ak47') parts.magazine.rotation.x = -(1 - ins) * 0.58;
+        } else if (p < grabEnd) {
+          parts.magazine.position.y = -7.2;
+          parts.magazine.visible = false;
+        } else if (p < inEnd) {
+          const ins = easeOutBack((p - grabEnd) / (inEnd - grabEnd));
+          parts.magazine.visible = true;
+          parts.magazine.position.y = -(1 - Math.min(1.06, ins)) * 5.8;
+          if (blueprint.id === 'ak47') parts.magazine.rotation.x = -(1 - Math.min(1.0, ins)) * 0.56;
         } else if (isDryReload) {
-          const rack = Math.sin(easeOutCubic((p - 0.82) / 0.18) * Math.PI);
-          parts.slide.position.z = rack * 0.052;
-          parts.bolt.position.z = rack * 0.06;
+          // Brief anticipation forward push before hard bolt/slide pull & snap release.
+          const u = (p - inEnd) / (1 - inEnd);
+          const rack = u < 0.18 ? -Math.sin((u / 0.18) * Math.PI) * 0.15 : Math.sin(easeOutCubic((u - 0.18) / 0.82) * Math.PI);
+          parts.slide.position.z = rack * 2.1;
+          parts.bolt.position.z = rack * 2.4;
+          rx += Math.max(0, rack) * 0.055;
+        } else {
+          // Tactical settle bump after seating the fresh mag.
+          const settle = Math.sin(easeOutCubic((p - inEnd) / (1 - inEnd)) * Math.PI);
+          ty += settle * 0.015;
+          rx -= settle * 0.035;
         }
       }
     }

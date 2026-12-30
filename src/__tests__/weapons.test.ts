@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import * as THREE from 'three/webgpu';
 import { AssetLibrary } from '../assets/AssetLibrary.ts';
 import { BrickBuilder } from '../bricks/BrickBuilder.ts';
 import { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
 import { EventBus } from '../core/EventBus.ts';
 import { FirstPersonHands } from '../weapons/FirstPersonHands.ts';
+import { SpringAnimator } from '../weapons/SpringAnimator.ts';
 import { ALL_WEAPON_IDS, WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
 import { WeaponSystem } from '../weapons/WeaponSystem.ts';
 import {
@@ -450,6 +452,121 @@ describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
     }
     expect(events).toEqual(['start:dry', 'magOut', 'magIn', 'boltRack', 'done:dry']);
     expect(dryTime).toBeGreaterThan(tacTime);
+
+    palette.dispose();
+    geom.dispose();
+  });
+
+  it('drives real stud-scale mag/bolt travel, locks hands onto live parts, and aims forearms toward virtual shoulders', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+    const anim = new SpringAnimator();
+    const hands = new FirstPersonHands(palette);
+    const mount = new THREE.Group();
+
+    const baseCtx = {
+      time: 1,
+      dt: 0.016,
+      adsBlend: 0,
+      isAds: false,
+      speedRatio: 0,
+      strafeRatio: 0,
+      velY: 0,
+      isGrounded: true,
+      isSprinting: false,
+      isSliding: false,
+      yawDelta: 0,
+      pitchDelta: 0,
+      reloadPhase: 'idle' as const,
+      reloadProgress: 0,
+      reloadMode: 'mag' as const,
+      isDryReload: true,
+      cycleAction: 'none' as const,
+      cycleProgress: 0,
+      inspectActive: false,
+      inspectProgress: 0,
+      switchDip: 0,
+      evoPopScale: 1,
+    };
+
+    const cases = [
+      { id: 'brick8Rail' as const, mode: 'mag' as const, sign: -1, expectRock: false },
+      { id: 'ak47' as const, mode: 'mag' as const, sign: -1, expectRock: true },
+      { id: 'brickP90' as const, mode: 'topMag' as const, sign: 1, expectRock: false },
+      { id: 'auto12' as const, mode: 'drum' as const, sign: -1, expectRock: false },
+    ];
+
+    for (const c of cases) {
+      const bp = WEAPON_BLUEPRINTS[c.id];
+      const model = builder.buildModel(bp.specs, bp.scale);
+      anim.bindBlueprint(bp, model.parts);
+      hands.attachToWeapon(bp, model.parts);
+
+      // Rest pose (handguard)
+      anim.update(mount, { ...baseCtx, blueprint: bp, parts: model.parts, reloadMode: c.mode });
+      hands.update(bp, model.parts, 'idle', 0, c.mode, 'none', 0, 0, false, 0.016, true, false);
+      const restLeftY = hands.getLeftHandPosition().y;
+      const restForearmQ = hands.getLeftForearmQuaternion().clone();
+      expect(Number.isFinite(restForearmQ.x) && Number.isFinite(restForearmQ.w)).toBe(true);
+
+      // Mid-extraction (p = 0.28): real brick-stud mag travel (> 2.5 studs) and hand follows magazine.
+      anim.update(mount, {
+        ...baseCtx,
+        blueprint: bp,
+        parts: model.parts,
+        reloadPhase: 'reloading',
+        reloadProgress: 0.28,
+        reloadMode: c.mode,
+      });
+      hands.update(bp, model.parts, 'reloading', 0.28, c.mode, 'none', 0, 0, false, 0.016, true, false);
+
+      const magY = model.parts.magazine.position.y;
+      expect(Math.abs(magY)).toBeGreaterThan(2.5);
+      expect(Math.sign(magY)).toBe(c.sign);
+      if (c.expectRock) {
+        expect(Math.abs(model.parts.magazine.rotation.x)).toBeGreaterThan(0.2);
+      }
+
+      const midLeftY = hands.getLeftHandPosition().y;
+      expect(Math.sign(midLeftY - restLeftY)).toBe(c.sign);
+
+      const midForearmQ = hands.getLeftForearmQuaternion();
+      expect(
+        Number.isFinite(midForearmQ.x) &&
+          Number.isFinite(midForearmQ.y) &&
+          Number.isFinite(midForearmQ.z) &&
+          Number.isFinite(midForearmQ.w),
+      ).toBe(true);
+      expect(midForearmQ.angleTo(restForearmQ)).toBeGreaterThan(0.05);
+    }
+
+    // Bolt-action sniper cycle moves bolt > 1.0 stud and tracks right hand dynamically.
+    const awpBp = WEAPON_BLUEPRINTS.boltAwp;
+    const awpModel = builder.buildModel(awpBp.specs, awpBp.scale);
+    anim.bindBlueprint(awpBp, awpModel.parts);
+    hands.attachToWeapon(awpBp, awpModel.parts);
+
+    anim.update(mount, { ...baseCtx, blueprint: awpBp, parts: awpModel.parts, cycleAction: 'bolt', cycleProgress: 0 });
+    hands.update(awpBp, awpModel.parts, 'idle', 0, 'mag', 'bolt', 0, 0, false, 0.016, true, false);
+    const restRight = hands.getRightHandPosition().clone();
+
+    anim.update(mount, { ...baseCtx, blueprint: awpBp, parts: awpModel.parts, cycleAction: 'bolt', cycleProgress: 0.45 });
+    hands.update(awpBp, awpModel.parts, 'idle', 0, 'mag', 'bolt', 0.45, 0, false, 0.016, true, false);
+    expect(awpModel.parts.bolt.position.z).toBeGreaterThan(1.0);
+    expect(hands.getRightHandPosition().distanceTo(restRight)).toBeGreaterThan(0.02);
+
+    // Dry reload bolt rack also pulls bolt > 1.0 stud.
+    anim.update(mount, {
+      ...baseCtx,
+      blueprint: awpBp,
+      parts: awpModel.parts,
+      reloadPhase: 'reloading',
+      reloadProgress: 0.88,
+      reloadMode: 'mag',
+      isDryReload: true,
+    });
+    expect(awpModel.parts.bolt.position.z).toBeGreaterThan(1.0);
 
     palette.dispose();
     geom.dispose();

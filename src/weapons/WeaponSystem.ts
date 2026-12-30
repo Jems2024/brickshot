@@ -134,8 +134,9 @@ export class WeaponSystem {
     }
 
     const activeBp = WEAPON_BLUEPRINTS[this.activeId];
-    this.animator.bindBlueprint(activeBp, this.models.get(this.activeId)!.parts);
-    this.hands?.attachToWeapon(activeBp);
+    const activeModel = this.models.get(this.activeId)!;
+    this.animator.bindBlueprint(activeBp, activeModel.parts);
+    this.hands?.attachToWeapon(activeBp, activeModel.parts);
   }
 
   getLoadout(): LoadoutPair {
@@ -286,7 +287,7 @@ export class WeaponSystem {
     const nextModel = this.models.get(id)!;
     nextModel.root.visible = true;
     this.animator.bindBlueprint(WEAPON_BLUEPRINTS[id], nextModel.parts);
-    this.hands?.attachToWeapon(WEAPON_BLUEPRINTS[id]);
+    this.hands?.attachToWeapon(WEAPON_BLUEPRINTS[id], nextModel.parts);
 
     this.switchDip = 1.0;
     this.fireCooldown = Math.max(this.fireCooldown, 0.16);
