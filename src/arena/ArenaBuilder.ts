@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { makeToyRoom } from './ToyRoom.ts';
 import {
   abs,
   clamp,
@@ -92,6 +93,7 @@ const cachedBaseplateTextures = new Map<string, BaseplateTextureBundle>();
 
 export class ArenaBuilder {
   readonly root = new THREE.Group();
+  private toyRoom: ReturnType<typeof makeToyRoom> | null = null;
   private arenaGeometryGroup = new THREE.Group();
   private backdropOnly = false;
   private destructibleMesh: THREE.InstancedMesh | null = null;
@@ -179,6 +181,21 @@ export class ArenaBuilder {
     this.root.add(this.arenaGeometryGroup);
     this.drones.length = 0;
     world.clear();
+
+    if (blueprint.id === 'brickHouse') {
+      this.buildToyScenery();
+      this.addBrickHouseLighting();
+      for (const { x, y, z, w, h, d, decorOnly } of blueprint.staticBlocks) {
+        if (decorOnly) continue;
+        world.addStaticBox({
+          minX: x - w / 2, minY: y, minZ: z - d / 2,
+          maxX: x + w / 2, maxY: y + h, maxZ: z + d / 2,
+        });
+      }
+      this.addBreakableCover(blueprint, world);
+      this.arenaGeometryGroup.visible = !this.backdropOnly;
+      return;
+    }
 
     this.addSkyAndLighting(this.isNightRain);
     this.addBaseplateFloor(blueprint.halfSize, this.isNightRain, this.isCargoShip);
@@ -324,8 +341,6 @@ export class ArenaBuilder {
     }
     if (this.isCargoShip) {
       this.addShipStormLighting();
-    } else if (blueprint.id === 'brickHouse') {
-      this.addBrickHouseLighting();
     }
     if (this.isNightRain) {
       this.addRainSystem();
@@ -334,6 +349,21 @@ export class ArenaBuilder {
       this.addDustMotes();
     }
 
+    this.addBreakableCover(blueprint, world);
+    this.arenaGeometryGroup.visible = !this.backdropOnly;
+  }
+
+  // Quality changes replace only the scenery, preserving destroyed bricks and physics.
+  private buildToyScenery(): void {
+    const low = this.currentQuality === 'low';
+    if (this.toyRoom?.low === low) return;
+    this.toyRoom?.root.removeFromParent();
+    this.toyRoom?.dispose();
+    this.toyRoom = makeToyRoom(low);
+    this.arenaGeometryGroup.add(this.toyRoom.root);
+  }
+
+  private addBreakableCover(blueprint: ArenaBlueprint, world: WorldCollider): void {
     // Destructible toy-brick cover barricades (molded plastic gloss matching static bricks).
     const dBlocks = blueprint.destructibleBlocks;
     if (dBlocks.length > 0) {
@@ -374,8 +404,8 @@ export class ArenaBuilder {
       if (dMesh.instanceColor) dMesh.instanceColor.needsUpdate = true;
       this.destructibleMesh = dMesh;
       this.arenaGeometryGroup.add(dMesh);
+      this.ownedResources.push(dMesh);
     }
-    this.arenaGeometryGroup.visible = !this.backdropOnly;
   }
 
   /** Shows only sky dome, city skyline, and global directional/hemisphere lights during menu showcase. */
@@ -482,6 +512,7 @@ export class ArenaBuilder {
 
   setQuality(quality: GraphicsQuality): void {
     this.currentQuality = quality;
+    if (this.toyRoom) this.buildToyScenery();
     this.applyFloorMaterial();
     if (this.moteMesh) {
       this.moteMesh.visible = quality !== 'low';
@@ -547,6 +578,7 @@ export class ArenaBuilder {
    * tactical props & mid-ground industrial buildings adapted to the Golden Hour art direction.
    */
   applyAssets(assets: AssetLibrary): void {
+    if (this.toyRoom) return;
     const floorTex = assets.getPbrTexture('concreteFloor');
     if (floorTex && !this.isNightRain) {
       const tile = 9.0;
@@ -614,7 +646,7 @@ export class ArenaBuilder {
     }
 
     // Perimeter rooftop props flush with each arena's actual perimeter wall cap height.
-    const wallTopY = this.builtMapId === 'brickHouse' ? 5.35 : 5.95;
+    const wallTopY = 5.95;
     place('antenna', 3.8, -22.4, wallTopY, -19.0, 0.4);
     place('antenna', 3.4, 22.4, wallTopY, 19.0, -0.4);
     place('detailTank', 2.3, -15.0, wallTopY, -22.6, 0);
@@ -632,6 +664,8 @@ export class ArenaBuilder {
   }
 
   dispose(): void {
+    this.toyRoom?.dispose();
+    this.toyRoom = null;
     this.goldenHourSky?.dispose();
     this.goldenHourSky = null;
     this.citySkyline?.dispose();
@@ -1238,15 +1272,15 @@ export class ArenaBuilder {
     });
     this.ownedResources.push(lanternGeom, lanternMat, spriteMat);
 
-    // Subtle warm porch lanterns above ground-floor central doorways (south & north).
-    for (const pz of [6.25, -6.25]) {
+    // Warm lamps under the central platform.
+    for (const pz of [3.87, -3.87]) {
       const lamp = new THREE.Mesh(lanternGeom, lanternMat);
-      lamp.position.set(0, 2.55, pz);
+      lamp.position.set(0, 2.93, pz);
       this.arenaGeometryGroup.add(lamp);
       this.warmLamps.push(lamp);
 
       const halo = new THREE.Sprite(spriteMat);
-      halo.position.set(0, 2.55, pz);
+      halo.position.set(0, 2.93, pz);
       halo.scale.set(1.35, 1.35, 1);
       this.arenaGeometryGroup.add(halo);
     }

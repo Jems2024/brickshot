@@ -391,7 +391,54 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
     geom.dispose();
   });
 
-  it('validates all 3 maps (neonBlocks, cargoShip, brickHouse) for clear spawns, non-overlapping bricks, rain/ocean & walkable house stairs', () => {
+  it('switches toy room detail without restoring broken cover or retaining old scenery', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new ArenaBuilder(geom, palette);
+    const world = new WorldCollider();
+    const layout = createArenaBlueprint('brickHouse');
+    const room = () => builder.root.getObjectByName('toy-room');
+    const triangles = () => {
+      let count = 0;
+      room()!.traverse(obj => {
+        if (obj instanceof THREE.InstancedMesh) {
+          const g = obj.geometry;
+          count += obj.count * (g.index?.count ?? g.attributes.position.count) / 3;
+        }
+      });
+      return count;
+    };
+    try {
+      builder.build(layout, world);
+      const full = room()!;
+      const highCount = triangles();
+      const { x, y, z } = layout.destructibleBlocks[0];
+      const covered = () => world.intersects(x - .1, y + .1, z - .1, x + .1, y + .9, z + .1);
+      expect(covered()).toBe(true);
+      world.deactivateBrick(0);
+      builder.hideDestructibleBrick(0);
+      builder.setQuality('low');
+      expect(full.parent).toBeNull();
+      expect(triangles()).toBeLessThan(highCount / 2);
+      expect(covered()).toBe(false);
+      const light = room();
+      builder.setQuality('low');
+      expect(room()).toBe(light);
+      builder.setQuality('high');
+      expect(triangles()).toBe(highCount);
+      expect(covered()).toBe(false);
+      builder.build(layout, world);
+      expect(covered()).toBe(true);
+      builder.build(createArenaBlueprint('neonBlocks'), world);
+      expect(room()).toBeUndefined();
+    } finally {
+      builder.dispose();
+      geom.dispose();
+      palette.dispose();
+    }
+  });
+
+  it('validates all 3 maps (neonBlocks, cargoShip, brickHouse) for clear spawns, non-overlapping bricks, rain/ocean & walkable toy fort stairs', () => {
     expect(MAP_CATALOG.map((m) => m.id)).toEqual(['neonBlocks', 'cargoShip', 'brickHouse']);
 
     const overlapsBox = (
@@ -503,11 +550,11 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
       }
 
       if (meta.id === 'brickHouse') {
-        // Wide doorways along Z & X into central house must stay clear.
+        // The routes below the fort and its bridges must stay clear.
         expect(world.raycast({ x: 0, y: 1.0, z: 8.0 }, { x: 0, y: 0, z: -1 }, 5.0)).toBeNull();
         expect(world.raycast({ x: 0, y: 1.0, z: -8.0 }, { x: 0, y: 0, z: 1 }, 5.0)).toBeNull();
         expect(world.raycast({ x: 9.0, y: 1.0, z: 0 }, { x: -1, y: 0, z: 0 }, 5.0)).toBeNull();
-        // 2nd floor roof/deck exists above center house interior.
+        // The elevated platform covers the ground-level crossing.
         const deckHit = world.raycast({ x: 0, y: 0.4, z: 3.5 }, { x: 0, y: 1, z: 0 }, 5.0);
         expect(deckHit).not.toBeNull();
         expect(deckHit!.point.y).toBeGreaterThanOrEqual(2.9);

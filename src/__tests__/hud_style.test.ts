@@ -331,7 +331,8 @@ describe('Paso 3.6 Minimalist Golden Hour HUD & Mobile Layout Integrity', () => 
       expect(fakeRoot.innerHTML).toContain('mp-shell');
       expect(fakeRoot.innerHTML).toContain('NEON BLOCKS');
       expect(fakeRoot.innerHTML).toContain('BARCO DE CARGA');
-      expect(fakeRoot.innerHTML).toContain('CASA CENTRAL');
+      expect(fakeRoot.innerHTML).toContain('CUARTO DE JUEGOS');
+      expect(fakeRoot.innerHTML).not.toContain('CASA CENTRAL');
       expect(previews.at(-1)).toBe('neonBlocks');
 
       mapCardListeners.get('cargoShip')!();

@@ -801,18 +801,25 @@ export class GameEngine {
   }
 
   private positionMapPreviewCamera(mapId: MapId): void {
-    if (Math.abs(this.camera.fov - 56) > 0.1) {
-      this.camera.fov = 56;
+    const toys = mapId === 'brickHouse';
+    const fov = toys ? 73 : 56;
+    if (Math.abs(this.camera.fov - fov) > 0.1) {
+      this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
     }
+    if (toys) {
+      // Pan from the carpet facing the bed. A full outdoor orbit clips through the furniture.
+      this.camera.position.set(7 * Math.cos(this.menuOrbitAngle), 8.4, 31);
+      this.camera.lookAt(0, 7.15, 0);
+      return;
+    }
     const orbitR = mapId === 'cargoShip' ? 24.0 : 21.0;
-    const orbitH = mapId === 'brickHouse' ? 11.2 : 10.6;
     this.camera.position.set(
       Math.cos(this.menuOrbitAngle * 0.85) * orbitR,
-      orbitH + Math.sin(this.menuOrbitAngle * 0.6) * 0.8,
+      10.6 + Math.sin(this.menuOrbitAngle * 0.6) * 0.8,
       Math.sin(this.menuOrbitAngle * 0.85) * orbitR,
     );
-    this.camera.lookAt(0, mapId === 'brickHouse' ? 2.8 : 2.2, 0);
+    this.camera.lookAt(0, 2.2, 0);
   }
 
   private buildWorld(mapId?: MapId): void {
@@ -829,15 +836,21 @@ export class GameEngine {
       this.vmScene.environmentIntensity = 0.24;
     } else {
       this.scene.fog = new THREE.FogExp2(0xd6a57c, 0.0042);
-      this.scene.environmentIntensity = 0.62;
+      this.scene.environmentIntensity = targetId === 'brickHouse' ? 0.15 : 0.62;
       this.vmScene.environmentIntensity = 0.78;
     }
     if (this.vmKeyLight) {
       this.vmKeyLight.color.setHex(isNightRain ? 0x88baff : 0xffba74);
       this.vmKeyLight.intensity = isNightRain ? 1.65 : 2.55;
     }
-    this.entities.setNightVisibilityBoost(isNightRain);
-    this.remotes.setNightVisibilityBoost(isNightRain);
+    if (targetId === 'brickHouse') {
+      // Keep team colors distinct against the multicolored plastic.
+      this.entities.setNightVisibilityBoost(true);
+      this.remotes.setNightVisibilityBoost(true);
+    } else {
+      this.entities.setNightVisibilityBoost(isNightRain);
+      this.remotes.setNightVisibilityBoost(isNightRain);
+    }
     this.audio.setRainAmbience(isNightRain);
     this.world.setBrickDestroyedHandler((brickId, center, color) => {
       this.arenaBuilder.hideDestructibleBrick(brickId);
@@ -1908,18 +1921,7 @@ export class GameEngine {
     } else if (this.phase === 'menu') {
       this.menuOrbitAngle += rawDt * 0.16;
       if (this.mapPreviewId !== null) {
-        if (Math.abs(this.camera.fov - 56) > 0.1) {
-          this.camera.fov = 56;
-          this.camera.updateProjectionMatrix();
-        }
-        const orbitR = this.mapPreviewId === 'cargoShip' ? 24.0 : 21.0;
-        const orbitH = this.mapPreviewId === 'brickHouse' ? 11.2 : 10.6;
-        this.camera.position.set(
-          Math.cos(this.menuOrbitAngle * 0.85) * orbitR,
-          orbitH + Math.sin(this.menuOrbitAngle * 0.6) * 0.8,
-          Math.sin(this.menuOrbitAngle * 0.85) * orbitR,
-        );
-        this.camera.lookAt(0, this.mapPreviewId === 'brickHouse' ? 2.8 : 2.2, 0);
+        this.positionMapPreviewCamera(this.mapPreviewId);
       } else {
         this.menuStage.update(rawDt, this.camera);
       }

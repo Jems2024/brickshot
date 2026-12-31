@@ -500,7 +500,8 @@ describe('Performance Optimizations & Adaptive Frame Pacing', () => {
     expect(MAP_CATALOG).toHaveLength(3);
     const engineSrc = fs.readFileSync(path.join(process.cwd(), 'src/game/GameEngine.ts'), 'utf8');
     expect(engineSrc).toContain('positionMapPreviewCamera(mapId: MapId)');
-    expect(engineSrc).toContain('const orbitR = this.mapPreviewId === \'cargoShip\' ? 24.0 : 21.0;');
+    expect(engineSrc).toContain('this.positionMapPreviewCamera(this.mapPreviewId);');
+    expect(engineSrc).toContain("const orbitR = mapId === 'cargoShip' ? 24.0 : 21.0;");
 
     const prevWindow = (globalThis as { window?: unknown }).window;
     Object.defineProperty(globalThis, 'window', {

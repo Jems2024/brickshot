@@ -17,6 +17,9 @@ Every external asset bundled in `public/assets/` has been individually verified 
 - **Author:** Kenney (`https://kenney.nl`)
 - **License:** CC0 1.0 Universal — `https://creativecommons.org/publicdomain/zero/1.0/` (verified on each asset page and mirror `LICENSE.txt` at `https://github.com/shorepine/kenney`)
 - **Assets:**
+  - **Furniture Kit 2.0** (`https://kenney.nl/assets/furniture-kit`) — chair, desk, cardboardBoxOpen, books, plantSmall1 and radio.
+  - **Toy Car Kit 1.2** (`https://kenney.nl/assets/toy-car-kit`) — vehicle-racer-low.
+  - Both archives include a CC0 1.0 License.txt. Cuarto de juegos uses normalized, quantized mesh data in src/arena/RoomKit.ts with local materials. The remaining room props and surface patterns are procedural.
   - **Blaster Kit** (`https://kenney.nl/assets/blaster-kit`):
     - `weapons/kenney/{blaster-a,blaster-d,blaster-e,blaster-n,blaster-p,clip-small,clip-large,scope-large-a,silencer-small}.glb` + `Textures/colormap.png`
     - `props/kenney/{crate-small,crate-medium,crate-wide}.glb` + `Textures/colormap.png`
@@ -70,7 +73,7 @@ Every external asset bundled in `public/assets/` has been individually verified 
   - `docks_at_dusk.mp3` — *Docks at Dusk*: Menú, Equipo, Arsenal y Ajustes (`107.6 BPM`, loop `0.299s -> 53.8235s`)
   - `neon_noir_drop.mp3` — *Neon Noir Drop*: Combate en mapa `Neon Blocks` (`139.7 BPM`, loop `0.2978s -> 41.5028s`)
   - `naval_thunder.mp3` — *Naval Thunder*: Combate en mapa `Barco de Carga` (`122.54 BPM`, loop `0.3004s -> 39.4682s`)
-  - `fps_wobble.mp3` — *FPS Wobble*: Combate en mapa `Casa Central` (`139.6 BPM`, loop `0.2974s -> 48.4411s`)
+  - `fps_wobble.mp3` — *FPS Wobble*: Combate en mapa `Cuarto de juegos` (`139.6 BPM`, loop `0.2974s -> 48.4411s`)
   - `victory_protocol.mp3` — *Victory Protocol*: Pantalla de victoria (`132.6 BPM`, loop `0.3005s -> 29.2335s`)
   - `mournful_loop.mp3` — *Mournful Loop*: Pantalla de derrota (`122.39 BPM`, loop `0.3009s -> 31.7088s`)
 

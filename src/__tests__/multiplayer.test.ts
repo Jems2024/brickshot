@@ -204,6 +204,33 @@ describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
     b.ws.close();
   });
 
+  it('keeps the toy room map and spawn layout when a second player joins', async () => {
+    const host = await connectClient(port);
+    const guest = await connectClient(port);
+    try {
+      host.ws.send(JSON.stringify({
+        type: 'c:create_room', name: 'Red', mode: 'tdm', team: 'red',
+        difficulty: 'normal', fillBots: false, matchRule: 'kills', mapId: 'brickHouse',
+      }));
+      const welcome = await host.waitFor(p => p.type === 's:welcome');
+      if (welcome.type !== 's:welcome') throw new Error('Missing room welcome');
+      expect(welcome.mapId).toBe('brickHouse');
+      expect(welcome.spawn.z).toBe(20);
+      guest.ws.send(JSON.stringify({
+        type: 'c:join_room', roomCode: welcome.roomCode, name: 'Blue', team: 'blue',
+      }));
+      const joined = await guest.waitFor(p => p.type === 's:welcome');
+      expect(joined).toMatchObject({
+        mapId: 'brickHouse', roomCode: welcome.roomCode, spawn: { z: -20 },
+      });
+      const summary = server.roomManager.listRooms().find(r => r.roomCode === welcome.roomCode);
+      expect(summary).toMatchObject({ mapId: 'brickHouse', humans: 2 });
+    } finally {
+      host.ws.close();
+      guest.ws.close();
+    }
+  });
+
   it('supports both match rules: 100 kills and 5-minute timed countdown', async () => {
     expect(getMatchRuleLimits('kills')).toEqual({ scoreLimit: 100, timeLimitSec: 0 });
     expect(getMatchRuleLimits('time')).toEqual({ scoreLimit: 0, timeLimitSec: 300 });
