@@ -89,6 +89,7 @@ export class SpringAnimator {
     target: new THREE.Vector3(),
   };
   private bobPhase = 0;
+  private sprintBlend = 0;
   private swayYaw = 0;
   private swayPitch = 0;
   private blowbackAmt = 0;
@@ -235,13 +236,23 @@ export class SpringAnimator {
       ry += 0.08;
     }
 
-    if (isSprinting && !isSliding && adsBlend < 0.2 && !inspectActive && reloadPhase === 'idle' && cycleProgress === 0) {
-      tx -= 0.055;
-      ty += 0.028;
-      tz += 0.018;
-      rx += 0.4;
-      ry += 0.36;
-      rz -= 0.22;
+    // Sprint carry: keep the viewmodel low and to the right so the receiver
+    // and hands never cross the centre reticle. The previous pose moved the
+    // weapon left, up and toward the camera, which blocked visibility.
+    const sprintTarget =
+      isSprinting && !isSliding && adsBlend < 0.2 && !inspectActive && reloadPhase === 'idle' && cycleProgress === 0
+        ? 1
+        : 0;
+    this.sprintBlend += (sprintTarget - this.sprintBlend) * (1 - Math.exp(-dt * 10));
+    if (this.sprintBlend < 0.001) this.sprintBlend = 0;
+    if (this.sprintBlend > 0) {
+      const k = this.sprintBlend;
+      tx += 0.02 * k;
+      ty -= 0.04 * k;
+      tz -= 0.014 * k;
+      rx += 0.14 * k;
+      ry += 0.1 * k;
+      rz -= 0.1 * k;
     }
 
     // Framerate-independent exponentially smoothed look sway.

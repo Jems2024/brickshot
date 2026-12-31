@@ -638,3 +638,66 @@ describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
     geom.dispose();
   });
 });
+
+describe('sprint viewmodel visibility', () => {
+  it('keeps every weapon low, right and away from the centre reticle while sprinting', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+
+    for (const id of ALL_WEAPON_IDS) {
+      const bp = WEAPON_BLUEPRINTS[id];
+      const model = builder.buildModel(bp.specs, bp.scale);
+      const anim = new SpringAnimator();
+      const mount = new THREE.Group();
+      anim.bindBlueprint(bp, model.parts);
+
+      // Let the sprint blend and springs settle, sampling the bob cycle.
+      let minX = Infinity;
+      let maxY = -Infinity;
+      let maxZ = -Infinity;
+      for (let frame = 0; frame < 180; frame++) {
+        anim.update(mount, {
+          time: frame / 60,
+          dt: 1 / 60,
+          blueprint: bp,
+          parts: model.parts,
+          speedRatio: 1,
+          strafeRatio: 0,
+          velY: 0,
+          isGrounded: true,
+          isSprinting: true,
+          isSliding: false,
+          isAds: false,
+          adsBlend: 0,
+          yawDelta: 0,
+          pitchDelta: 0,
+          reloadPhase: 'idle',
+          reloadProgress: 0,
+          reloadMode: 'mag',
+          isDryReload: true,
+          cycleAction: 'none',
+          cycleProgress: 0,
+          inspectActive: false,
+          inspectProgress: 0,
+          switchDip: 0,
+          evoPopScale: 1,
+        });
+        if (frame >= 120) {
+          minX = Math.min(minX, mount.position.x);
+          maxY = Math.max(maxY, mount.position.y);
+          maxZ = Math.max(maxZ, mount.position.z);
+        }
+      }
+
+      // Never drift left of the hip pose toward the reticle, never rise
+      // above it, and never come closer to the camera while sprinting.
+      expect(minX, id).toBeGreaterThanOrEqual(bp.hipPos.x - 0.004);
+      expect(maxY, id).toBeLessThanOrEqual(bp.hipPos.y - 0.02);
+      expect(maxZ, id).toBeLessThanOrEqual(bp.hipPos.z);
+    }
+
+    palette.dispose();
+    geom.dispose();
+  });
+});
