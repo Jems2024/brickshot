@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { makeOutdoorScenery } from './OutdoorScenery.ts';
 import { makeToyRoom } from './ToyRoom.ts';
 import {
   abs,
@@ -16,10 +17,9 @@ import {
 import type { AssetLibrary } from '../assets/AssetLibrary.ts';
 import type { BrickGeometryFactory } from '../bricks/BrickGeometryFactory.ts';
 import { PLASTIC_HEX, type PlasticPalette } from '../bricks/PlasticPalette.ts';
-import type { GraphicsQuality, MapId, PlasticColorName } from '../core/Types.ts';
+import type { GraphicsQuality, MapId } from '../core/Types.ts';
 import type { WorldCollider } from '../physics/WorldCollider.ts';
 import type {
-  ArenaBlockSpec,
   ArenaBlueprint,
   NeonStripSpec,
 } from './ArenaBlueprint.ts';
@@ -111,7 +111,8 @@ export class ArenaBuilder {
   private goldenHourSky: GoldenHourSky | null = null;
   private stormSkyMesh: THREE.Mesh | null = null;
   private citySkyline: CitySkylineBuilder | null = null;
-  private propRoot = new THREE.Group();
+  private outdoorBlueprint: ArenaBlueprint | null = null;
+  private outdoor: ReturnType<typeof makeOutdoorScenery> | null = null;
   private moteMesh: THREE.InstancedMesh | null = null;
   private moteOffsets = new Float32Array(MOTE_COUNT * 3);
   private moteSpeeds = new Float32Array(MOTE_COUNT);
@@ -200,16 +201,9 @@ export class ArenaBuilder {
     this.addSkyAndLighting(this.isNightRain);
     this.addBaseplateFloor(blueprint.halfSize, this.isNightRain, this.isCargoShip);
 
-    // Group static blocks by color using smooth beveled unit geometry.
-    const buckets = new Map<PlasticColorName, ArenaBlockSpec[]>();
+    this.outdoorBlueprint = blueprint;
+    this.buildOutdoorScenery();
     for (const block of blueprint.staticBlocks) {
-      let arr = buckets.get(block.color);
-      if (!arr) {
-        arr = [];
-        buckets.set(block.color, arr);
-      }
-      arr.push(block);
-
       if (!block.decorOnly) {
         const minX = block.x - block.w * 0.5;
         const maxX = block.x + block.w * 0.5;
@@ -228,80 +222,8 @@ export class ArenaBuilder {
       }
     }
 
-    const beveledGeom = this.geomFactory.getBeveledArenaBoxGeometry();
     const flatBoxGeom = new THREE.BoxGeometry(1, 1, 1);
-    const studGeom = this.geomFactory.getStudGeometry();
     this.ownedResources.push(flatBoxGeom);
-
-    for (const [colorName, blocks] of buckets.entries()) {
-      const mat = this.palette.get(colorName);
-      const isFlatFloor = blocks.every((b) => b.decorOnly && b.h <= 0.12);
-      const mesh = new THREE.InstancedMesh(isFlatFloor ? flatBoxGeom : beveledGeom, mat, blocks.length);
-      mesh.castShadow = !isFlatFloor;
-      mesh.receiveShadow = true;
-
-      let totalStuds = 0;
-      const studPositions: { x: number; y: number; z: number }[] = [];
-
-      blocks.forEach((b, idx) => {
-        this.dummy.position.set(b.x, b.y + b.h * 0.5, b.z);
-        this.dummy.rotation.set(0, 0, 0);
-        this.dummy.scale.set(b.w, b.h, b.d);
-        this.dummy.updateMatrix();
-        mesh.setMatrixAt(idx, this.dummy.matrix);
-
-        if (b.studs && !b.decorOnly && b.h >= 0.45 && b.w <= 12 && b.d <= 12) {
-          const nx = Math.max(1, Math.min(6, Math.floor(b.w / 1.45)));
-          const nz = Math.max(1, Math.min(6, Math.floor(b.d / 1.45)));
-          for (let ix = 0; ix < nx; ix++) {
-            for (let iz = 0; iz < nz; iz++) {
-              const sx = b.x + (ix - (nx - 1) * 0.5) * (b.w / nx);
-              const sz = b.z + (iz - (nz - 1) * 0.5) * (b.d / nz);
-              studPositions.push({ x: sx, y: b.y + b.h - 0.02, z: sz });
-              totalStuds++;
-            }
-          }
-        }
-      });
-
-      mesh.instanceMatrix.needsUpdate = true;
-      this.arenaGeometryGroup.add(mesh);
-
-      if (totalStuds > 0) {
-        const studMesh = new THREE.InstancedMesh(studGeom, mat, totalStuds);
-        studMesh.castShadow = false;
-        studMesh.receiveShadow = true;
-        studPositions.forEach((p, idx) => {
-          this.dummy.position.set(p.x, p.y, p.z);
-          this.dummy.rotation.set(0, 0, 0);
-          this.dummy.scale.set(0.62, 0.46, 0.62);
-          this.dummy.updateMatrix();
-          studMesh.setMatrixAt(idx, this.dummy.matrix);
-        });
-        studMesh.instanceMatrix.needsUpdate = true;
-        this.arenaGeometryGroup.add(studMesh);
-      }
-    }
-
-    // Brushed-graphite tactical louver/vent panels on cover blocks.
-    if (blueprint.ventPanels.length > 0) {
-      const ventMesh = new THREE.InstancedMesh(
-        flatBoxGeom,
-        this.palette.get('adGraphite'),
-        blueprint.ventPanels.length,
-      );
-      ventMesh.castShadow = false;
-      ventMesh.receiveShadow = true;
-      blueprint.ventPanels.forEach((v, idx) => {
-        this.dummy.position.set(v.x, v.y + v.h * 0.5, v.z);
-        this.dummy.rotation.set(0, 0, 0);
-        this.dummy.scale.set(v.w, v.h, v.d);
-        this.dummy.updateMatrix();
-        ventMesh.setMatrixAt(idx, this.dummy.matrix);
-      });
-      ventMesh.instanceMatrix.needsUpdate = true;
-      this.arenaGeometryGroup.add(ventMesh);
-    }
 
     // Emissive neon edge strips grouped by color.
     const neonBuckets = new Map<NeonStripSpec['color'], NeonStripSpec[]>();
@@ -326,6 +248,7 @@ export class ArenaBuilder {
       });
       nMesh.instanceMatrix.needsUpdate = true;
       this.arenaGeometryGroup.add(nMesh);
+      this.ownedResources.push(nMesh);
     }
 
     // Realistic multi-tier Golden Hour city skyline (skipped on open-ocean cargoShip) + atmosphere.
@@ -333,8 +256,6 @@ export class ArenaBuilder {
       this.citySkyline = new CitySkylineBuilder();
       this.citySkyline.build(blueprint.skyscrapers, this.root);
     }
-    this.propRoot.name = 'cc0_props_root';
-    this.arenaGeometryGroup.add(this.propRoot);
     if (!blueprint.isCargoShip) {
       this.addUtilityCables(blueprint.halfSize);
       this.addDrones();
@@ -351,6 +272,14 @@ export class ArenaBuilder {
 
     this.addBreakableCover(blueprint, world);
     this.arenaGeometryGroup.visible = !this.backdropOnly;
+  }
+
+  private buildOutdoorScenery(): void {
+    const low = this.currentQuality === 'low';
+    if (!this.outdoorBlueprint || this.outdoor?.low === low) return;
+    this.outdoor?.dispose();
+    this.outdoor = makeOutdoorScenery(this.outdoorBlueprint, low);
+    this.arenaGeometryGroup.add(this.outdoor.root);
   }
 
   // Quality changes replace only the scenery, preserving destroyed bricks and physics.
@@ -513,6 +442,7 @@ export class ArenaBuilder {
   setQuality(quality: GraphicsQuality): void {
     this.currentQuality = quality;
     if (this.toyRoom) this.buildToyScenery();
+    if (this.outdoor) this.buildOutdoorScenery();
     this.applyFloorMaterial();
     if (this.moteMesh) {
       this.moteMesh.visible = quality !== 'low';
@@ -573,10 +503,7 @@ export class ArenaBuilder {
     this.destructibleMesh.instanceMatrix.needsUpdate = true;
   }
 
-  /**
-   * Integrates Poly Haven CC0 concrete floor textures and Kenney/Quaternius CC0 GLB
-   * tactical props & mid-ground industrial buildings adapted to the Golden Hour art direction.
-   */
+  /** Apply surface maps only. The outdoor set pieces are built from the collision layout. */
   applyAssets(assets: AssetLibrary): void {
     if (this.toyRoom) return;
     const floorTex = assets.getPbrTexture('concreteFloor');
@@ -599,68 +526,6 @@ export class ArenaBuilder {
         }
       }
     }
-
-    this.propRoot.clear();
-    if (this.builtMapId === 'cargoShip') {
-      // Open ocean cargo ship uses dedicated LEGO ship architecture only.
-      return;
-    }
-
-    const place = (
-      key: Parameters<AssetLibrary['cloneProp']>[0],
-      maxDim: number,
-      x: number,
-      y: number,
-      z: number,
-      ry = 0,
-      role: 'prop' | 'building' = 'prop',
-    ): void => {
-      const prop = assets.cloneProp(key, maxDim, role);
-      if (!prop) return;
-      prop.position.set(x, y, z);
-      prop.rotation.y = ry;
-      this.propRoot.add(prop);
-    };
-
-    if (this.builtMapId === 'neonBlocks') {
-      // Kenney Blaster Kit & Quaternius props placed flush atop bunkers, spawn walls & upper deck
-      // (off walkable ground lanes so players and bots never clip through decorative props).
-      place('crateWide', 1.45, -8.8, 2.64, 15.2, 0.18);
-      place('crateSmall', 0.85, -8.5, 3.06, 15.2, -0.14);
-      place('crateMedium', 1.15, 8.8, 2.64, -15.2, Math.PI - 0.16);
-      place('crateSmall', 0.85, 8.6, 3.02, -15.2, 0.35);
-      place('crateMedium', 1.15, -3.2, 3.35, 2.0, 0.12);
-      place('crateSmall', 0.85, 3.2, 3.35, -2.0, -0.35);
-      place('crateWide', 1.38, 14.6, 2.88, 9.2, Math.PI * 0.5);
-      place('crateMedium', 1.15, -14.6, 2.88, -9.2, 0.14);
-      place('crateSmall', 0.78, -14.55, 3.22, -9.2, -0.26);
-
-      // Quaternius Cyberpunk tactical props (flush on bunker tops, walls & central deck).
-      place('ac', 1.05, -7.8, 0.85, 14.55, Math.PI);
-      place('ac', 1.05, 7.8, 0.85, -14.55, 0);
-      place('acStacked', 1.25, 14.6, 2.88, 7.5, -Math.PI * 0.5);
-      place('acStacked', 1.22, -14.6, 2.88, -7.5, Math.PI * 0.5);
-      place('computer', 1.02, -6.2, 2.64, -15.2, Math.PI * 0.25);
-      place('computer', 1.02, 6.2, 2.64, 15.2, -Math.PI * 0.75);
-      place('computer', 1.15, -3.4, 3.35, -1.9, Math.PI * 0.25);
-    }
-
-    // Perimeter rooftop props flush with each arena's actual perimeter wall cap height.
-    const wallTopY = 5.95;
-    place('antenna', 3.8, -22.4, wallTopY, -19.0, 0.4);
-    place('antenna', 3.4, 22.4, wallTopY, 19.0, -0.4);
-    place('detailTank', 2.3, -15.0, wallTopY, -22.6, 0);
-    place('detailTank', 2.4, 15.0, wallTopY, 22.6, Math.PI);
-    place('chimneyMedium', 4.6, 22.8, wallTopY, -11.0, 0);
-    place('chimneyMedium', 4.6, -22.8, wallTopY, 11.0, Math.PI);
-
-    // Mid-ground Kenney Industrial buildings framing the arena perimeter cleanly (keeping NW sun open).
-    place('indBuildingA', 18.0, 32.5, -0.18, -16.0, -Math.PI * 0.5, 'building');
-    place('indBuildingD', 16.0, -33.0, -0.18, 15.5, Math.PI * 0.5, 'building');
-    place('indBuildingH', 15.0, 16.0, -0.18, -32.0, 0, 'building');
-    place('indBuildingD', 16.0, -16.5, -0.18, 32.5, Math.PI, 'building');
-    place('indBuildingA', 18.0, 32.0, -0.18, 20.0, -Math.PI * 0.5, 'building');
-    place('indBuildingH', 14.5, 3.0, -0.18, 33.0, Math.PI, 'building');
   }
 
   dispose(): void {
@@ -670,7 +535,10 @@ export class ArenaBuilder {
     this.goldenHourSky = null;
     this.citySkyline?.dispose();
     this.citySkyline = null;
-    this.propRoot.clear();
+    this.outdoor?.dispose();
+    this.outdoor = null;
+    this.outdoorBlueprint = null;
+    this.sunLight?.shadow.dispose();
     for (const r of this.ownedResources) r.dispose();
     this.ownedResources.length = 0;
     this.arenaGeometryGroup.clear();
@@ -762,6 +630,7 @@ export class ArenaBuilder {
   }
 
   update(dt: number, time: number, focusPos?: { x: number; y: number; z: number }): void {
+    if (!this.backdropOnly) this.outdoor?.update(time);
     this.goldenHourSky?.update(time);
     this.citySkyline?.update(time);
     if (this.backdropOnly) return;
@@ -1115,12 +984,12 @@ export class ArenaBuilder {
     this.volumetricBeams = [sharedBeamMat];
 
     const floodSpecs: Array<{ x: number; y: number; z: number; rx: number; lenScale: number }> = [
-      { x: -11.0, y: 12.6, z: 0, rx: 0, lenScale: 1.0 },
-      { x: -3.5, y: 12.6, z: 0, rx: 0, lenScale: 0.78 },
-      { x: 3.5, y: 12.6, z: 0, rx: 0, lenScale: 0.78 },
-      { x: 11.0, y: 12.6, z: 0, rx: 0, lenScale: 1.0 },
-      { x: -8.5, y: 11.2, z: -24.8, rx: 0.28, lenScale: 0.94 },
-      { x: 8.5, y: 11.2, z: -24.8, rx: 0.28, lenScale: 0.94 },
+      { x: -15.0, y: 13.72, z: -5, rx: 0, lenScale: 1.0 },
+      { x: -3.5, y: 13.72, z: -5, rx: 0, lenScale: 0.78 },
+      { x: 3.5, y: 13.72, z: -5, rx: 0, lenScale: 0.78 },
+      { x: 15.0, y: 13.72, z: -5, rx: 0, lenScale: 1.0 },
+      { x: -8.5, y: 10.65, z: -22.55, rx: 0.28, lenScale: 0.94 },
+      { x: 8.5, y: 10.65, z: -22.55, rx: 0.28, lenScale: 0.94 },
     ];
     this.volumetricBeamCount = floodSpecs.length;
     for (const f of floodSpecs) {
@@ -1171,14 +1040,14 @@ export class ArenaBuilder {
     this.ownedResources.push(lampGeom, lampMat, warmSpriteMat);
 
     const lampCoords: Array<[number, number, number]> = [
-      [-3.12, 2.38, -2.0],
-      [-3.12, 2.38, 2.0],
-      [3.12, 2.38, -2.0],
-      [3.12, 2.38, 2.0],
-      [7.2, 2.35, 5.2],
-      [-7.2, 2.35, -5.2],
-      [-5.2, 2.6, -24.2],
-      [5.2, 2.6, -24.2],
+      [-2.98, 2.68, -2.0],
+      [-2.98, 2.68, 2.0],
+      [2.98, 2.68, -2.0],
+      [2.98, 2.68, 2.0],
+      [15.3, 3.01, 5.2],
+      [-15.3, 3.01, -5.2],
+      [-5.2, 2.6, -22.74],
+      [5.2, 2.6, -22.74],
     ];
     for (const [lx, ly, lz] of lampCoords) {
       const mesh = new THREE.Mesh(lampGeom, lampMat);
@@ -1229,14 +1098,14 @@ export class ArenaBuilder {
     });
 
     const beaconCoords: Array<[number, number, number]> = [
-      [0, 23.9, -27.6],
-      [-23.6, 14.3, 0],
-      [23.6, 14.3, 0],
-      [0, 10.35, 35.8],
-      [-22.2, 3.25, -21.8],
-      [22.2, 3.25, -21.8],
-      [-22.2, 3.25, 21.8],
-      [22.2, 3.25, 21.8],
+      [0, 18.05, -26],
+      [-23.5, 16.9, -5],
+      [23.5, 16.9, -5],
+      [0, 0.35, 37],
+      [-22.36, 4.64, -17],
+      [22.36, 4.64, -17],
+      [-22.36, 4.64, 18],
+      [22.36, 4.64, 18],
     ];
     beaconCoords.forEach(([bx, by, bz], idx) => {
       const grp = this.beaconPhaseGroups[idx % this.beaconPhaseGroups.length];
@@ -1653,7 +1522,7 @@ export class ArenaBuilder {
       this.ownedResources.push(outerFloorGeom, outerFloorMat);
       const outerFloor = new THREE.Mesh(outerFloorGeom, outerFloorMat);
       outerFloor.rotation.x = -Math.PI / 2;
-      outerFloor.position.y = -0.18;
+      outerFloor.position.y = -10;
       outerFloor.receiveShadow = true;
       this.arenaGeometryGroup.add(outerFloor);
     }
@@ -1742,11 +1611,11 @@ export class ArenaBuilder {
   private addSkyAndLighting(nightRain = false): void {
     if (nightRain) {
       this.addNightStormSky();
-      const hemi = new THREE.HemisphereLight(0x4b74b0, 0x0d1828, this.hemiBaseIntensity);
+      const hemi = new THREE.HemisphereLight(0xb6d5f1, 0x898695, this.hemiBaseIntensity);
       this.stormHemiLight = hemi;
       this.root.add(hemi);
 
-      const moon = new THREE.DirectionalLight(0x88baff, this.moonBaseIntensity);
+      const moon = new THREE.DirectionalLight(0xb6d5ff, this.moonBaseIntensity);
       moon.position.set(28, 38, -26);
       moon.castShadow = this.currentQuality !== 'low';
       moon.shadow.mapSize.width = 1024;
@@ -1763,7 +1632,7 @@ export class ArenaBuilder {
       this.root.add(moon);
 
       // Cool marine fill light (zero Golden Hour orange!)
-      const marineFill = new THREE.DirectionalLight(0x3e6699, 0.45);
+      const marineFill = new THREE.DirectionalLight(0xffdebc, 0.98);
       marineFill.position.set(-22, 18, 24);
       marineFill.castShadow = false;
       this.root.add(marineFill);
@@ -1795,7 +1664,7 @@ export class ArenaBuilder {
     this.root.add(sun);
 
     // Anti-solar cool blue-gray sky fill so shadowed planes stay crisp slate blue-gray.
-    const skyFill = new THREE.DirectionalLight(0x6882a6, 0.36);
+    const skyFill = new THREE.DirectionalLight(0x9fc8f5, 0.84);
     skyFill.position.set(
       -GOLDEN_HOUR_SUN_DIR.x * 36,
       22,

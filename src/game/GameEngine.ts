@@ -819,7 +819,7 @@ export class GameEngine {
       10.6 + Math.sin(this.menuOrbitAngle * 0.6) * 0.8,
       Math.sin(this.menuOrbitAngle * 0.85) * orbitR,
     );
-    this.camera.lookAt(0, 2.2, 0);
+    this.camera.lookAt(0, mapId === 'cargoShip' ? 4.65 : 3.85, 0);
   }
 
   private buildWorld(mapId?: MapId): void {
