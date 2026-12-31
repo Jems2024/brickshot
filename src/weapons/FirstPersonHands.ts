@@ -1,3 +1,5 @@
+import { sculptGlove } from './GloveModel.ts';
+import { DRY_SEAT, PICKUP, RELEASE, SHELL_SEAT, pulse, smoothPhase, TACTICAL_SEAT } from './ReloadMotion.ts';
 import * as THREE from 'three/webgpu';
 import { createRoundedBoxGeometry } from '../bricks/BrickGeometryFactory.ts';
 import type { PlasticPalette } from '../bricks/PlasticPalette.ts';
@@ -5,13 +7,7 @@ import type { BrickPartGroup, PlasticColorName, ReloadPhase, TeamId, WeaponId } 
 import type { WeaponBlueprint } from './WeaponBlueprints.ts';
 import { type CycleAction, type ReloadMode, WEAPON_STATS } from './WeaponStats.ts';
 
-interface ArticulatedHandRig {
-  root: THREE.Group;
-  forearmPivot: THREE.Group;
-  fingers: { proximal: THREE.Group; distal: THREE.Group }[];
-  thumbBase: THREE.Group;
-  thumbTip: THREE.Group;
-}
+type ArticulatedHandRig = ReturnType<typeof sculptGlove>;
 
 interface WeaponPartAnchors {
   /** Unscaled stud-space resting grip point of parts.magazine. */
@@ -20,9 +16,6 @@ interface WeaponPartAnchors {
   /** Unscaled stud-space resting grip point of parts.bolt or parts.slide. */
   boltRestStud: THREE.Vector3;
   hasBolt: boolean;
-  /** Unscaled stud-space resting grip point of parts.pump. */
-  pumpRestStud: THREE.Vector3;
-  hasPump: boolean;
 }
 
 const SPARE_MAG_VISUAL: Record<
@@ -44,7 +37,7 @@ const SPARE_MAG_VISUAL: Record<
 /**
  * Ergonomic sculpted matte-black tactical gloved hands built with smooth rounded
  * geometry, tapered forearm sleeve, dual-layer wrist cuff, armored knuckle carapace,
- * glowing cyan energy seams, and articulated 2-phalanx fingers + thumb.
+ * team-colored armor, and articulated 2-phalanx fingers + thumb.
  */
 export class FirstPersonHands {
   readonly root = new THREE.Group();
@@ -59,7 +52,6 @@ export class FirstPersonHands {
   private teamAccentMeshes: THREE.Mesh[] = [];
   private currentTeam: TeamId = 'red';
   private baseRightIndexCurl = 0.8;
-  private baseRightThumbCurl = 0.55;
   private triggerPull = 0;
   private rightRig: ArticulatedHandRig;
   private leftRig: ArticulatedHandRig;
@@ -69,22 +61,27 @@ export class FirstPersonHands {
   private leftRestRot = new THREE.Euler();
   private anchorsCache = new Map<WeaponId, WeaponPartAnchors>();
   private currentAnchors: WeaponPartAnchors | null = null;
-  private readonly leftShoulder = new THREE.Vector3(-0.22, -0.22, 0.36);
-  private readonly rightShoulder = new THREE.Vector3(0.22, -0.22, 0.36);
+  private readonly leftShoulder = new THREE.Vector3(-0.205, -0.165, 0.045);
+  private readonly rightShoulder = new THREE.Vector3(0.205, -0.165, 0.045);
   private readonly plusZ = new THREE.Vector3(0, 0, 1);
+  private tmpPart = new THREE.Vector3();
   private tmpWristLocal = new THREE.Vector3();
+  private tmpPole = new THREE.Vector3();
   private tmpDir = new THREE.Vector3();
+  private tmpWristRotation = new THREE.Quaternion();
   private tmpInvHandQ = new THREE.Quaternion();
 
   constructor(palette: PlasticPalette) {
     this.palette = palette;
-    const carbonMat = palette.get('carbon');
-    const graphiteMat = palette.get('adGraphite');
-    const slateMat = palette.get('adConcreteDark');
-    const mutedCyanMat = palette.get('adCyanMuted');
-
-    this.rightRig = this.buildHandRig(false, carbonMat, graphiteMat, slateMat, mutedCyanMat);
-    this.leftRig = this.buildHandRig(true, carbonMat, graphiteMat, slateMat, mutedCyanMat);
+    const textile = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.035 });
+    const make = (left: boolean) => {
+      const glove = sculptGlove(left, textile, palette.get('red'), palette.get('adAmber'));
+      this.teamArmorMeshes.push(glove.plate, glove.studs, glove.metacarpal);
+      this.teamAccentMeshes.push(glove.stripe);
+      return glove;
+    };
+    this.rightRig = make(false);
+    this.leftRig = make(true);
 
     this.spareMagMesh = new THREE.Group();
     this.spareMagMesh.name = 'spareMag';
@@ -126,6 +123,11 @@ export class FirstPersonHands {
       new THREE.CylinderGeometry(0.0085, 0.0085, 0.044, 12),
       palette.get('orange'),
     );
+    const shellCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0093, 0.0093, 0.008, 12), palette.get('adAmber'),
+    );
+    shellCap.position.y = 0.02;
+    this.spareMagShell.add(shellCap);
     this.spareMagShell.rotation.x = Math.PI * 0.5;
     this.spareMagShell.visible = false;
 
@@ -136,8 +138,6 @@ export class FirstPersonHands {
       this.spareMagDrum,
       this.spareMagShell,
     );
-    this.spareMagMesh.position.set(0.026, 0.018, -0.028);
-    this.spareMagMesh.rotation.set(0.25, 0.15, -0.45);
     this.spareMagMesh.visible = false;
     this.leftRig.root.add(this.spareMagMesh);
 
@@ -180,192 +180,18 @@ export class FirstPersonHands {
     this.spareMagMesh.add(model);
   }
 
-  private buildHandRig(
-    isLeft: boolean,
-    carbon: THREE.MeshPhysicalNodeMaterial,
-    gunmetal: THREE.MeshPhysicalNodeMaterial,
-    slate: THREE.MeshPhysicalNodeMaterial,
-    neonCyan: THREE.MeshPhysicalNodeMaterial,
-  ): ArticulatedHandRig {
-    const side = isLeft ? -1 : 1;
-    const handRoot = new THREE.Group();
-
-    // Articulated forearm pivot at wrist so sleeves always aim cleanly back to the virtual shoulder.
-    const forearmPivot = new THREE.Group();
-    forearmPivot.name = isLeft ? 'forearm_pivot_left' : 'forearm_pivot_right';
-    forearmPivot.position.set(side * 0.015, 0.002, 0.044);
-    handRoot.add(forearmPivot);
-
-    // Extended tapered forearm sleeve aligned straight along +Z from wrist pivot.
-    const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.03, 0.25, 6, 14), carbon);
-    sleeve.scale.set(1.08, 1.0, 0.96);
-    sleeve.rotation.x = Math.PI * 0.5;
-    sleeve.position.set(0, 0, 0.13);
-    sleeve.castShadow = true;
-    sleeve.receiveShadow = true;
-    forearmPivot.add(sleeve);
-
-    // Team-colored studded brick forearm armor plate.
-    const sleevePlate = new THREE.Mesh(
-      createRoundedBoxGeometry(0.024, 0.038, 0.148, 0.006, 2),
-      gunmetal,
-    );
-    sleevePlate.position.set(side * 0.026, 0.006, 0.088);
-    forearmPivot.add(sleevePlate);
-    this.teamArmorMeshes.push(sleevePlate);
-
-    const sleeveStudGeom = new THREE.CylinderGeometry(0.0055, 0.0055, 0.004, 10);
-    sleeveStudGeom.rotateZ(Math.PI * 0.5);
-    for (let i = 0; i < 3; i++) {
-      const stud = new THREE.Mesh(sleeveStudGeom, gunmetal);
-      const sz = -0.04 + i * 0.04;
-      stud.position.set(side * 0.0135, 0, sz);
-      sleevePlate.add(stud);
-      this.teamArmorMeshes.push(stud);
-    }
-
-    const sleeveLine = new THREE.Mesh(
-      createRoundedBoxGeometry(0.0045, 0.0045, 0.132, 0.0015, 1),
-      neonCyan,
-    );
-    sleeveLine.position.set(side * 0.039, 0.012, 0.088);
-    forearmPivot.add(sleeveLine);
-    this.teamAccentMeshes.push(sleeveLine);
-
-    // Contoured dual-layer gunmetal wrist cuff + clasp + glowing telemetry pip.
-    const cuff = new THREE.Mesh(
-      createRoundedBoxGeometry(0.068, 0.03, 0.052, 0.008, 2),
-      gunmetal,
-    );
-    cuff.position.set(side * 0.015, 0.003, 0.048);
-    cuff.rotation.y = side * 0.16;
-    handRoot.add(cuff);
-
-    const cuffBuckle = new THREE.Mesh(
-      createRoundedBoxGeometry(0.034, 0.012, 0.022, 0.003, 2),
-      slate,
-    );
-    cuffBuckle.position.set(side * 0.02, 0.019, 0.046);
-    cuffBuckle.rotation.y = side * 0.16;
-    handRoot.add(cuffBuckle);
-
-    const cuffTrim = new THREE.Mesh(
-      createRoundedBoxGeometry(0.044, 0.0045, 0.0065, 0.0015, 1),
-      neonCyan,
-    );
-    cuffTrim.position.set(side * 0.016, 0.02, 0.033);
-    cuffTrim.rotation.y = side * 0.16;
-    handRoot.add(cuffTrim);
-    this.teamAccentMeshes.push(cuffTrim);
-
-    // Sculpted rounded palm + thenar thumb muscle pad.
-    const palm = new THREE.Mesh(
-      createRoundedBoxGeometry(0.038, 0.054, 0.06, 0.011, 2),
-      carbon,
-    );
-    palm.castShadow = true;
-    palm.receiveShadow = true;
-    handRoot.add(palm);
-
-    const thenar = new THREE.Mesh(new THREE.CapsuleGeometry(0.013, 0.022, 4, 10), carbon);
-    thenar.position.set(-side * 0.009, 0.017, 0.006);
-    thenar.rotation.set(0.42, -side * 0.25, side * 0.3);
-    handRoot.add(thenar);
-
-    // Team-colored studded dorsal hand armor carapace + glowing accent ridge.
-    const dorsal = new THREE.Mesh(
-      createRoundedBoxGeometry(0.016, 0.044, 0.05, 0.005, 2),
-      gunmetal,
-    );
-    dorsal.position.set(side * 0.019, 0.004, 0.001);
-    handRoot.add(dorsal);
-    this.teamArmorMeshes.push(dorsal);
-
-    for (let i = 0; i < 2; i++) {
-      const mStud = new THREE.Mesh(sleeveStudGeom, gunmetal);
-      mStud.scale.setScalar(0.8);
-      mStud.position.set(side * 0.009, -0.008 + i * 0.016, 0.0);
-      dorsal.add(mStud);
-      this.teamArmorMeshes.push(mStud);
-    }
-
-    const ridgeLine = new THREE.Mesh(
-      createRoundedBoxGeometry(0.0042, 0.0055, 0.038, 0.0015, 1),
-      neonCyan,
-    );
-    ridgeLine.position.set(side * 0.0285, 0.01, 0.001);
-    handRoot.add(ridgeLine);
-    this.teamAccentMeshes.push(ridgeLine);
-
-    // 4 rounded metacarpal knuckle guards.
-    const knuckleGeom = createRoundedBoxGeometry(0.016, 0.012, 0.015, 0.004, 2);
-    for (let i = 0; i < 4; i++) {
-      const k = new THREE.Mesh(knuckleGeom, slate);
-      k.position.set(side * 0.019, 0.019 - i * 0.0128, -0.024);
-      handRoot.add(k);
-    }
-
-    // 4 articulated rounded fingers (2 phalanges + joint cylinder + armored pad).
-    const proxGeom = createRoundedBoxGeometry(0.0125, 0.012, 0.026, 0.004, 2);
-    const distGeom = createRoundedBoxGeometry(0.0112, 0.0112, 0.022, 0.0038, 2);
-    const jointGeom = new THREE.CylinderGeometry(0.0052, 0.0052, 0.013, 10);
-    jointGeom.rotateZ(Math.PI * 0.5);
-    const guardGeom = createRoundedBoxGeometry(0.0135, 0.0055, 0.015, 0.002, 1);
-    const fingers: { proximal: THREE.Group; distal: THREE.Group }[] = [];
-
-    for (let i = 0; i < 4; i++) {
-      const proximal = new THREE.Group();
-      proximal.position.set(side * 0.006, 0.019 - i * 0.0128, -0.026);
-
-      const pMesh = new THREE.Mesh(proxGeom, carbon);
-      pMesh.position.set(0, 0, -0.012);
-      const pGuard = new THREE.Mesh(guardGeom, gunmetal);
-      pGuard.position.set(side * 0.002, 0.0042, -0.011);
-      const knuckleJoint = new THREE.Mesh(jointGeom, gunmetal);
-      knuckleJoint.position.set(0, 0, -0.023);
-      proximal.add(pMesh, pGuard, knuckleJoint);
-
-      const distal = new THREE.Group();
-      distal.position.set(0, 0, -0.023);
-      const dMesh = new THREE.Mesh(distGeom, slate);
-      dMesh.position.set(0, 0, -0.01);
-      distal.add(dMesh);
-      proximal.add(distal);
-
-      handRoot.add(proximal);
-      fingers.push({ proximal, distal });
-    }
-
-    // Sculpted 2-phalanx thumb.
-    const thumbBase = new THREE.Group();
-    thumbBase.position.set(-side * 0.01, 0.025, -0.002);
-    const tProx = new THREE.Mesh(createRoundedBoxGeometry(0.0145, 0.014, 0.027, 0.0045, 2), carbon);
-    tProx.position.set(0, 0, -0.012);
-    const tJoint = new THREE.Mesh(jointGeom, gunmetal);
-    tJoint.position.set(0, 0, -0.024);
-    thumbBase.add(tProx, tJoint);
-
-    const thumbTip = new THREE.Group();
-    thumbTip.position.set(0, 0, -0.024);
-    const tDist = new THREE.Mesh(createRoundedBoxGeometry(0.013, 0.013, 0.021, 0.0042, 2), gunmetal);
-    tDist.position.set(0, 0, -0.009);
-    thumbTip.add(tDist);
-    thumbBase.add(thumbTip);
-    handRoot.add(thumbBase);
-
-    return { root: handRoot, forearmPivot, fingers, thumbBase, thumbTip };
-  }
-
   private setFingerCurl(rig: ArticulatedHandRig, isLeft: boolean, curlAmt: number, thumbCurl = 0.35): void {
     const side = isLeft ? -1 : 1;
     for (let i = 0; i < rig.fingers.length; i++) {
       const f = rig.fingers[i];
       const spread = 0.05 * (1.5 - i);
-      f.proximal.rotation.y = side * (0.28 + curlAmt * 0.85) + spread * 0.2;
-      f.proximal.rotation.x = -0.08 * curlAmt;
-      f.distal.rotation.y = side * (0.35 + curlAmt * 0.9);
+      // Tighter pinky, slightly extended index. Spread only as the palm opens.
+      const bend = curlAmt + (i - 1.5) * 0.055;
+      f.proximal.rotation.y = side * (0.28 + bend * 0.85);
+      f.proximal.rotation.x = spread * (1 - bend) - 0.08 * bend;
+      f.distal.rotation.y = side * (0.35 + bend * 0.9);
     }
-    rig.thumbBase.rotation.set(-0.22 * thumbCurl, -side * (0.18 + thumbCurl * 0.35), 0);
+    rig.thumbBase.rotation.set(0.34 - 0.12 * thumbCurl, side * (0.05 + thumbCurl * 0.24), 0);
     rig.thumbTip.rotation.y = side * 0.3 * thumbCurl;
   }
 
@@ -373,42 +199,70 @@ export class FirstPersonHands {
     if (!grp || grp.children.length === 0) {
       return { center: new THREE.Vector3(), valid: false };
     }
+    // Ignore the parent mount pose and include nested children and stud instances.
     const box = new THREE.Box3();
-    const tmpBox = new THREE.Box3();
-    const childMat = new THREE.Matrix4();
-    let any = false;
-    grp.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (!mesh.isMesh || !mesh.geometry) return;
-      mesh.geometry.computeBoundingBox();
-      if (!mesh.geometry.boundingBox) return;
-      tmpBox.copy(mesh.geometry.boundingBox);
-      if (obj !== grp) {
-        obj.updateMatrix();
-        childMat.copy(obj.matrix);
-        tmpBox.applyMatrix4(childMat);
+    const local = new THREE.Box3();
+    const visit = (obj: THREE.Object3D, parent: THREE.Matrix4): void => {
+      obj.updateMatrix();
+      const matrix = new THREE.Matrix4().multiplyMatrices(parent, obj.matrix);
+      if (obj instanceof THREE.InstancedMesh) {
+        obj.computeBoundingBox();
+        if (obj.boundingBox) box.union(local.copy(obj.boundingBox).applyMatrix4(matrix));
+      } else if (obj instanceof THREE.Mesh) {
+        if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+        if (obj.geometry.boundingBox) box.union(local.copy(obj.geometry.boundingBox).applyMatrix4(matrix));
       }
-      if (!any) {
-        box.copy(tmpBox);
-        any = true;
-      } else {
-        box.union(tmpBox);
-      }
-    });
-    if (!any) return { center: new THREE.Vector3(), valid: false };
-    const center = new THREE.Vector3();
-    box.getCenter(center);
-    return { center, valid: true };
+      for (const child of obj.children) visit(child, matrix);
+    };
+    const identity = new THREE.Matrix4();
+    for (const child of grp.children) visit(child, identity);
+    return { center: box.getCenter(new THREE.Vector3()), valid: !box.isEmpty() };
   }
 
-  private aimForearmTowardShoulder(rig: ArticulatedHandRig, shoulder: THREE.Vector3): void {
-    // Convert virtual shoulder into handRoot local space so sleeve +Z points straight back to shoulder.
-    this.tmpInvHandQ.copy(rig.root.quaternion).invert();
-    this.tmpWristLocal.copy(rig.forearmPivot.position).applyQuaternion(rig.root.quaternion).add(rig.root.position);
-    this.tmpDir.copy(shoulder).sub(this.tmpWristLocal);
-    if (this.tmpDir.lengthSq() < 1e-6) return;
-    this.tmpDir.normalize().applyQuaternion(this.tmpInvHandQ);
-    rig.forearmPivot.quaternion.setFromUnitVectors(this.plusZ, this.tmpDir);
+  private poseArm(rig: ArticulatedHandRig, shoulder: THREE.Vector3): void {
+    this.solveElbow(rig, shoulder);
+    // Keep the palm anchored to the part. Rotate the glove toward the forearm
+    // if the raw grip would fold the wrist, then solve again at the new cuff.
+    const q = rig.forearmPivot.quaternion;
+    const maxFlex = 0.68;
+    // At the bottom of the exchange moving the cuff can require a second correction.
+    for (let pass = 0; pass < 2 && q.w < Math.cos(maxFlex * 0.5); pass++) {
+      const angle = 2 * Math.acos(q.w);
+      this.tmpWristRotation.identity().slerp(q, 1 - maxFlex / angle);
+      rig.root.quaternion.multiply(this.tmpWristRotation);
+      this.solveElbow(rig, shoulder);
+    }
+  }
+
+  // Two rigid links in view-camera space. The wrist follows the glove, the elbow
+  // bends out and down. Neither the spring motion nor the reload can scale a limb.
+  private solveElbow(rig: ArticulatedHandRig, shoulder: THREE.Vector3): void {
+    const mount = this.root.parent;
+    const wrist = this.tmpWristLocal.copy(rig.forearmPivot.position)
+      .multiply(rig.root.scale).applyQuaternion(rig.root.quaternion).add(rig.root.position);
+    this.tmpInvHandQ.copy(rig.root.quaternion);
+    if (mount) {
+      wrist.applyQuaternion(mount.quaternion).add(mount.position);
+      this.tmpInvHandQ.premultiply(mount.quaternion);
+    }
+    this.tmpInvHandQ.invert();
+    const axis = this.tmpDir.subVectors(shoulder, wrist);
+    const distance = axis.length();
+    if (distance < 1e-6) return;
+    axis.multiplyScalar(1 / distance);
+    const forearm = rig.elbow.position.z * rig.root.scale.z;
+    const upper = 0.335;
+    // Keep a slight bend at full reach, even during a fast switch or inspect.
+    const d = THREE.MathUtils.clamp(distance, Math.abs(upper - forearm) + 0.01, upper + forearm - 0.01);
+    const along = (forearm * forearm + d * d - upper * upper) / (2 * d);
+    const bend = Math.sqrt(Math.max(0, forearm * forearm - along * along));
+    const elbow = this.tmpPole.set(Math.sign(shoulder.x) * 0.62, -1, -0.32);
+    elbow.addScaledVector(axis, -elbow.dot(axis)).normalize().multiplyScalar(bend).addScaledVector(axis, along);
+    axis.multiplyScalar(distance).sub(elbow).applyQuaternion(this.tmpInvHandQ).normalize();
+    elbow.applyQuaternion(this.tmpInvHandQ).normalize();
+    rig.forearmPivot.quaternion.setFromUnitVectors(this.plusZ, elbow);
+    axis.applyQuaternion(this.tmpInvHandQ.copy(rig.forearmPivot.quaternion).invert());
+    rig.elbow.quaternion.setFromUnitVectors(this.plusZ, axis);
   }
 
   getLeftHandPosition(): THREE.Vector3 {
@@ -431,14 +285,11 @@ export class FirstPersonHands {
         const magRes = this.computePartCenterStud(parts.magazine);
         const boltRes = this.computePartCenterStud(parts.bolt);
         const slideRes = boltRes.valid ? boltRes : this.computePartCenterStud(parts.slide);
-        const pumpRes = this.computePartCenterStud(parts.pump);
         cached = {
           magRestStud: magRes.center,
           hasMag: magRes.valid,
           boltRestStud: slideRes.center,
           hasBolt: slideRes.valid,
-          pumpRestStud: pumpRes.center,
-          hasPump: pumpRes.valid,
         };
         this.anchorsCache.set(bp.id, cached);
       }
@@ -468,6 +319,12 @@ export class FirstPersonHands {
       bp.handLeftRot?.z ?? 0,
     );
 
+    const pistol = WEAPON_STATS[bp.id].category === 'pistol';
+    this.rightRest.x += pistol ? 0.017 : 0.011;
+    this.leftRest.x -= pistol ? 0.012 : 0.016;
+    this.leftRest.y -= pistol ? 0.004 : 0.009;
+    this.leftRestRot.y -= pistol ? 0.14 : 0.38;
+    this.leftRestRot.x += pistol ? 0.16 : 0.35;
     this.rightRig.root.position.copy(this.rightRest);
     this.leftRig.root.position.copy(this.leftRest);
     this.rightRig.root.rotation.copy(this.rightRestRot);
@@ -483,9 +340,19 @@ export class FirstPersonHands {
     this.spareMagDrum.material = mat;
     this.spareMagShell.material = mat;
     this.spareMagMesh.scale.set(vis.sx, vis.sy, vis.sz);
+    if (bp.id === 'brickPump12') {
+      this.spareMagMesh.position.set(0.032, 0.018, -0.035);
+      this.spareMagMesh.rotation.set(-0.2, 1.32, 0);
+      this.spareMagMesh.scale.set(1, 1, 1.15);
+    } else {
+      this.spareMagMesh.position.set(0.026, 0.018, -0.028);
+      this.spareMagMesh.rotation.set(0.25, 0.15, -0.45);
+    }
 
     // Select weapon-accurate spare magazine silhouette (hide default box when drum/shell active).
-    const useGlb = Boolean(this.spareMagMesh.getObjectByName('spareMagGlb'));
+    const prop = this.spareMagMesh.getObjectByName('spareMagGlb');
+    if (prop) prop.visible = bp.id !== 'brickPump12';
+    const useGlb = Boolean(prop?.visible);
     const isDrum = bp.id === 'auto12';
     const isShell = bp.id === 'brickPump12';
     const isCurved = bp.id === 'ak47' || bp.id === 'brick8Rail';
@@ -498,17 +365,14 @@ export class FirstPersonHands {
     const cat = WEAPON_STATS[bp.id].category;
     if (cat === 'pistol') {
       this.baseRightIndexCurl = 0.78;
-      this.baseRightThumbCurl = 0.6;
       this.setFingerCurl(this.rightRig, false, 0.78, 0.6);
       this.setFingerCurl(this.leftRig, true, 0.62, 0.45);
     } else if (cat === 'smg') {
       this.baseRightIndexCurl = 0.82;
-      this.baseRightThumbCurl = 0.62;
       this.setFingerCurl(this.rightRig, false, 0.82, 0.62);
       this.setFingerCurl(this.leftRig, true, 0.62, 0.4);
     } else {
       this.baseRightIndexCurl = 0.8;
-      this.baseRightThumbCurl = 0.55;
       this.setFingerCurl(this.rightRig, false, 0.8, 0.55);
       this.setFingerCurl(this.leftRig, true, 0.54, 0.28);
     }
@@ -545,7 +409,6 @@ export class FirstPersonHands {
       indexFinger.proximal.rotation.x = -0.08 * curl;
       indexFinger.distal.rotation.y = 0.35 + curl * 0.9;
     }
-    this.rightRig.thumbBase.rotation.set(-0.22 * this.baseRightThumbCurl, -(0.18 + this.baseRightThumbCurl * 0.35), 0);
     const s = bp.scale;
     let rx = this.rightRest.x;
     let ry = this.rightRest.y - adsBlend * 0.004;
@@ -563,35 +426,25 @@ export class FirstPersonHands {
     this.spareMagMesh.visible = false;
 
     const cat = WEAPON_STATS[bp.id].category;
-    if (adsBlend > 0.2 && (cat === 'rifle' || cat === 'shotgun')) {
-      ly += adsBlend * 0.004;
-      lx += adsBlend * 0.003;
-    } else if (adsBlend > 0.25) {
-      ly -= adsBlend * 0.016;
-      lx -= adsBlend * 0.012;
-    }
-
     if (cycleAction === 'pump' && cycleProgress > 0) {
-      if (this.currentAnchors?.hasPump) {
-        lx = (this.currentAnchors.pumpRestStud.x + parts.pump.position.x) * s - 0.014;
-        ly = (this.currentAnchors.pumpRestStud.y + parts.pump.position.y) * s - 0.01;
-        lz = (this.currentAnchors.pumpRestStud.z + parts.pump.position.z) * s;
-      } else {
-        lz += parts.pump.position.z * s;
-        ly += parts.pump.position.y * s;
-      }
+      lx += parts.pump.position.x * s;
+      ly += parts.pump.position.y * s;
+      lz += parts.pump.position.z * s;
     }
 
-    if (cycleAction === 'bolt' && cycleProgress > 0) {
-      const wave = Math.sin(cycleProgress * Math.PI);
+    const boltOnRight = (this.currentAnchors?.boltRestStud.x ?? 0) > 0 && parts.bolt.children.length > 0;
+    const finishBolt = reloadPhase === 'reloading' && isDryReload && boltOnRight
+      ? smoothPhase(reloadProgress, DRY_SEAT, 0.81) * (1 - smoothPhase(reloadProgress, 0.91, 1)) : 0;
+    const wave = cycleAction === 'bolt' && cycleProgress > 0 ? Math.sin(cycleProgress * Math.PI) : finishBolt;
+    if (wave > 0) {
       if (this.currentAnchors?.hasBolt) {
-        const bx = (this.currentAnchors.boltRestStud.x + parts.bolt.position.x) * s + 0.012;
-        const by = (this.currentAnchors.boltRestStud.y + parts.bolt.position.y) * s;
-        const bz = (this.currentAnchors.boltRestStud.z + parts.bolt.position.z) * s;
-        const grab = Math.sin(Math.min(1, cycleProgress) * Math.PI);
-        rx = THREE.MathUtils.lerp(rx, bx, grab);
-        ry = THREE.MathUtils.lerp(ry, by, grab);
-        rz = THREE.MathUtils.lerp(rz, bz, grab);
+        const handle = this.tmpPart.copy(this.currentAnchors.boltRestStud)
+          .applyQuaternion(parts.bolt.quaternion).add(parts.bolt.position).multiplyScalar(s);
+        rx = THREE.MathUtils.lerp(rx, handle.x + 0.021, wave);
+        ry = THREE.MathUtils.lerp(ry, handle.y - 0.014, wave);
+        rz = THREE.MathUtils.lerp(rz, handle.z + 0.014, wave);
+        indexFinger.proximal.rotation.y += 0.38 * wave;
+        indexFinger.distal.rotation.y += 0.46 * wave;
       } else {
         rx += wave * 0.032;
         ry += wave * 0.056;
@@ -602,179 +455,101 @@ export class FirstPersonHands {
       rrz -= wave * 0.3;
     }
 
-    const easeOut = (t: number): number => {
-      const k = 1 - Math.max(0, Math.min(1, t));
-      return 1 - k * k * k;
-    };
-    const easeInOut = (t: number): number => {
-      const x = Math.max(0, Math.min(1, t));
-      return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
-    };
-
+    // The magazine, slide and bolt move in stud space. Rotate each grip point
+    // around its part's actual pivot before converting into view coordinates.
+    const anc = this.currentAnchors;
+    const supportCurl = cat === 'pistol' || cat === 'smg' ? 0.62 : 0.54;
+    let curl = supportCurl;
+    let thumb = cat === 'pistol' ? 0.45 : cat === 'smg' ? 0.4 : 0.28;
     if (reloadPhase === 'reloading') {
       const p = reloadProgress;
-      const anc = this.currentAnchors;
-      const hasRealMag = Boolean(anc?.hasMag);
-
-      // Exact live anchor positions of the REAL moving magazine & bolt/slide inside weaponMount space!
-      const magX = anc?.hasMag ? (anc.magRestStud.x + parts.magazine.position.x) * s : lx;
-      const magY = anc?.hasMag ? (anc.magRestStud.y + parts.magazine.position.y) * s : ly - 0.06;
-      const magZ = anc?.hasMag ? (anc.magRestStud.z + parts.magazine.position.z) * s : lz;
-      const boltX = anc?.hasBolt ? (anc.boltRestStud.x + parts.bolt.position.x + parts.slide.position.x) * s : lx;
-      const boltY = anc?.hasBolt ? (anc.boltRestStud.y + parts.bolt.position.y + parts.slide.position.y) * s : ly + 0.06;
-      const boltZ = anc?.hasBolt ? (anc.boltRestStud.z + parts.bolt.position.z + parts.slide.position.z) * s : lz;
-      const pouchX = -0.095;
-      const pouchY = -0.175;
-      const pouchZ = 0.055;
-
-      if (reloadMode === 'topMag') {
-        if (p < 0.10) {
-          const k = easeInOut(p / 0.10);
-          lx = THREE.MathUtils.lerp(lx, magX - 0.012, k);
-          ly = THREE.MathUtils.lerp(ly, magY + 0.014, k);
-          lz = THREE.MathUtils.lerp(lz, magZ, k);
-          lrx -= k * 0.34;
-        } else if (p < 0.38) {
-          // Hand rigidly locked onto the REAL top-mounted P90 magazine lifting off!
-          lx = magX - 0.012;
-          ly = magY + 0.014;
-          lz = magZ;
-          lrx -= 0.34;
-          this.setFingerCurl(this.leftRig, true, 0.78, 0.65);
-        } else if (p < 0.52) {
-          const u = easeInOut((p - 0.38) / 0.14);
-          lx = THREE.MathUtils.lerp(magX - 0.012, pouchX, u);
-          ly = THREE.MathUtils.lerp(magY + 0.014, pouchY, u);
-          lz = THREE.MathUtils.lerp(magZ, pouchZ, u);
-          this.spareMagMesh.visible = !hasRealMag;
-        } else if (p < 0.80) {
-          // Hand locks onto the REAL fresh magazine lowering straight into the top rail!
-          lx = magX - 0.012;
-          ly = magY + 0.016;
-          lz = magZ;
-          lrx -= 0.28;
-          this.spareMagMesh.visible = !hasRealMag;
-          this.setFingerCurl(this.leftRig, true, 0.8, 0.68);
-        } else {
-          const slap = easeOut((p - 0.80) / 0.20);
-          lx = THREE.MathUtils.lerp(isDryReload ? boltX - 0.018 : magX - 0.01, this.leftRest.x, slap);
-          ly = THREE.MathUtils.lerp(isDryReload ? boltY : magY + 0.022, this.leftRest.y, slap);
-          lz = THREE.MathUtils.lerp(isDryReload ? boltZ : magZ, this.leftRest.z, slap);
-          lrx -= (1 - slap) * 0.25;
-        }
-      } else if (reloadMode === 'drum') {
-        if (p < 0.10) {
-          const k = easeInOut(p / 0.10);
-          lx = THREE.MathUtils.lerp(lx, magX - 0.02, k);
-          ly = THREE.MathUtils.lerp(ly, magY - 0.008, k);
-          lz = THREE.MathUtils.lerp(lz, magZ, k);
-          lrx += k * 0.36;
-        } else if (p < 0.38) {
-          lx = magX - 0.02;
-          ly = magY - 0.008;
-          lz = magZ;
-          lrx += 0.36;
-          this.setFingerCurl(this.leftRig, true, 0.78, 0.62);
-        } else if (p < 0.52) {
-          const u = easeInOut((p - 0.38) / 0.14);
-          lx = THREE.MathUtils.lerp(magX - 0.02, pouchX, u);
-          ly = THREE.MathUtils.lerp(magY - 0.008, pouchY, u);
-          lz = THREE.MathUtils.lerp(magZ, pouchZ, u);
-          this.spareMagMesh.visible = !hasRealMag;
-        } else if (p < 0.82) {
-          lx = magX - 0.02;
-          ly = magY - 0.006;
-          lz = magZ;
-          lrx += 0.28;
-          this.spareMagMesh.visible = !hasRealMag;
-          this.setFingerCurl(this.leftRig, true, 0.82, 0.7);
-        } else if (isDryReload) {
-          const rack = Math.sin(easeOut((p - 0.82) / 0.18) * Math.PI);
-          lx = THREE.MathUtils.lerp(this.leftRest.x, boltX - 0.018, rack);
-          ly = THREE.MathUtils.lerp(this.leftRest.y, boltY, rack);
-          lz = THREE.MathUtils.lerp(this.leftRest.z, boltZ, rack);
-          lrx -= rack * 0.36;
-        } else {
-          const u = easeOut((p - 0.82) / 0.18);
-          lx = THREE.MathUtils.lerp(magX - 0.018, this.leftRest.x, u);
-          ly = THREE.MathUtils.lerp(magY, this.leftRest.y, u);
-          lz = THREE.MathUtils.lerp(magZ, this.leftRest.z, u);
-        }
-      } else if (reloadMode === 'shellByShell') {
-        const arc = Math.sin(easeInOut(p) * Math.PI);
-        this.spareMagMesh.visible = p < 0.82;
-        const portX = anc?.hasPump ? anc.pumpRestStud.x * s - 0.012 : this.leftRest.x;
-        const portY = (anc?.hasPump ? anc.pumpRestStud.y * s : this.leftRest.y) - 0.025;
-        const portZ = (anc?.hasPump ? anc.pumpRestStud.z * s : this.leftRest.z) + 0.045;
-        lx = THREE.MathUtils.lerp(pouchX * 0.65, portX, arc);
-        ly = THREE.MathUtils.lerp(pouchY * 0.65, portY, arc);
-        lz = THREE.MathUtils.lerp(pouchZ, portZ, arc);
-        lrx += (1 - arc) * 0.28;
+      if (reloadMode === 'shellByShell') {
+        // A single shell comes up to the loading port under the receiver.
+        const reach = smoothPhase(p, 0, 0.23) * (1 - smoothPhase(p, 0.75, 1));
+        const insert = smoothPhase(p, 0.14, 0.65) * (1 - smoothPhase(p, SHELL_SEAT, 0.94));
+        this.spareMagMesh.visible = p >= 0.10 && p < SHELL_SEAT;
+        lx = THREE.MathUtils.lerp(lx, -0.105 + 0.075 * insert, reach);
+        ly = THREE.MathUtils.lerp(ly, -0.125 + 0.052 * insert, reach);
+        lz = THREE.MathUtils.lerp(lz, 0.043 - 0.052 * insert, reach);
+        lrx = THREE.MathUtils.lerp(lrx, 0.44, reach);
+        lry = THREE.MathUtils.lerp(lry, -1.35, reach);
+        lrz = THREE.MathUtils.lerp(lrz, 0.33, reach);
+        curl = THREE.MathUtils.lerp(curl, 0.42, reach);
+      } else if (!anc?.hasMag) {
+        // Standalone previews without a bound part use the spare prop.
+        this.spareMagMesh.visible = p >= RELEASE && p < TACTICAL_SEAT;
       } else {
-        // Classic & AK rock-and-lock: left hand locks directly onto the REAL moving magazine & bolt/slide!
-        const outEnd = 0.36;
-        const grabEnd = isDryReload ? 0.48 : 0.52;
-        const inEnd = isDryReload ? 0.74 : 0.84;
+        const seat = isDryReload ? DRY_SEAT : TACTICAL_SEAT;
+        const releaseSlide = isDryReload && cat === 'pistol';
+        const handToAction = isDryReload && anc.hasBolt && !releaseSlide && !boltOnRight;
+        const returnAt = releaseSlide ? 0.86 : isDryReload && boltOnRight ? 0.815 : handToAction ? 0.91 : 0.96;
+        const hold = smoothPhase(p, 0, 0.11) * (1 - smoothPhase(p, seat, returnAt));
+        const rack = handToAction
+          ? smoothPhase(p, seat, 0.81) * (1 - smoothPhase(p, 0.89, 1)) : 0;
+        const top = reloadMode === 'topMag';
+        const drum = reloadMode === 'drum';
+        const target = this.tmpPart.copy(anc.magRestStud);
+        target.y += top ? 0.32 : cat === 'pistol' ? -1.32 : -0.58;
+        target.applyQuaternion(parts.magazine.quaternion).add(parts.magazine.position).multiplyScalar(s);
+        // Keep the glove on the near surface, including the wider drum.
+        target.x -= drum ? 0.059 : top ? 0.036 : 0.031;
+        if (top) target.z -= 0.047;
+        const exchange = Math.sin(Math.PI * smoothPhase(p, RELEASE, PICKUP));
 
-        if (p < 0.10) {
-          const k = easeInOut(p / 0.10);
-          lx = THREE.MathUtils.lerp(lx, magX - 0.016, k);
-          ly = THREE.MathUtils.lerp(ly, magY, k);
-          lz = THREE.MathUtils.lerp(lz, magZ, k);
-          lrx += k * 0.32;
-          this.setFingerCurl(this.leftRig, true, 0.46, 0.28);
-        } else if (p < outEnd) {
-          // Rigid hand-to-mag lock while extracting real magazine!
-          lx = magX - 0.016;
-          ly = magY;
-          lz = magZ;
-          lrx += 0.36;
-          this.setFingerCurl(this.leftRig, true, 0.78, 0.68);
-        } else if (p < grabEnd) {
-          const u = easeInOut((p - outEnd) / (grabEnd - outEnd));
-          lx = THREE.MathUtils.lerp(magX - 0.016, pouchX, u);
-          ly = THREE.MathUtils.lerp(magY, pouchY, u);
-          lz = THREE.MathUtils.lerp(magZ, pouchZ, u);
-          this.spareMagMesh.visible = !hasRealMag;
-          this.setFingerCurl(this.leftRig, true, 0.62, 0.45);
-        } else if (p < inEnd) {
-          // Rigid hand-to-mag lock guiding the REAL fresh magazine home!
-          lx = magX - 0.016;
-          ly = magY;
-          lz = magZ;
-          lrx += 0.32 * (1 - (p - grabEnd) / (inEnd - grabEnd));
-          this.spareMagMesh.visible = !hasRealMag;
-          this.setFingerCurl(this.leftRig, true, 0.8, 0.7);
-        } else if (isDryReload) {
-          // Hand snaps onto REAL bolt/slide handle, racks it back, and settles onto handguard!
-          const u = (p - inEnd) / (1 - inEnd);
-          const blend = Math.sin(easeOut(u) * Math.PI);
-          lx = THREE.MathUtils.lerp(this.leftRest.x, boltX - 0.018, blend);
-          ly = THREE.MathUtils.lerp(this.leftRest.y, boltY, blend);
-          lz = THREE.MathUtils.lerp(this.leftRest.z, boltZ, blend);
-          lrx -= blend * 0.42;
-          this.setFingerCurl(this.leftRig, true, 0.72, 0.52);
-        } else {
-          // Tactical reload: quick return straight from magwell seat to handguard.
-          const u = easeOut((p - inEnd) / (1 - inEnd));
-          lx = THREE.MathUtils.lerp(magX - 0.016, this.leftRest.x, u);
-          ly = THREE.MathUtils.lerp(magY + 0.012, this.leftRest.y, u);
-          lz = THREE.MathUtils.lerp(magZ, this.leftRest.z, u);
-          this.setFingerCurl(this.leftRig, true, 0.58, 0.34);
+        // Sweep out around the magazine well instead of cutting through the receiver.
+        const clear = pulse(p, 0, 0.055, 0.11) + pulse(p, seat, (seat + returnAt) / 2, returnAt);
+        lx += (target.x - lx) * hold - 0.019 * clear;
+        ly += (target.y - ly) * hold + (top ? 0.023 : -0.014) * clear;
+        lz += (target.z - lz) * hold;
+        lrx = THREE.MathUtils.lerp(lrx, (top ? 0.62 : 0.32) + parts.magazine.rotation.x, hold);
+        lry = THREE.MathUtils.lerp(lry, (top ? -1.55 : -0.65) + parts.magazine.rotation.y, hold);
+        lrz = THREE.MathUtils.lerp(lrz, (top ? -0.8 : 0.06) + parts.magazine.rotation.z, hold);
+        if (rack > 0) {
+          const action = parts.bolt.children.length ? parts.bolt : parts.slide;
+          target.copy(anc.boltRestStud).applyQuaternion(action.quaternion).add(action.position).multiplyScalar(s);
+          // Grip from the side with a neutral wrist instead of reaching over the sights.
+          lx += (target.x - 0.044 - lx) * rack;
+          ly += (target.y - 0.016 - ly) * rack;
+          lz += (target.z + 0.008 - lz) * rack;
+          lrx = THREE.MathUtils.lerp(lrx, 0.28, rack);
+          lry = THREE.MathUtils.lerp(lry, -0.56, rack);
+          lrz = THREE.MathUtils.lerp(lrz, 0.12, rack);
         }
+        // Pistols close via the slide release while the support palm cups the grip.
+        if (releaseSlide) {
+          const press = smoothPhase(p, seat, 0.83) * (1 - smoothPhase(p, 0.86, 0.96));
+          lx -= press * 0.007;
+          ly -= press * 0.012;
+          lrx += press * 0.12;
+          thumb += press * 0.5;
+        }
+        const grip = hold + (1 - hold) * rack;
+        curl = THREE.MathUtils.lerp(curl, 0.8, grip) - 0.18 * exchange - 0.21 * clear;
+        thumb = THREE.MathUtils.lerp(thumb, 0.65, grip);
       }
     } else if (inspectActive) {
       ly -= 0.025;
       lx -= 0.03;
     }
+    this.setFingerCurl(this.leftRig, true, curl, thumb);
 
+    if (reloadPhase === 'reloading') {
+      // The weapon turns in the strong hand. Keep the knuckles wrapped around the backstrap.
+      const bend = reloadMode === 'shellByShell'
+        ? smoothPhase(reloadProgress, 0, 0.16) * (1 - smoothPhase(reloadProgress, 0.79, 1))
+        :
+        smoothPhase(reloadProgress, 0, 0.18) * (1 - smoothPhase(reloadProgress, 0.85, 1));
+      rrx += 0.32 * bend;
+      rry -= 0.26 * bend;
+      rrz += 0.16 * bend;
+    }
     this.rightRig.root.position.set(rx, ry, rz);
     this.rightRig.root.rotation.set(rrx, rry, rrz);
     this.leftRig.root.position.set(lx, ly, lz);
     this.leftRig.root.rotation.set(lrx, lry, lrz);
 
     // Keep both forearms continuously anchored toward off-screen virtual shoulders.
-    this.aimForearmTowardShoulder(this.rightRig, this.rightShoulder);
-    this.aimForearmTowardShoulder(this.leftRig, this.leftShoulder);
+    this.poseArm(this.rightRig, this.rightShoulder);
+    this.poseArm(this.leftRig, this.leftShoulder);
   }
 }

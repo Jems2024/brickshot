@@ -59,7 +59,7 @@ export const ARC_BLASTER_BLUEPRINT: WeaponBlueprint = {
     // --- EVO LV 2 (Overclock MK.II: heavy stabilizer side rails + extended lime mag bumper) ---
     { gx: -1.28, y: -0.28, gz: -5.0, sx: 0.48, sz: 3.8, height: 0.66, color: 'yellow', studs: true, studDirection: 'left', studCountZ: 4, partGroup: 'evo2' },
     { gx: 1.28, y: -0.28, gz: -5.0, sx: 0.48, sz: 3.8, height: 0.66, color: 'yellow', studs: true, studDirection: 'right', studCountZ: 4, partGroup: 'evo2' },
-    { gx: 0, y: -6.02, gz: -3.65, sx: 1.88, sz: 1.62, height: 0.72, color: 'lime', rx: 0.44, studs: true, studDirection: 'front', studCountX: 2, studCountZ: 1, partGroup: 'evo2' },
+    { gx: 0, y: -6.02, gz: -3.65, sx: 1.88, sz: 1.62, height: 0.72, color: 'lime', rx: 0.44, studs: true, studDirection: 'front', studCountX: 2, studCountZ: 1, partGroup: 'evo2', followsMagazine: true },
     { gx: 0, y: -1.15, gz: -7.95, sx: 1.86, sz: 1.35, height: 0.56, color: 'darkGray', studs: false, partGroup: 'evo2' },
 
     // --- EVO LV 3 (Pack-a-Brick: twin elevated accelerator fins + golden muzzle core) ---
@@ -78,8 +78,8 @@ export const ARC_BLASTER_BLUEPRINT: WeaponBlueprint = {
     { gx: 1.26, y: -0.68, gz: -9.95, sx: 0.48, sz: 1.25, height: 1.48, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 2.24, z: 2.6 },
-  hipPos: { x: 0.158, y: -0.145, z: -0.275 },
-  hipRot: { x: 0.03, y: -0.09, z: -0.02 },
+  hipPos: { x: 0.14, y: -0.094, z: -0.272 },
+  hipRot: { x: 0.014, y: 0.206, z: -0.042 },
   adsRot: { x: 0, y: 0, z: 0 },
   muzzleLocal: { x: 0, y: -0.1, z: -8.9 },
   ejectLocal: { x: 0, y: -3.5, z: -2.6 },
@@ -158,8 +158,8 @@ export const BRICK_P90_BLUEPRINT: WeaponBlueprint = {
     { gx: 1.24, y: -0.68, gz: -8.05, sx: 0.48, sz: 1.22, height: 1.5, color: 'energyCyan', studs: true, studCountX: 1, studCountZ: 1, partGroup: 'evo4' },
   ],
   adsSightLocal: { x: 0, y: 1.78, z: 2.8 },
-  hipPos: { x: 0.155, y: -0.13, z: -0.27 },
-  hipRot: { x: 0.03, y: -0.09, z: -0.02 },
+  hipPos: { x: 0.132, y: -0.082, z: -0.261 },
+  hipRot: { x: 0.024, y: 0.213, z: -0.04 },
   adsRot: { x: 0, y: 0, z: 0 },
   muzzleLocal: { x: 0, y: 0.0, z: -6.9 },
   ejectLocal: { x: 0, y: 1.2, z: 0.95 },

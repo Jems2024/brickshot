@@ -742,8 +742,9 @@ export class BlockCharacterMesh {
         .set(0, this.meshyPalmLocalY, 0)
         .applyMatrix4(this.meshyRightHand!.matrixWorld)
         .applyMatrix4(this.tmpInvRoot);
+      // Offset the palm toward the outside of the grip to leave space for the curled fingers.
       this.tmpGripOffset
-        .set(0, bp.handRightLocal.y * ws * yMult, bp.handRightLocal.z * ws * zMult)
+        .set(bp.handRightLocal.x * ws * 0.85, bp.handRightLocal.y * ws * yMult, bp.handRightLocal.z * ws * zMult)
         .applyQuaternion(this.weaponMount.quaternion);
       this.weaponMount.position.copy(this.tmpPalmR).sub(this.tmpGripOffset);
     };
@@ -793,14 +794,47 @@ export class BlockCharacterMesh {
       );
     };
 
+    // Seat the palm below and behind the foregrip so the curled fingertips rest on it.
+    const seatSupportWrist = (): void => {
+      if (!lArm || !lFore || !lHand) return;
+      this.weaponMount.updateWorldMatrix(true, false);
+      this.ikTargetWorld.set(
+        bp.handLeftLocal.x * ws - (isPistol ? 0.009 : 0),
+        bp.handLeftLocal.y * ws - (isPistol ? 0.044 : 0.025),
+        bp.handLeftLocal.z * ws + (isPistol ? 0.056 : 0.042),
+      );
+      this.ikTargetWorld.applyMatrix4(this.weaponMount.matrixWorld);
+      // Aim left wrist behind palm target along hand->wrist offset so palm center lands on foregrip.
+      const spine2 = this.meshyBones.get('mixamorigSpine2');
+      if (spine2) {
+        spine2.updateWorldMatrix(true, false);
+        spine2.getWorldPosition(this.ikChestLocal);
+        this.root.worldToLocal(this.ikChestLocal);
+        this.ikPoleWorld.set(-0.34, this.ikChestLocal.y - 0.30, this.ikChestLocal.z - 0.06);
+      } else {
+        this.ikPoleWorld.set(-0.34, 1.0, 0.0);
+      }
+      this.root.localToWorld(this.ikPoleWorld);
+      this.solveTwoBoneArmWorld(
+        lArm,
+        'mixamorigLeftArm',
+        lFore,
+        'mixamorigLeftForeArm',
+        lHand,
+        this.ikTargetWorld,
+        this.ikPoleWorld,
+      );
+    };
+
     if (isPistol) {
       // Compact two-handed Weaver pistol stance aims straight forward along root -Z (+ smoothed pitch),
       // seated solidly inside the right hand palm with left hand cupping the grip.
       this.tmpEuler.set(this.showcasePose === 'combat' ? this.smoothedAimPitch : 0, 0, 0, 'YXZ');
       this.weaponMount.quaternion.setFromEuler(this.tmpEuler);
-      snapWeaponToPalmR(0.82, 0.50);
+      snapWeaponToPalmR(1.42, 0.80);
+      seatSupportWrist();
       applyAnatomicalGrips();
-      snapWeaponToPalmR(0.82, 0.50);
+      snapWeaponToPalmR(1.42, 0.80);
       return;
     }
 
@@ -834,36 +868,7 @@ export class BlockCharacterMesh {
 
         snapWeaponToPalmR(1.0, 1.0);
 
-        // Snap left support arm directly onto the weapon's exact foregrip/handguard (handles P90, Pump-12, rifles, snipers).
-        if (lArm && lFore) {
-          this.weaponMount.updateWorldMatrix(true, false);
-          this.ikTargetWorld.set(
-            bp.handLeftLocal.x * ws,
-            bp.handLeftLocal.y * ws,
-            bp.handLeftLocal.z * ws,
-          );
-          this.ikTargetWorld.applyMatrix4(this.weaponMount.matrixWorld);
-          // Aim left wrist behind palm target along hand->wrist offset so palm center lands on foregrip.
-          const spine2 = this.meshyBones.get('mixamorigSpine2');
-          if (spine2) {
-            spine2.updateWorldMatrix(true, false);
-            spine2.getWorldPosition(this.ikChestLocal);
-            this.root.worldToLocal(this.ikChestLocal);
-            this.ikPoleWorld.set(-0.34, this.ikChestLocal.y - 0.30, this.ikChestLocal.z - 0.06);
-          } else {
-            this.ikPoleWorld.set(-0.34, 1.0, 0.0);
-          }
-          this.root.localToWorld(this.ikPoleWorld);
-          this.solveTwoBoneArmWorld(
-            lArm,
-            'mixamorigLeftArm',
-            lFore,
-            'mixamorigLeftForeArm',
-            lHand,
-            this.ikTargetWorld,
-            this.ikPoleWorld,
-          );
-        }
+        seatSupportWrist();
 
         applyAnatomicalGrips();
         snapWeaponToPalmR(1.0, 1.0);

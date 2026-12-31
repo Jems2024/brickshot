@@ -1061,7 +1061,7 @@ export class ProceduralAudio {
         this.playArmorCrack();
       }
     });
-    bus.on('reloadStart', () => {
+    bus.on('reloadMagOut', () => {
       if (!this.playSample(WEAPON_AUDIO_PATHS.mechanics.magOut, 0.58)) {
         this.playPlasticClack(0.55, 660);
       }
@@ -1075,13 +1075,16 @@ export class ProceduralAudio {
         this.playPlasticClack(0.68, 960);
       }
     });
-    bus.on('reloadComplete', ({ weaponId }) => {
-      const isShell = WEAPON_STATS[weaponId].reloadMode === 'shellByShell';
-      const url = isShell
-        ? WEAPON_AUDIO_PATHS.mechanics.pumpRack
+    bus.on('reloadBoltRack', ({ weaponId }) => {
+      const action = WEAPON_STATS[weaponId].cycleAction === 'bolt'
+        ? WEAPON_AUDIO_PATHS.mechanics.boltCycle
         : WEAPON_AUDIO_PATHS.mechanics.boltRelease;
-      if (!this.playSample(url, isShell ? 0.54 : 0.62)) {
-        this.playPlasticClack(0.52, 1140);
+      if (!this.playSample(action, 0.62)) this.playPlasticClack(0.52, 1140);
+    });
+    bus.on('reloadComplete', ({ weaponId }) => {
+      if (WEAPON_STATS[weaponId].reloadMode === 'shellByShell' &&
+          !this.playSample(WEAPON_AUDIO_PATHS.mechanics.pumpRack, 0.54)) {
+        this.playPumpRack();
       }
     });
     bus.on('weaponCycle', ({ kind }) => {

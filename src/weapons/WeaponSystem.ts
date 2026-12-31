@@ -1,3 +1,4 @@
+import { DRY_SEAT, RACK, SHELL_SEAT, TACTICAL_SEAT } from './ReloadMotion.ts';
 import * as THREE from 'three/webgpu';
 import type { AssetLibrary } from '../assets/AssetLibrary.ts';
 import { BrickBuilder, type BuiltBrickModel } from '../bricks/BrickBuilder.ts';
@@ -489,10 +490,14 @@ export class WeaponSystem {
       const p = this.reload.elapsed / this.reload.duration;
 
       if (base.reloadMode === 'shellByShell') {
-        if (p >= 1.0) {
-          st.ammo = Math.min(eff.magSize, st.ammo + 1);
+        if (p >= SHELL_SEAT && !this.magInFiredForReload) {
+          this.magInFiredForReload = true;
           this.animator.addReloadBump(0.006, 0.02, -0.006, 0.08, -0.06);
           this.bus.emit('reloadMagIn', { weaponId: this.activeId });
+        }
+        if (p >= 1.0) {
+          this.magInFiredForReload = false;
+          st.ammo = Math.min(eff.magSize, st.ammo + 1);
           if (st.ammo < eff.magSize) {
             this.reload.elapsed = 0;
           } else {
@@ -512,14 +517,14 @@ export class WeaponSystem {
           this.pendingEject = { positionLocalVm: pos, color: EJECT_COLORS[bp.id] };
         }
 
-        const magInPoint = this.isDryReload ? 0.72 : 0.78;
+        const magInPoint = this.isDryReload ? DRY_SEAT : TACTICAL_SEAT;
         if (!this.magInFiredForReload && p >= magInPoint) {
           this.magInFiredForReload = true;
           this.animator.addReloadBump(0, 0.032, -0.014, 0.16, -0.11);
           this.bus.emit('reloadMagIn', { weaponId: this.activeId, isDry: this.isDryReload });
         }
 
-        if (this.isDryReload && !this.rackImpulseFiredForReload && p >= 0.85) {
+        if (this.isDryReload && !this.rackImpulseFiredForReload && p >= RACK) {
           this.rackImpulseFiredForReload = true;
           this.animator.addReloadBump(-0.008, -0.02, 0.028, -0.11, 0.09);
           this.bus.emit('reloadBoltRack', { weaponId: this.activeId });

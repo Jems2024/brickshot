@@ -1,3 +1,4 @@
+import { magOffset, magTravel, PICKUP, RACK, rackPull, RELEASE, smoothPhase, pulse, RELOAD_POSE, DRY_SEAT, TACTICAL_SEAT } from './ReloadMotion.ts';
 import * as THREE from 'three/webgpu';
 import type { BrickPartGroup, ReloadPhase, WeaponId } from '../core/Types.ts';
 import type { WeaponBlueprint } from './WeaponBlueprints.ts';
@@ -93,10 +94,12 @@ export class SpringAnimator {
   private blowbackAmt = 0;
   private strafeSmooth = 0;
   private airLagY = 0;
+  private magazineBumper?: THREE.Object3D;
   private boundWeaponId: WeaponId | null = null;
 
   bindBlueprint(bp: WeaponBlueprint, parts: Record<BrickPartGroup, THREE.Group>): void {
     this.boundWeaponId = bp.id;
+    this.magazineBumper = parts.evo2.getObjectByName('magazineBumper');
     this.resetSubParts(parts);
   }
 
@@ -186,7 +189,8 @@ export class SpringAnimator {
     const s = blueprint.scale;
     const adsPosX = -blueprint.adsSightLocal.x * s;
     const adsPosY = -blueprint.adsSightLocal.y * s;
-    const adsPosZ = -blueprint.adsSightLocal.z * s;
+    // Leave room between the eye and the back of the sight at full ADS.
+    const adsPosZ = -blueprint.adsSightLocal.z * s - 0.049;
 
     let tx = THREE.MathUtils.lerp(blueprint.hipPos.x, adsPosX, adsBlend);
     let ty = THREE.MathUtils.lerp(blueprint.hipPos.y, adsPosY, adsBlend);
@@ -313,117 +317,76 @@ export class SpringAnimator {
       rx += pull * 0.08;
     }
 
-    // Distinct weighted eased reload choreographies in REAL brick-stud units (~10-16 cm travel!).
-    // Includes anticipation wind-up, hand-locked mag out/in, overshoot & elastic settle.
+    // Lift and turn the receiver before the magazine leaves the well. Keep the
+    // normal world camera and reticle fixed throughout the interaction.
     if (reloadPhase === 'reloading') {
       const p = reloadProgress;
-      const cant = Math.sin(easeInOutCubic(p) * Math.PI);
-      // Brief anticipation lift/tense right before pulling the mag free (p = 0..0.10).
-      const windUp = p < 0.10 ? Math.sin((p / 0.10) * Math.PI) : 0;
+      const shell = reloadMode === 'shellByShell';
+      const top = reloadMode === 'topMag';
+      const pistol = blueprint.id === 'snap9' || blueprint.id === 'eagle50';
+      const pose = RELOAD_POSE[blueprint.id];
+      const seat = isDryReload ? DRY_SEAT : TACTICAL_SEAT;
+      const lift = shell ? 1 : smoothPhase(p, 0, 0.09 + pose.weight * 0.04) * (1 - smoothPhase(p, 0.83, 0.985));
+      // Return the receiver toward the firing line as the magazine seats.
+      // Lead the springs so the support hand stays below eye level on closure.
+      const close = shell ? 0 : smoothPhase(p, 0.58, 0.78);
+      const release = shell ? 0 : pulse(p, 0.1, 0.23, RELEASE);
+      const dip = shell ? 0 : pulse(p, 0.25, 0.44, 0.6);
+      const press = pulse(p, seat - 0.09, seat, seat + 0.055);
+      const recover = shell ? 0 : pulse(p, 0.84, 0.925, 1);
+      tx = THREE.MathUtils.lerp(tx, pistol ? 0.075 : 0.105, lift);
+      ty = THREE.MathUtils.lerp(ty, top ? -0.064 : shell ? -0.022 : pistol ? 0.062 : 0.07, lift);
+      tz = THREE.MathUtils.lerp(tz, -pose.reach, lift);
+      rx = THREE.MathUtils.lerp(rx, pose.pitch, lift);
+      ry = THREE.MathUtils.lerp(ry, pose.yaw, lift);
+      rz = THREE.MathUtils.lerp(rz, pose.cant, lift);
 
-      if (reloadMode === 'topMag') {
-        rz -= cant * 0.36;
-        rx += cant * 0.2 - windUp * 0.06;
-        ty -= cant * 0.022 - windUp * 0.014;
-        if (p < 0.10) {
-          parts.magazine.position.y = windUp * 0.35;
-        } else if (p < 0.38) {
-          const k = easeInOutCubic((p - 0.10) / 0.28);
-          parts.magazine.position.y = k * 4.8;
-          parts.magazine.position.z = -k * 1.15;
-          parts.magazine.visible = true;
-        } else if (p < 0.52) {
-          parts.magazine.position.y = 6.0;
-          parts.magazine.position.z = -1.5;
-          parts.magazine.visible = false;
-        } else if (p < 0.80) {
-          const ins = easeOutBack((p - 0.52) / 0.28);
-          parts.magazine.visible = true;
-          parts.magazine.position.y = (1 - Math.min(1.06, ins)) * 5.0;
-          parts.magazine.position.z = -(1 - Math.min(1.0, ins)) * 0.8;
-        } else {
-          const slap = Math.sin(easeOutCubic((p - 0.80) / 0.20) * Math.PI);
-          ty -= slap * 0.032;
-          if (isDryReload) parts.bolt.position.z = slap * 2.0;
-        }
-      } else if (reloadMode === 'drum') {
-        rz += cant * 0.58;
-        ry += cant * 0.26;
-        tx -= cant * 0.048;
-        ty += windUp * 0.015;
-        if (p < 0.10) {
-          parts.magazine.position.y = windUp * 0.22;
-        } else if (p < 0.38) {
-          const drop = easeInOutCubic((p - 0.10) / 0.28);
-          parts.magazine.position.y = -drop * 6.8;
-          parts.magazine.visible = true;
-        } else if (p < 0.52) {
-          parts.magazine.position.y = -7.6;
-          parts.magazine.visible = false;
-        } else if (p < 0.82) {
-          const ins = easeOutBack((p - 0.52) / 0.30);
-          parts.magazine.visible = true;
-          parts.magazine.position.y = -(1 - Math.min(1.06, ins)) * 6.5;
-        } else if (isDryReload) {
-          const rack = Math.sin(easeOutCubic((p - 0.82) / 0.18) * Math.PI);
-          parts.bolt.position.z = rack * 2.2;
-          ty -= rack * 0.02;
-        } else {
-          const seat = Math.sin(easeOutCubic((p - 0.82) / 0.18) * Math.PI);
-          ty += seat * 0.016;
-        }
-      } else if (reloadMode === 'shellByShell') {
-        const wave = Math.sin(easeInOutCubic(p) * Math.PI);
-        rz += 0.52;
-        ry += 0.18;
-        tx -= 0.032;
-        ty -= 0.018 + wave * 0.022;
-        rx += wave * 0.12;
+      const settle = close * lift;
+      ty -= (top ? 0.012 : pistol ? 0.105 : 0.11) * settle;
+      ry -= (top ? 0.14 : 0.19) * settle;
+      rz += (top ? -0.12 : 0.35) * settle;
+      // Counter-movement at release, slight drop while reaching, positive seating stop.
+      tx += 0.017 * dip - 0.038 * settle + 0.015 * recover;
+      ty += 0.008 * release - 0.026 * dip + 0.011 * press - 0.018 * recover;
+      tz += (0.023 * dip - 0.012 * press + 0.007 * release) / pose.weight;
+      rx += 0.038 * release - 0.058 * dip + 0.032 * press - 0.035 * recover;
+      ry += 0.055 * dip - 0.086 * recover;
+      rz += (top ? -1 : 1) * (0.09 * release - 0.09 * dip + 0.048 * press) / pose.weight;
+      if (shell) {
+        ty += 0.009 * Math.sin(p * Math.PI);
       } else {
-        // Classic & AK rock-and-lock magazine reload: real 13-16cm mag travel + snappy bolt/slide rack!
-        rz += cant * (blueprint.id === 'ak47' ? 0.56 : 0.64);
-        ry += cant * 0.36;
-        tx -= cant * 0.05;
-        ty += cant * 0.018 + windUp * 0.016;
-        rx -= windUp * 0.07;
+        const travel = magOffset(p, isDryReload);
+        // Carry the same mesh out of frame and back, avoiding a visible pop or a duplicate prop.
+        const exchange = smoothPhase(p, RELEASE - 0.04, 0.42) * (1 - smoothPhase(p, 0.42, PICKUP + 0.06));
+        parts.magazine.position.x = -(top ? 9 : 3.2) * exchange;
+        parts.magazine.position.y = travel * (pistol ? -3.8 : magTravel(reloadMode)) - (top ? 12 : pistol ? 6.4 : 7.25) * exchange;
+        // Two separate arcs around the belt line, so the incoming magazine
+        // does not just rewind the outgoing animation.
+        const insert = pulse(p, 0.42, 0.56, seat);
+        const turn = pulse(p, 0.16, RELEASE, PICKUP) - pulse(p, 0.42, 0.55, seat);
+        parts.magazine.rotation.y = pose.twist * turn;
+        parts.magazine.position.z = top ? -travel * 1.15 : -0.18 * exchange - 0.65 * insert;
+        if (top) parts.magazine.rotation.x = -0.09 * turn;
+        if (reloadMode === 'drum') parts.magazine.rotation.z = 0.18 * turn;
+        if (blueprint.id === 'ak47') parts.magazine.rotation.x = -travel * 0.58;
 
-        const outEnd = 0.36;
-        const grabEnd = isDryReload ? 0.48 : 0.52;
-        const inEnd = isDryReload ? 0.74 : 0.84;
-
-        if (p < 0.10) {
-          // Anticipation tension before mag drops
-          parts.magazine.position.y = windUp * 0.18;
-        } else if (p < outEnd) {
-          const drop = easeInOutCubic((p - 0.10) / (outEnd - 0.10));
-          parts.magazine.position.y = -drop * 6.2;
-          if (blueprint.id === 'ak47') parts.magazine.rotation.x = -drop * 0.72;
-          parts.magazine.visible = true;
-        } else if (p < grabEnd) {
-          parts.magazine.position.y = -7.2;
-          parts.magazine.visible = false;
-        } else if (p < inEnd) {
-          const ins = easeOutBack((p - grabEnd) / (inEnd - grabEnd));
-          parts.magazine.visible = true;
-          parts.magazine.position.y = -(1 - Math.min(1.06, ins)) * 5.8;
-          if (blueprint.id === 'ak47') parts.magazine.rotation.x = -(1 - Math.min(1.0, ins)) * 0.56;
-        } else if (isDryReload) {
-          // Brief anticipation forward push before hard bolt/slide pull & snap release.
-          const u = (p - inEnd) / (1 - inEnd);
-          const rack = u < 0.18 ? -Math.sin((u / 0.18) * Math.PI) * 0.15 : Math.sin(easeOutCubic((u - 0.18) / 0.82) * Math.PI);
-          parts.slide.position.z = rack * 2.1;
-          parts.bolt.position.z = rack * 2.4;
-          rx += Math.max(0, rack) * 0.055;
-        } else {
-          // Tactical settle bump after seating the fresh mag.
-          const settle = Math.sin(easeOutCubic((p - inEnd) / (1 - inEnd)) * Math.PI);
-          ty += settle * 0.015;
-          rx -= settle * 0.035;
+        if (isDryReload) {
+          const pull = rackPull(p);
+          if (pistol) {
+            // Slide stays open on an empty magazine until the thumb releases it.
+            parts.slide.position.z = 1.4 * smoothPhase(p, 0, 0.09) * (1 - smoothPhase(p, RACK - 0.025, RACK + 0.015));
+          } else if (parts.bolt.children.length) parts.bolt.position.z = pull * 2.4;
+          else parts.slide.position.z = pull * 2.1;
+          rx += pull * 0.046;
         }
       }
     }
 
-    // Weighted weapon draw arc.
+    if (this.magazineBumper) {
+      this.magazineBumper.position.copy(parts.magazine.position);
+      this.magazineBumper.quaternion.copy(parts.magazine.quaternion);
+    }
+
     const dip = easeInOutCubic(switchDip);
     ty -= dip * 0.24;
     rx -= dip * 0.56;

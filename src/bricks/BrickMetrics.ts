@@ -5,12 +5,8 @@
  */
 export const U = 1.0;
 
-/**
- * First-person viewmodel scale (meters per stud).
- * An 11-stud rifle stays ~0.29 m ahead of camera eye (inside playerRadius = 0.45 m)
- * so weapons never clip through arena walls while filling the lower-right frame richly.
- */
-export const WEAPON_BRICK_SCALE = 0.026;
+/** Optical size in the dedicated 58-degree view camera. World models use bp.worldScale. */
+export const WEAPON_BRICK_SCALE = 0.0295;
 
 /** Subtle seam between adjacent stacked bricks so every piece catches specular highlights. */
 export const BRICK_GAP = 0.032;

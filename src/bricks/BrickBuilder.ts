@@ -1,15 +1,15 @@
 import * as THREE from 'three/webgpu';
 import type { BrickPartGroup, PlasticColorName } from '../core/Types.ts';
-import { BrickGeometryFactory } from './BrickGeometryFactory.ts';
+import { BrickGeometryFactory, createRoundedBoxGeometry } from './BrickGeometryFactory.ts';
 import {
   brickHeight,
   STUD_HEIGHT,
   U,
   type BrickHeightKind,
 } from './BrickMetrics.ts';
-import { PlasticPalette } from './PlasticPalette.ts';
+import { PlasticPalette, PLASTIC_HEX } from './PlasticPalette.ts';
 
-export type BrickKind = 'box' | 'curvedSight' | 'holoSight' | 'scopeLens';
+export type BrickKind = 'box' | 'trim' | 'curvedSight' | 'holoSight' | 'scopeLens';
 
 export type StudDirection = 'up' | 'down' | 'front' | 'back' | 'left' | 'right' | 'bothSides';
 
@@ -36,6 +36,7 @@ export interface BrickSpec {
   rz?: number;
   /** Optional sub-group tag for classic reload / cycle / evolution animation. */
   partGroup?: BrickPartGroup;
+  followsMagazine?: boolean;
   castShadow?: boolean;
 }
 
@@ -48,6 +49,8 @@ export interface BuiltBrickModel {
 }
 
 export class BrickBuilder {
+  private readonly trimGeometry = createRoundedBoxGeometry(1, 1, 1, 0.1, 1);
+  private readonly trimMaterial = new THREE.MeshStandardMaterial({roughness:0.38,metalness:0.28});
   private geomFactory: BrickGeometryFactory;
   private palette: PlasticPalette;
 
@@ -78,12 +81,15 @@ export class BrickBuilder {
       root.add(grp);
     }
 
+    const trim = new Map<BrickPartGroup, BrickSpec[]>();
+    const bumper = new THREE.Group();
+    bumper.name = 'magazineBumper';
     const studGeom = this.geomFactory.getStudGeometry();
     const reticleMaterials: THREE.MeshBasicMaterial[] = [];
-    const studBuckets = new Map<string, { group: BrickPartGroup; color: PlasticColorName; mats: THREE.Matrix4[] }>();
+    const studBuckets = new Map<string, { group: THREE.Group; color: PlasticColorName; mats: THREE.Matrix4[] }>();
 
     const pushStud = (
-      groupName: BrickPartGroup,
+      group: THREE.Group,
       color: PlasticColorName,
       parentMatrix: THREE.Matrix4,
       localPos: THREE.Vector3,
@@ -96,10 +102,10 @@ export class BrickBuilder {
         new THREE.Vector3(studScale, studScale, studScale),
       );
       const finalMat = new THREE.Matrix4().multiplyMatrices(parentMatrix, localMat);
-      const key = `${groupName}|${color}`;
+      const key = `${group.id}|${color}`;
       let bucket = studBuckets.get(key);
       if (!bucket) {
-        bucket = { group: groupName, color, mats: [] };
+        bucket = { group, color, mats: [] };
         studBuckets.set(key, bucket);
       }
       bucket.mats.push(finalMat);
@@ -118,7 +124,15 @@ export class BrickBuilder {
 
     for (const spec of specs) {
       const groupName: BrickPartGroup = spec.partGroup ?? 'base';
-      const targetGroup = parts[groupName];
+      if (spec.kind === 'trim') {
+        const batch = trim.get(groupName) ?? [];
+        batch.push(spec);
+        trim.set(groupName, batch);
+        brickCount++;
+        continue;
+      }
+      const targetGroup = spec.followsMagazine ? bumper : parts[groupName];
+      if (spec.followsMagazine && !bumper.parent) parts[groupName].add(bumper);
       const mat = this.palette.get(spec.color);
       const kind = spec.kind ?? 'box';
       const castShadow = spec.castShadow ?? true;
@@ -189,7 +203,7 @@ export class BrickBuilder {
             const ox = (ix - (countX - 1) * 0.5) * U;
             tmpLocalPos.set(ox, 0.94, 0.25 * (spec.sz / 2));
             tmpLocalRot.set(0, 0, 0);
-            pushStud(groupName, spec.color, tmpParentMat, tmpLocalPos, tmpLocalRot, 0.92);
+            pushStud(targetGroup, spec.color, tmpParentMat, tmpLocalPos, tmpLocalRot, 0.92);
             studCount++;
           }
         }
@@ -226,7 +240,7 @@ export class BrickBuilder {
               const oz = (iz - (nz - 1) * 0.5) * (spec.sz * U / nz);
               tmpLocalPos.set(ox, dir === 'up' ? h - 0.03 : 0.03, oz);
               tmpLocalRot.set(sign > 0 ? 0 : Math.PI, 0, 0);
-              pushStud(groupName, spec.color, tmpParentMat, tmpLocalPos, tmpLocalRot, sScale);
+              pushStud(targetGroup, spec.color, tmpParentMat, tmpLocalPos, tmpLocalRot, sScale);
               studCount++;
             }
           }
@@ -238,7 +252,7 @@ export class BrickBuilder {
               const oy = (iy + 0.5) * (h / ny);
               tmpLocalPos.set(ox, oy, sign * (spec.sz * 0.5 * U - 0.03));
               tmpLocalRot.set(sign * (Math.PI / 2), 0, 0);
-              pushStud(groupName, spec.color, tmpParentMat, tmpLocalPos, tmpLocalRot, Math.min(0.88, h / ny));
+              pushStud(targetGroup, spec.color, tmpParentMat, tmpLocalPos, tmpLocalRot, Math.min(0.88, h / ny));
               studCount++;
             }
           }
@@ -251,13 +265,29 @@ export class BrickBuilder {
                 const oy = (iy + 0.5) * (h / ny);
                 tmpLocalPos.set(sign * (spec.sx * 0.5 * U - 0.03), oy, oz);
                 tmpLocalRot.set(0, 0, -sign * (Math.PI / 2));
-                pushStud(groupName, spec.color, tmpParentMat, tmpLocalPos, tmpLocalRot, Math.min(0.88, h / ny));
+                pushStud(targetGroup, spec.color, tmpParentMat, tmpLocalPos, tmpLocalRot, Math.min(0.88, h / ny));
                 studCount++;
               }
             }
           }
         }
       }
+    }
+
+    // Each moving assembly gets one batch, independent of the number of accent colors.
+    for (const [part, batch] of trim) {
+      const tiles = new THREE.InstancedMesh(this.trimGeometry, this.trimMaterial, batch.length);
+      tiles.name = 'moldedTrim';
+      tiles.receiveShadow = true;
+      const tint = new THREE.Color();
+      batch.forEach((spec, i) => {
+        const h = typeof spec.height === 'number' ? spec.height : brickHeight(spec.height);
+        tmpQuat.setFromEuler(tmpEuler.set(spec.rx ?? 0, spec.ry ?? 0, spec.rz ?? 0));
+        tmpPos.set(0,h/2,0).applyQuaternion(tmpQuat).add(tmpLocalPos.set(spec.gx,spec.y,spec.gz));
+        tiles.setMatrixAt(i,tmpParentMat.compose(tmpPos,tmpQuat,tmpScale.set(spec.sx,h,spec.sz)));
+        tiles.setColorAt(i,tint.setHex(PLASTIC_HEX[spec.color]));
+      });
+      parts[part].add(tiles);
     }
 
     // Build ONE InstancedMesh per (partGroup, color) bucket for ultra-low draw calls!
@@ -270,7 +300,7 @@ export class BrickBuilder {
         inst.setMatrixAt(i, bucket.mats[i]);
       }
       inst.instanceMatrix.needsUpdate = true;
-      parts[bucket.group].add(inst);
+      bucket.group.add(inst);
     }
 
     parts.evo2.visible = false;

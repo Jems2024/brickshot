@@ -1,3 +1,4 @@
+import { finishWeapon } from './WeaponFinish.ts';
 import type { BrickSpec } from '../bricks/BrickBuilder.ts';
 import type { Vec3, WeaponId } from '../core/Types.ts';
 import { EAGLE50_BLUEPRINT, SNAP9_BLUEPRINT } from './blueprints/pistols.ts';
@@ -35,16 +36,16 @@ export interface WeaponBlueprint {
 }
 
 export const WEAPON_BLUEPRINTS: Record<WeaponId, WeaponBlueprint> = {
-  snap9: SNAP9_BLUEPRINT,
-  eagle50: EAGLE50_BLUEPRINT,
-  arcBlaster: ARC_BLASTER_BLUEPRINT,
-  brickP90: BRICK_P90_BLUEPRINT,
-  brick8Rail: BRICK8_RAIL_BLUEPRINT,
-  ak47: AK47_BLUEPRINT,
-  brickPump12: BRICK_PUMP12_BLUEPRINT,
-  auto12: AUTO12_BLUEPRINT,
-  boltAwp: BOLT_AWP_BLUEPRINT,
-  block50Cal: BLOCK_50CAL_BLUEPRINT,
+  snap9: finishWeapon(SNAP9_BLUEPRINT),
+  eagle50: finishWeapon(EAGLE50_BLUEPRINT),
+  arcBlaster: finishWeapon(ARC_BLASTER_BLUEPRINT),
+  brickP90: finishWeapon(BRICK_P90_BLUEPRINT),
+  brick8Rail: finishWeapon(BRICK8_RAIL_BLUEPRINT),
+  ak47: finishWeapon(AK47_BLUEPRINT),
+  brickPump12: finishWeapon(BRICK_PUMP12_BLUEPRINT),
+  auto12: finishWeapon(AUTO12_BLUEPRINT),
+  boltAwp: finishWeapon(BOLT_AWP_BLUEPRINT),
+  block50Cal: finishWeapon(BLOCK_50CAL_BLUEPRINT),
 };
 
 export const ALL_WEAPON_IDS: WeaponId[] = [
