@@ -236,9 +236,10 @@ export class SpringAnimator {
       ry += 0.08;
     }
 
-    // Sprint carry: keep the viewmodel low and to the right so the receiver
-    // and hands never cross the centre reticle. The previous pose moved the
-    // weapon left, up and toward the camera, which blocked visibility.
+    // Sprint carry: the weapon is visibly raised and canted diagonally, but
+    // shifted right and away from the camera so the receiver and hands stay
+    // clear of the centre reticle. The original pose moved it left and
+    // toward the camera, which blocked visibility.
     const sprintTarget =
       isSprinting && !isSliding && adsBlend < 0.2 && !inspectActive && reloadPhase === 'idle' && cycleProgress === 0
         ? 1
@@ -247,12 +248,12 @@ export class SpringAnimator {
     if (this.sprintBlend < 0.001) this.sprintBlend = 0;
     if (this.sprintBlend > 0) {
       const k = this.sprintBlend;
-      tx += 0.02 * k;
-      ty -= 0.04 * k;
-      tz -= 0.014 * k;
-      rx += 0.14 * k;
-      ry += 0.1 * k;
-      rz -= 0.1 * k;
+      tx += 0.045 * k;
+      ty += 0.045 * k;
+      tz -= 0.03 * k;
+      rx += 0.32 * k;
+      ry += 0.28 * k;
+      rz -= 0.38 * k;
     }
 
     // Framerate-independent exponentially smoothed look sway.
