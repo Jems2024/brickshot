@@ -236,24 +236,32 @@ export class SpringAnimator {
       ry += 0.08;
     }
 
-    // Sprint carry: the weapon is visibly raised and canted diagonally, but
-    // shifted right and away from the camera so the receiver and hands stay
-    // clear of the centre reticle. The original pose moved it left and
-    // toward the camera, which blocked visibility.
+    // Tactical-sprint carry (CoD style): the weapon is raised almost
+    // vertical, muzzle up, canted diagonally and swaying with each stride,
+    // but shifted right and away from the camera so the receiver and hands
+    // stay clear of the centre reticle. Entering the pose is fast; leaving
+    // it is slower, like CoD's longer tac-sprint-to-fire ready time.
     const sprintTarget =
       isSprinting && !isSliding && adsBlend < 0.2 && !inspectActive && reloadPhase === 'idle' && cycleProgress === 0
         ? 1
         : 0;
-    this.sprintBlend += (sprintTarget - this.sprintBlend) * (1 - Math.exp(-dt * 10));
+    const sprintRate = sprintTarget > this.sprintBlend ? 10 : 5.5;
+    this.sprintBlend += (sprintTarget - this.sprintBlend) * (1 - Math.exp(-dt * sprintRate));
     if (this.sprintBlend < 0.001) this.sprintBlend = 0;
     if (this.sprintBlend > 0) {
       const k = this.sprintBlend;
-      tx += 0.045 * k;
-      ty += 0.045 * k;
-      tz -= 0.03 * k;
-      rx += 0.32 * k;
-      ry += 0.28 * k;
-      rz -= 0.38 * k;
+      tx += 0.05 * k;
+      ty += 0.055 * k;
+      tz -= 0.035 * k;
+      rx += 0.55 * k;
+      ry += 0.35 * k;
+      rz -= 0.55 * k;
+      // Stride-coupled sway: the raised weapon rocks side to side in time
+      // with the locomotion bob, which sells the sprint speed.
+      const stride = Math.sin(this.bobPhase);
+      tx += stride * 0.008 * k;
+      rz += stride * 0.07 * k;
+      ry += Math.cos(this.bobPhase) * 0.04 * k;
     }
 
     // Framerate-independent exponentially smoothed look sway.
