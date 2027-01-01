@@ -7,6 +7,8 @@ import {
   SLIDE_INITIAL_SPEED,
   SPRINT_SPEED,
   stepCharacterPhysics,
+  TAC_SPRINT_MAX_STAMINA,
+  TAC_SPRINT_SPEED,
 } from '../physics/CharacterPhysics.ts';
 import { WorldCollider } from '../physics/WorldCollider.ts';
 
@@ -265,6 +267,68 @@ describe('Character Physics & World Collider', () => {
     }
     expect(state.crouching).toBe(true);
     expect(state.height).toBeLessThanOrEqual(1.17);
+  });
+
+  it('runs CoD 2-tier Tactical Sprint stamina burst, drops to Normal Sprint, cancels on fire, and refreshes on Slide Cancel', () => {
+    const world = new WorldCollider();
+    const state = createCharacterState({ x: 0, y: 0, z: 0 }, 0);
+    state.grounded = true;
+
+    // Fresh sprint triggers Tactical Sprint at faster TAC_SPRINT_SPEED.
+    for (let i = 0; i < 30; i++) {
+      stepCharacterPhysics(
+        state,
+        { forward: 1, right: 0, jump: false, sprint: true, crouch: false, moveSpeedMult: 1, adsHeld: false },
+        world,
+        1 / 60,
+      );
+    }
+    expect(state.sprinting).toBe(true);
+    expect(state.tacticalSprinting).toBe(true);
+    expect(Math.hypot(state.vel.x, state.vel.z)).toBeGreaterThan(SPRINT_SPEED + 0.4);
+    expect(Math.hypot(state.vel.x, state.vel.z)).toBeLessThanOrEqual(TAC_SPRINT_SPEED + 0.1);
+    expect(state.tacSprintStamina).toBeLessThan(TAC_SPRINT_MAX_STAMINA);
+
+    // Exhaust tactical sprint stamina -> seamlessly drops down into infinite Normal Sprint.
+    for (let i = 0; i < 240; i++) {
+      stepCharacterPhysics(
+        state,
+        { forward: 1, right: 0, jump: false, sprint: true, crouch: false, moveSpeedMult: 1, adsHeld: false },
+        world,
+        1 / 60,
+      );
+    }
+    expect(state.sprinting).toBe(true);
+    expect(state.tacticalSprinting).toBe(false);
+    expect(state.tacSprintStamina).toBe(0);
+
+    // Trigger Slide then Slide Cancel -> refreshes Tactical Sprint stamina & re-engages Tactical Sprint!
+    stepCharacterPhysics(
+      state,
+      { forward: 1, right: 0, jump: false, sprint: true, crouch: true, moveSpeedMult: 1, adsHeld: false },
+      world,
+      1 / 60,
+    );
+    expect(state.sliding).toBe(true);
+    stepCharacterPhysics(
+      state,
+      { forward: 1, right: 0, jump: true, sprint: true, crouch: false, moveSpeedMult: 1, adsHeld: false },
+      world,
+      1 / 60,
+    );
+    expect(state.justSlideCanceled).toBe(true);
+    expect(state.tacSprintStamina).toBeGreaterThan(1.0);
+    expect(state.tacticalSprinting).toBe(true);
+
+    // Firing immediately cancels both Tactical Sprint and Normal Sprint.
+    stepCharacterPhysics(
+      state,
+      { forward: 1, right: 0, jump: false, sprint: true, crouch: false, moveSpeedMult: 1, adsHeld: false, fireHeld: true },
+      world,
+      1 / 60,
+    );
+    expect(state.tacticalSprinting).toBe(false);
+    expect(state.sprinting).toBe(false);
   });
 
   it('builds all 3 selectable maps with clear non-colliding spawns and waypoints', () => {

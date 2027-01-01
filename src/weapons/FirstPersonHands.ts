@@ -61,8 +61,9 @@ export class FirstPersonHands {
   private leftRestRot = new THREE.Euler();
   private anchorsCache = new Map<WeaponId, WeaponPartAnchors>();
   private currentAnchors: WeaponPartAnchors | null = null;
-  private readonly leftShoulder = new THREE.Vector3(-0.205, -0.165, 0.045);
-  private readonly rightShoulder = new THREE.Vector3(0.205, -0.165, 0.045);
+  private readonly leftShoulder = new THREE.Vector3(-0.22, -0.205, 0.08);
+  private readonly rightShoulder = new THREE.Vector3(0.22, -0.205, 0.08);
+  private tacSprintArmBlend = 0;
   private readonly plusZ = new THREE.Vector3(0, 0, 1);
   private tmpPart = new THREE.Vector3();
   private tmpWristLocal = new THREE.Vector3();
@@ -391,6 +392,8 @@ export class FirstPersonHands {
     dt = 0.016,
     isDryReload = true,
     isSprinting = false,
+    isTacticalSprinting = false,
+    bobPhase = 0,
   ): void {
     // Decay live trigger pull smoothly.
     this.triggerPull *= Math.exp(-Math.max(0, dt) * 18);
@@ -398,7 +401,7 @@ export class FirstPersonHands {
 
     // Live right index finger: trigger discipline during reload/sprint/inspect, squeeze on fire!
     const indexFinger = this.rightRig.fingers[0];
-    if (reloadPhase === 'reloading' || isSprinting || inspectActive) {
+    if (reloadPhase === 'reloading' || isSprinting || isTacticalSprinting || inspectActive) {
       const relaxed = 0.22;
       indexFinger.proximal.rotation.y = 0.28 + relaxed * 0.85 + 0.015;
       indexFinger.proximal.rotation.x = -0.02;
@@ -530,6 +533,32 @@ export class FirstPersonHands {
     } else if (inspectActive) {
       ly -= 0.025;
       lx -= 0.03;
+    }
+
+    // CoD One-Handed Tactical Sprint: support left hand detaches from foregrip and pumps
+    // athletically along the lower-left edge so the center sightline stays 100% clear.
+    const wantTacArm =
+      isTacticalSprinting &&
+      reloadPhase === 'idle' &&
+      !inspectActive &&
+      adsBlend < 0.2 &&
+      cycleProgress === 0;
+    this.tacSprintArmBlend +=
+      ((wantTacArm ? 1 : 0) - this.tacSprintArmBlend) *
+      (1 - Math.exp(-Math.max(0.001, dt) * (wantTacArm ? 14 : 24)));
+    if (this.tacSprintArmBlend < 1e-4) this.tacSprintArmBlend = 0;
+    if (this.tacSprintArmBlend > 0) {
+      const tb = this.tacSprintArmBlend;
+      const swing = Math.sin(bobPhase);
+      const lift = Math.cos(bobPhase);
+      lx = THREE.MathUtils.lerp(lx, -0.255 + swing * 0.016, tb);
+      ly = THREE.MathUtils.lerp(ly, -0.215 - lift * 0.022, tb);
+      lz = THREE.MathUtils.lerp(lz, -0.095 - swing * 0.042, tb);
+      lrx = THREE.MathUtils.lerp(lrx, 0.36 + swing * 0.14, tb);
+      lry = THREE.MathUtils.lerp(lry, -0.24, tb);
+      lrz = THREE.MathUtils.lerp(lrz, 0.18, tb);
+      curl = THREE.MathUtils.lerp(curl, 0.52, tb);
+      thumb = THREE.MathUtils.lerp(thumb, 0.42, tb);
     }
     this.setFingerCurl(this.leftRig, true, curl, thumb);
 

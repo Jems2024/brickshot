@@ -14,6 +14,11 @@ const SKIN = 0.005;
 
 export const WALK_SPEED = 6.2;
 export const SPRINT_SPEED = 9.4;
+export const TAC_SPRINT_SPEED = 10.6;
+export const TAC_SPRINT_MAX_STAMINA = 3.6;
+export const TAC_SPRINT_REGEN_DELAY = 1.0;
+export const TAC_SPRINT_REGEN_RATE = 1.45;
+export const TAC_SPRINT_SLIDE_CANCEL_REFRESH = 1.8;
 export const CROUCH_SPEED = 3.4;
 export const SLIDE_INITIAL_SPEED = 12.8;
 export const SLIDE_DURATION = 0.68;
@@ -32,6 +37,10 @@ export interface CharacterState {
   grounded: boolean;
   crouching: boolean;
   sprinting: boolean;
+  tacticalSprinting: boolean;
+  tacSprintStamina: number;
+  tacSprintRegenTimer: number;
+  prevSprintInput: boolean;
   sliding: boolean;
   slideTimer: number;
   slideCooldownTimer: number;
@@ -64,6 +73,7 @@ export interface MoveInput {
   crouch: boolean;
   moveSpeedMult: number;
   adsHeld: boolean;
+  fireHeld?: boolean;
 }
 
 const overlapScratch: ColliderBox[] = [];
@@ -77,6 +87,10 @@ export function createCharacterState(spawn: Vec3, yaw = 0): CharacterState {
     grounded: false,
     crouching: false,
     sprinting: false,
+    tacticalSprinting: false,
+    tacSprintStamina: TAC_SPRINT_MAX_STAMINA,
+    tacSprintRegenTimer: 0,
+    prevSprintInput: false,
     sliding: false,
     slideTimer: 0,
     slideCooldownTimer: 0,
@@ -155,6 +169,9 @@ export function stepCharacterPhysics(
 
   const jumpEdge = input.jump && !state.prevJumpInput;
   state.prevJumpInput = input.jump;
+  const sprintEdge = input.sprint && !state.prevSprintInput;
+  state.prevSprintInput = input.sprint;
+  const firingBlocksSprint = Boolean(input.fireHeld);
 
   if (input.jump && state.slideCancelJumpLock <= 0 && !state.sliding) {
     state.jumpBufferTimer = 0.12;
@@ -223,7 +240,14 @@ export function stepCharacterPhysics(
     if (!blockedAbove) {
       state.crouching = false;
       state.slideCancelSprintGrace = SLIDE_CANCEL_SPRINT_GRACE;
-      state.sprinting = !input.adsHeld && (input.forward > 0.15 || wishLen > 0.1);
+      // Classic CoD Slide Cancel: refreshes Tactical Sprint burst stamina immediately.
+      state.tacSprintStamina = Math.min(
+        TAC_SPRINT_MAX_STAMINA,
+        state.tacSprintStamina + TAC_SPRINT_SLIDE_CANCEL_REFRESH,
+      );
+      state.tacSprintRegenTimer = 0;
+      state.sprinting = !input.adsHeld && !firingBlocksSprint && (input.forward > 0.15 || wishLen > 0.1);
+      state.tacticalSprinting = state.sprinting && state.tacSprintStamina >= 0.45;
       const slideSpeed = Math.hypot(state.vel.x, state.vel.z);
       const dirX = wishLen > 0.1 ? wishX : state.slideDirX;
       const dirZ = wishLen > 0.1 ? wishZ : state.slideDirZ;
@@ -239,6 +263,7 @@ export function stepCharacterPhysics(
     } else {
       state.crouching = true;
       state.sprinting = false;
+      state.tacticalSprinting = false;
       state.slideCancelSprintGrace = 0;
     }
   }
@@ -246,6 +271,7 @@ export function stepCharacterPhysics(
   if (state.sliding) {
     state.slideTimer -= dt;
     state.sprinting = false;
+    state.tacticalSprinting = false;
     state.crouching = true;
 
     const steer = 1.6 * dt;
@@ -264,7 +290,7 @@ export function stepCharacterPhysics(
       state.sliding = false;
     }
   } else {
-    if (input.adsHeld || input.forward <= 0.15) {
+    if (input.adsHeld || firingBlocksSprint || input.forward <= 0.15) {
       state.slideCancelSprintGrace = 0;
     }
     const effectiveCrouch = state.slideCancelSprintGrace > 0 ? false : input.crouch;
@@ -272,11 +298,40 @@ export function stepCharacterPhysics(
     state.sprinting =
       !state.crouching &&
       !input.adsHeld &&
+      !firingBlocksSprint &&
       (input.sprint || state.slideCancelSprintGrace > 0) &&
       input.forward > 0.15;
 
+    if (state.sprinting) {
+      const canIgniteTac =
+        (sprintEdge || state.slideCancelSprintGrace > 0 || state.tacSprintStamina >= TAC_SPRINT_MAX_STAMINA - 0.05) &&
+        state.tacSprintStamina >= 0.45;
+      if (state.tacticalSprinting || canIgniteTac) {
+        state.tacticalSprinting = state.tacSprintStamina > 0;
+      }
+    } else {
+      state.tacticalSprinting = false;
+    }
+
+    if (state.tacticalSprinting) {
+      state.tacSprintStamina = Math.max(0, state.tacSprintStamina - dt);
+      state.tacSprintRegenTimer = TAC_SPRINT_REGEN_DELAY;
+      if (state.tacSprintStamina <= 0) {
+        state.tacticalSprinting = false;
+      }
+    } else if (state.tacSprintRegenTimer > 0) {
+      state.tacSprintRegenTimer = Math.max(0, state.tacSprintRegenTimer - dt);
+    } else if (state.tacSprintStamina < TAC_SPRINT_MAX_STAMINA) {
+      const regenMult = state.sprinting ? 0.55 : 1.0;
+      state.tacSprintStamina = Math.min(
+        TAC_SPRINT_MAX_STAMINA,
+        state.tacSprintStamina + TAC_SPRINT_REGEN_RATE * regenMult * dt,
+      );
+    }
+
     let maxSpeed = WALK_SPEED * input.moveSpeedMult * stunMult;
     if (state.crouching) maxSpeed = CROUCH_SPEED * input.moveSpeedMult * stunMult;
+    else if (state.tacticalSprinting) maxSpeed = TAC_SPRINT_SPEED * input.moveSpeedMult * stunMult;
     else if (state.sprinting) maxSpeed = SPRINT_SPEED * input.moveSpeedMult * stunMult;
     else if (input.adsHeld) maxSpeed *= 0.72;
 
@@ -323,6 +378,7 @@ export function stepCharacterPhysics(
     if (blockedAbove) {
       state.crouching = true;
       state.sprinting = false;
+      state.tacticalSprinting = false;
       targetH = PLAYER_HEIGHT_CROUCH;
       targetEye = EYE_HEIGHT_CROUCH;
     }

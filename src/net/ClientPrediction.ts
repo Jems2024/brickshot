@@ -1,6 +1,7 @@
 import type { Vec3 } from '../core/Types.ts';
 import {
   stepCharacterPhysics,
+  TAC_SPRINT_MAX_STAMINA,
   type CharacterState,
   type MoveInput,
 } from '../physics/CharacterPhysics.ts';
@@ -64,6 +65,10 @@ export class ClientPrediction {
       localState.slideCancelJumpLock = 0;
       localState.slideCancelSprintGrace = 0;
       localState.prevJumpInput = false;
+      localState.prevSprintInput = false;
+      localState.tacticalSprinting = false;
+      localState.tacSprintStamina = TAC_SPRINT_MAX_STAMINA;
+      localState.tacSprintRegenTimer = 0;
       localState.justSlideCanceled = false;
       if (visualErrorOut) {
         visualErrorOut.x = 0;

@@ -50,7 +50,9 @@ export interface AnimatorContext {
   velY?: number;
   isGrounded: boolean;
   isSprinting: boolean;
+  isTacticalSprinting?: boolean;
   isSliding: boolean;
+  isMantling?: boolean;
   isAds: boolean;
   adsBlend: number;
   yawDelta: number;
@@ -89,14 +91,25 @@ export class SpringAnimator {
     target: new THREE.Vector3(),
   };
   private bobPhase = 0;
-  private sprintBlend = 0;
   private swayYaw = 0;
   private swayPitch = 0;
   private blowbackAmt = 0;
   private strafeSmooth = 0;
   private airLagY = 0;
+  private normalSprintBlend = 0;
+  private tacSprintBlend = 0;
+  private slideBlend = 0;
+  private mantleBlend = 0;
   private magazineBumper?: THREE.Object3D;
   private boundWeaponId: WeaponId | null = null;
+
+  getBobPhase(): number {
+    return this.bobPhase;
+  }
+
+  getTacSprintBlend(): number {
+    return this.tacSprintBlend;
+  }
 
   bindBlueprint(bp: WeaponBlueprint, parts: Record<BrickPartGroup, THREE.Group>): void {
     this.boundWeaponId = bp.id;
@@ -167,7 +180,9 @@ export class SpringAnimator {
       velY = 0,
       isGrounded,
       isSprinting,
+      isTacticalSprinting = false,
       isSliding,
+      isMantling = false,
       adsBlend,
       yawDelta,
       pitchDelta,
@@ -206,62 +221,106 @@ export class SpringAnimator {
     tx += Math.cos(time * 0.72) * 0.0016 * idleScale;
     ty += Math.sin(time * 1.45) * 0.0024 * idleScale;
 
-    // Asymmetric CoD figure-8 locomotion bob.
+    const isPistol = blueprint.id === 'snap9' || blueprint.id === 'eagle50';
+    const isSniper = blueprint.id === 'boltAwp' || blueprint.id === 'block50Cal';
+    const isHeavy = isSniper || blueprint.id === 'brickPump12' || blueprint.id === 'auto12';
+
+    const canSprintPose =
+      !isSliding &&
+      !isMantling &&
+      adsBlend < 0.2 &&
+      !inspectActive &&
+      reloadPhase === 'idle' &&
+      cycleProgress === 0;
+    const wantTacSprint = isTacticalSprinting && canSprintPose;
+    const wantNormalSprint = isSprinting && !isTacticalSprinting && canSprintPose;
+
+    this.tacSprintBlend +=
+      ((wantTacSprint ? 1 : 0) - this.tacSprintBlend) *
+      (1 - Math.exp(-dt * (wantTacSprint ? 13 : 22)));
+    if (this.tacSprintBlend < 1e-4) this.tacSprintBlend = 0;
+
+    this.normalSprintBlend +=
+      ((wantNormalSprint ? 1 : 0) - this.normalSprintBlend) *
+      (1 - Math.exp(-dt * (wantNormalSprint ? 14 : 21)));
+    if (this.normalSprintBlend < 1e-4) this.normalSprintBlend = 0;
+
+    this.slideBlend +=
+      ((isSliding ? 1 : 0) - this.slideBlend) *
+      (1 - Math.exp(-dt * (isSliding ? 16 : 20)));
+    if (this.slideBlend < 1e-4) this.slideBlend = 0;
+
+    this.mantleBlend +=
+      ((isMantling ? 1 : 0) - this.mantleBlend) *
+      (1 - Math.exp(-dt * (isMantling ? 18 : 16)));
+    if (this.mantleBlend < 1e-4) this.mantleBlend = 0;
+
+    // Asymmetric CoD figure-8 locomotion bob (distinct walk / sprint / tactical sprint cadences).
     if (isGrounded && speedRatio > 0.05) {
-      this.bobPhase += dt * (isSprinting ? 13.8 : 8.6);
+      const cadence = wantTacSprint ? 14.8 : isSprinting ? 11.4 : 8.4;
+      this.bobPhase += dt * cadence;
     } else {
-      this.bobPhase += dt * 1.6;
+      this.bobPhase += dt * 1.5;
     }
-    const bobScale = (1 - adsBlend * 0.85) * (isGrounded ? Math.min(1, speedRatio + 0.08) : 0.14);
-    const bobAmp = isSprinting ? 0.017 : 0.008;
+    const bobScale = (1 - adsBlend * 0.88) * (isGrounded ? Math.min(1, speedRatio + 0.06) : 0.12);
+    const bobAmp = wantTacSprint ? 0.0155 : isSprinting ? 0.0115 : 0.0068;
     tx += Math.sin(this.bobPhase) * bobAmp * bobScale;
-    ty -= Math.abs(Math.cos(this.bobPhase)) * bobAmp * 1.25 * bobScale;
-    rz += Math.cos(this.bobPhase) * (isSprinting ? 0.042 : 0.018) * bobScale;
-    rx += Math.sin(this.bobPhase * 2) * (isSprinting ? 0.02 : 0.008) * bobScale;
+    ty -= Math.abs(Math.cos(this.bobPhase)) * bobAmp * (wantTacSprint ? 1.35 : 1.15) * bobScale;
+    rz += Math.cos(this.bobPhase) * (wantTacSprint ? 0.052 : isSprinting ? 0.028 : 0.014) * bobScale;
+    rx += Math.sin(this.bobPhase * 2) * (wantTacSprint ? 0.026 : isSprinting ? 0.014 : 0.007) * bobScale;
 
     // Strafe banking & airborne inertia lag.
     const smoothStrafeRate = 1 - Math.exp(-dt * 12);
     this.strafeSmooth += (THREE.MathUtils.clamp(strafeRatio, -1, 1) - this.strafeSmooth) * smoothStrafeRate;
-    const strafeScale = 1 - adsBlend * 0.75;
-    tx -= this.strafeSmooth * 0.012 * strafeScale;
-    rz -= this.strafeSmooth * 0.062 * strafeScale;
+    const strafeScale = 1 - adsBlend * 0.78;
+    tx -= this.strafeSmooth * 0.011 * strafeScale;
+    rz -= this.strafeSmooth * 0.055 * strafeScale;
 
-    const targetAirLag = isGrounded ? 0 : THREE.MathUtils.clamp(-velY * 0.0045, -0.028, 0.028);
+    const targetAirLag = isGrounded ? 0 : THREE.MathUtils.clamp(-velY * 0.0042, -0.026, 0.026);
     this.airLagY += (targetAirLag - this.airLagY) * (1 - Math.exp(-dt * 10));
-    ty += this.airLagY * (1 - adsBlend * 0.65);
+    ty += this.airLagY * (1 - adsBlend * 0.7);
 
-    if (isSliding && adsBlend < 0.5) {
-      ty -= 0.025;
-      rz += 0.36;
-      ry += 0.08;
+    // CoD Tactical Stance Slide: smooth diagonal cant that lets players fire or ADS mid-slide.
+    if (this.slideBlend > 0) {
+      const slideVis = this.slideBlend * (1 - adsBlend * 0.72);
+      tx -= 0.015 * slideVis;
+      ty -= 0.026 * slideVis;
+      tz -= 0.014 * slideVis;
+      rx -= 0.03 * slideVis;
+      ry += 0.065 * slideVis;
+      rz += 0.44 * slideVis;
     }
 
-    // Tactical-sprint carry (CoD style): the weapon is raised almost
-    // vertical, muzzle up, canted diagonally and swaying with each stride,
-    // but shifted right and away from the camera so the receiver and hands
-    // stay clear of the centre reticle. Entering the pose is fast; leaving
-    // it is slower, like CoD's longer tac-sprint-to-fire ready time.
-    const sprintTarget =
-      isSprinting && !isSliding && adsBlend < 0.2 && !inspectActive && reloadPhase === 'idle' && cycleProgress === 0
-        ? 1
-        : 0;
-    const sprintRate = sprintTarget > this.sprintBlend ? 10 : 5.5;
-    this.sprintBlend += (sprintTarget - this.sprintBlend) * (1 - Math.exp(-dt * sprintRate));
-    if (this.sprintBlend < 0.001) this.sprintBlend = 0;
-    if (this.sprintBlend > 0) {
-      const k = this.sprintBlend;
-      tx += 0.05 * k;
-      ty += 0.055 * k;
-      tz -= 0.035 * k;
-      rx += 0.55 * k;
-      ry += 0.35 * k;
-      rz -= 0.55 * k;
-      // Stride-coupled sway: the raised weapon rocks side to side in time
-      // with the locomotion bob, which sells the sprint speed.
-      const stride = Math.sin(this.bobPhase);
-      tx += stride * 0.008 * k;
-      rz += stride * 0.07 * k;
-      ry += Math.cos(this.bobPhase) * 0.04 * k;
+    // CoD Normal Sprint: clean low-ready diagonal carry in lower-right corner (keeps center wide open).
+    if (this.normalSprintBlend > 0) {
+      const sb = this.normalSprintBlend * (1 - adsBlend);
+      tx += (isPistol ? 0.012 : 0.004) * sb;
+      ty -= (isPistol ? 0.044 : 0.048) * sb;
+      tz -= 0.016 * sb;
+      rx -= (isPistol ? 0.16 : 0.14) * sb;
+      ry += (isPistol ? 0.34 : 0.44) * sb;
+      rz += (isPistol ? 0.14 : 0.2) * sb;
+    }
+
+    // CoD Tactical Sprint: iconic high-ready one-handed raised barrel tucked on the FAR RIGHT
+    // so the entire center sightline stays 100% open while pumping athletically.
+    if (this.tacSprintBlend > 0) {
+      const tb = this.tacSprintBlend * (1 - adsBlend);
+      tx += (isPistol ? 0.036 : isSniper ? 0.056 : 0.048) * tb;
+      ty -= (isPistol ? 0.014 : isHeavy ? 0.036 : 0.024) * tb;
+      tz -= (isPistol ? 0.022 : 0.018) * tb;
+      rx += (isPistol ? 0.98 : isSniper ? 0.84 : 0.94) * tb;
+      ry += (isPistol ? 0.11 : 0.15) * tb + Math.cos(this.bobPhase) * 0.03 * tb;
+      rz += (isPistol ? 0.17 : 0.23) * tb;
+    }
+
+    // CoD Ledge Mantle vault dip.
+    if (this.mantleBlend > 0) {
+      const mb = this.mantleBlend * (1 - adsBlend * 0.5);
+      tx += 0.035 * mb;
+      ty -= 0.095 * mb;
+      rx -= 0.42 * mb;
+      rz += 0.28 * mb;
     }
 
     // Framerate-independent exponentially smoothed look sway.
@@ -415,10 +474,10 @@ export class SpringAnimator {
     this.posSpring.target.set(tx, ty, tz);
     this.rotSpring.target.set(rx, ry, rz);
 
-    stepSpring3(this.posSpring, adsBlend > 0.3 ? 310 : 195, adsBlend > 0.3 ? 30 : 22, dt);
-    stepSpring3(this.rotSpring, 200, 22, dt);
-    stepSpring3(this.kickPosSpring, 255, 24, dt);
-    stepSpring3(this.kickRotSpring, 240, 20, dt);
+    stepSpring3(this.posSpring, adsBlend > 0.3 ? 340 : 225, adsBlend > 0.3 ? 32 : 24, dt);
+    stepSpring3(this.rotSpring, 235, 24, dt);
+    stepSpring3(this.kickPosSpring, 285, 26, dt);
+    stepSpring3(this.kickRotSpring, 265, 22, dt);
 
     weaponMount.position.set(
       this.posSpring.val.x + this.kickPosSpring.val.x,

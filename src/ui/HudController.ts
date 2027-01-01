@@ -570,9 +570,12 @@ export class HudController {
       this.els.respawnTime.textContent = `Reapareciendo en ${s.respawnTimer.toFixed(1)}s...`;
     }
 
-    // Crosshair hides cleanly in ADS / Sniper scope so player looks straight through reticle.
+    // Crosshair dynamically expands with hipfire spread / sprint / recoil bloom and hides cleanly in ADS.
     this.els.crosshair.classList.toggle('ads-dim', s.isAds || s.sniperScopeActive);
     this.els.crosshair.classList.toggle('target-locked', s.crosshairTargetLocked);
+    if (typeof s.crosshairSpreadPx === 'number' && Number.isFinite(s.crosshairSpreadPx)) {
+      this.els.crosshair.style.setProperty('--ch-gap', `${s.crosshairSpreadPx.toFixed(1)}px`);
+    }
     this.els.sniperScope.classList.toggle('visible', s.sniperScopeActive);
     this.els.sniperScope.classList.toggle('scope-olive', s.sniperScopeTint === 'olive');
     this.els.sniperScope.classList.toggle('scope-gray', s.sniperScopeTint !== 'olive');
@@ -740,7 +743,13 @@ export class HudController {
       this.els.evoBar.style.width = `${pct}%`;
     }
     this.els.streakLabel.textContent = `RACHA: ${s.streak}`;
-    this.els.streakState.textContent = s.isSliding ? 'SLIDE' : s.isSprinting ? 'SPRINT' : (s.mapName || 'NEON BLOCKS');
+    this.els.streakState.textContent = s.isSliding
+      ? 'SLIDE'
+      : s.isTacticalSprinting
+        ? 'TAC SPRINT'
+        : s.isSprinting
+          ? 'SPRINT'
+          : (s.mapName || 'NEON BLOCKS');
 
     // Active weapon
     this.els.weaponName.textContent = s.weaponName;

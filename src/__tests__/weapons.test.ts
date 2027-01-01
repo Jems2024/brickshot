@@ -637,10 +637,50 @@ describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
     palette.dispose();
     geom.dispose();
   });
+
+  it('enforces CoD sprint-to-fire delay, resets it on slide cancel, and expands crosshair spread dynamically', () => {
+    const sys = makeSystem();
+    sys.resetForNewMatch(['brick8Rail', 'snap9']);
+    sys.update(0.3, 0.3, IDLE_OPTS);
+
+    const idleSpread = sys.getCrosshairSpreadPx(0, true, false, false, false);
+    const sprintSpread = sys.getCrosshairSpreadPx(1, true, true, false, false);
+    const tacSpread = sys.getCrosshairSpreadPx(1, true, true, true, false);
+    const airSpread = sys.getCrosshairSpreadPx(0.8, false, false, false, false);
+    expect(sprintSpread).toBeGreaterThan(idleSpread);
+    expect(tacSpread).toBeGreaterThan(sprintSpread);
+    expect(airSpread).toBeGreaterThan(idleSpread);
+
+    // Tactical sprint arms sprint-to-fire timer; pressing fire drops sprint and waits out the brief raise.
+    sys.update(0.05, 0.35, { ...IDLE_OPTS, speedRatio: 1, isSprinting: true, isTacticalSprinting: true });
+    expect(sys.getSprintOutTimer()).toBeGreaterThan(0.12);
+
+    const earlyShot = sys.update(0.016, 0.366, { ...IDLE_OPTS, fireHeld: true });
+    expect(earlyShot).toBeNull();
+
+    // After sprint-to-fire completes, shot fires cleanly.
+    let fired = false;
+    for (let i = 0; i < 15; i++) {
+      const res = sys.update(0.02, 0.4 + i * 0.02, { ...IDLE_OPTS, fireHeld: true });
+      if (res?.fired) {
+        fired = true;
+        break;
+      }
+    }
+    expect(fired).toBe(true);
+
+    // Slide cancel resets sprint-to-fire immediately so player can fire on the very next frame.
+    sys.update(0.25, 1.0, { ...IDLE_OPTS, speedRatio: 1, isSprinting: true, isTacticalSprinting: true });
+    expect(sys.getSprintOutTimer()).toBeGreaterThan(0.1);
+    sys.addSlideCancelPop();
+    expect(sys.getSprintOutTimer()).toBe(0);
+    const instantShot = sys.update(0.016, 1.02, { ...IDLE_OPTS, fireHeld: true });
+    expect(instantShot?.fired).toBe(true);
+  });
 });
 
 describe('sprint viewmodel visibility', () => {
-  it('raises every weapon while sprinting but keeps it right and away from the centre reticle', () => {
+  it('keeps normal sprint low-ready and tactical sprint raised right & clear of the centre reticle', () => {
     const geom = new BrickGeometryFactory();
     const palette = new PlasticPalette();
     const builder = new BrickBuilder(geom, palette);
@@ -652,10 +692,10 @@ describe('sprint viewmodel visibility', () => {
       const mount = new THREE.Group();
       anim.bindBlueprint(bp, model.parts);
 
-      // Let the sprint blend and springs settle, sampling the bob cycle.
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxZ = -Infinity;
+      // 1. Tactical sprint: shifted right away from reticle, barrel angled cleanly up, never closer to camera.
+      let tacMinX = Infinity;
+      let tacMaxZ = -Infinity;
+      let tacMinRx = Infinity;
       for (let frame = 0; frame < 180; frame++) {
         anim.update(mount, {
           time: frame / 60,
@@ -667,6 +707,7 @@ describe('sprint viewmodel visibility', () => {
           velY: 0,
           isGrounded: true,
           isSprinting: true,
+          isTacticalSprinting: true,
           isSliding: false,
           isAds: false,
           adsBlend: 0,
@@ -684,17 +725,55 @@ describe('sprint viewmodel visibility', () => {
           evoPopScale: 1,
         });
         if (frame >= 120) {
-          minX = Math.min(minX, mount.position.x);
-          minY = Math.min(minY, mount.position.y);
-          maxZ = Math.max(maxZ, mount.position.z);
+          tacMinX = Math.min(tacMinX, mount.position.x);
+          tacMaxZ = Math.max(tacMaxZ, mount.position.z);
+          tacMinRx = Math.min(tacMinRx, mount.rotation.x);
         }
       }
 
-      // Raised above the hip pose (sprint carry), shifted right away from
-      // the reticle, and never closer to the camera while sprinting.
-      expect(minX, id).toBeGreaterThanOrEqual(bp.hipPos.x + 0.02);
-      expect(minY, id).toBeGreaterThanOrEqual(bp.hipPos.y + 0.01);
-      expect(maxZ, id).toBeLessThanOrEqual(bp.hipPos.z);
+      expect(tacMinX, id).toBeGreaterThanOrEqual(bp.hipPos.x + 0.015);
+      expect(tacMaxZ, id).toBeLessThanOrEqual(bp.hipPos.z);
+      expect(tacMinRx, id).toBeGreaterThan(0.65);
+
+      // 2. Normal sprint: lowers smoothly below hip height and never creeps closer to camera.
+      let sprMaxY = -Infinity;
+      let sprMaxZ = -Infinity;
+      for (let frame = 0; frame < 180; frame++) {
+        anim.update(mount, {
+          time: frame / 60,
+          dt: 1 / 60,
+          blueprint: bp,
+          parts: model.parts,
+          speedRatio: 1,
+          strafeRatio: 0,
+          velY: 0,
+          isGrounded: true,
+          isSprinting: true,
+          isTacticalSprinting: false,
+          isSliding: false,
+          isAds: false,
+          adsBlend: 0,
+          yawDelta: 0,
+          pitchDelta: 0,
+          reloadPhase: 'idle',
+          reloadProgress: 0,
+          reloadMode: 'mag',
+          isDryReload: true,
+          cycleAction: 'none',
+          cycleProgress: 0,
+          inspectActive: false,
+          inspectProgress: 0,
+          switchDip: 0,
+          evoPopScale: 1,
+        });
+        if (frame >= 120) {
+          sprMaxY = Math.max(sprMaxY, mount.position.y);
+          sprMaxZ = Math.max(sprMaxZ, mount.position.z);
+        }
+      }
+
+      expect(sprMaxY, id).toBeLessThan(bp.hipPos.y);
+      expect(sprMaxZ, id).toBeLessThanOrEqual(bp.hipPos.z);
     }
 
     palette.dispose();

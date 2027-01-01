@@ -226,9 +226,11 @@ export interface HudState {
   streak: number;
   isAds: boolean;
   crosshairTargetLocked: boolean;
+  crosshairSpreadPx?: number;
   sniperScopeActive: boolean;
   sniperScopeTint: 'olive' | 'gray';
   isSprinting: boolean;
+  isTacticalSprinting?: boolean;
   isSliding: boolean;
   reload: ReloadHudState;
   hitmarkerTimer: number;

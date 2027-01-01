@@ -34,6 +34,8 @@ export interface WeaponBaseStats {
   cycleAction: CycleAction;
   cycleSec: number;
   adsTimeSec: number;
+  sprintToFireSec: number;
+  tacSprintToFireSec: number;
   adsWorldFov: number;
   adsVmFov: number;
   sniperScope?: 'olive' | 'gray';
@@ -143,6 +145,8 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     cycleAction: 'none',
     cycleSec: 0,
     adsTimeSec: 0.12,
+    sprintToFireSec: 0.08,
+    tacSprintToFireSec: 0.125,
     adsWorldFov: 60,
     adsVmFov: 50,
     recoilKickZ: 0.032,
@@ -173,6 +177,8 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     cycleAction: 'none',
     cycleSec: 0,
     adsTimeSec: 0.14,
+    sprintToFireSec: 0.095,
+    tacSprintToFireSec: 0.145,
     adsWorldFov: 58,
     adsVmFov: 49,
     recoilKickZ: 0.068,
@@ -205,6 +211,8 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     cycleAction: 'none',
     cycleSec: 0,
     adsTimeSec: 0.13,
+    sprintToFireSec: 0.09,
+    tacSprintToFireSec: 0.145,
     adsWorldFov: 58,
     adsVmFov: 50,
     recoilKickZ: 0.028,
@@ -235,6 +243,8 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     cycleAction: 'none',
     cycleSec: 0,
     adsTimeSec: 0.13,
+    sprintToFireSec: 0.085,
+    tacSprintToFireSec: 0.14,
     adsWorldFov: 58,
     adsVmFov: 50,
     recoilKickZ: 0.024,
@@ -267,6 +277,8 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     cycleAction: 'none',
     cycleSec: 0,
     adsTimeSec: 0.16,
+    sprintToFireSec: 0.115,
+    tacSprintToFireSec: 0.175,
     adsWorldFov: 54,
     adsVmFov: 48,
     recoilKickZ: 0.038,
@@ -297,6 +309,8 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     cycleAction: 'none',
     cycleSec: 0,
     adsTimeSec: 0.17,
+    sprintToFireSec: 0.125,
+    tacSprintToFireSec: 0.185,
     adsWorldFov: 54,
     adsVmFov: 48,
     recoilKickZ: 0.046,
@@ -330,6 +344,8 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     cycleAction: 'pump',
     cycleSec: 0.56,
     adsTimeSec: 0.16,
+    sprintToFireSec: 0.105,
+    tacSprintToFireSec: 0.16,
     adsWorldFov: 58,
     adsVmFov: 50,
     recoilKickZ: 0.078,
@@ -360,6 +376,8 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     cycleAction: 'none',
     cycleSec: 0,
     adsTimeSec: 0.18,
+    sprintToFireSec: 0.115,
+    tacSprintToFireSec: 0.175,
     adsWorldFov: 58,
     adsVmFov: 50,
     recoilKickZ: 0.055,
@@ -392,6 +410,8 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     cycleAction: 'bolt',
     cycleSec: 0.92,
     adsTimeSec: 0.21,
+    sprintToFireSec: 0.15,
+    tacSprintToFireSec: 0.215,
     adsWorldFov: 26,
     adsVmFov: 38,
     sniperScope: 'olive',
@@ -423,6 +443,8 @@ export const WEAPON_STATS: Record<WeaponId, WeaponBaseStats> = {
     cycleAction: 'none',
     cycleSec: 0,
     adsTimeSec: 0.24,
+    sprintToFireSec: 0.165,
+    tacSprintToFireSec: 0.235,
     adsWorldFov: 24,
     adsVmFov: 36,
     sniperScope: 'gray',
@@ -446,6 +468,8 @@ export interface EffectiveWeaponStats {
   shellReloadSec: number;
   cycleSec: number;
   adsTimeSec: number;
+  sprintToFireSec: number;
+  tacSprintToFireSec: number;
   spreadMult: number;
   pellets: number;
   auto: boolean;
@@ -508,6 +532,7 @@ export function getEffectiveStats(
   const shellReloadMult = evo === 4 ? 0.46 : evo === 3 ? 0.66 : evo === 2 ? 0.82 : 1.0;
   const cycleMult = evo === 4 ? 0.48 : evo === 3 ? 0.7 : evo === 2 ? 0.84 : 1.0;
   const adsMult = evo === 4 ? 0.6 : evo === 3 ? 0.76 : evo === 2 ? 0.86 : 1.0;
+  const sprintToFireMult = evo === 4 ? 0.58 : evo === 3 ? 0.72 : evo === 2 ? 0.85 : 1.0;
   const spreadMult = evo === 4 ? 0.4 : evo === 3 ? 0.62 : evo === 2 ? 0.8 : 1.0;
   const pelletBonus = base.pellets > 1 ? (evo === 4 ? 8 : evo === 3 ? 4 : evo === 2 ? 1 : 0) : 0;
   const rpm = base.rpm * rpmMult;
@@ -521,6 +546,8 @@ export function getEffectiveStats(
     shellReloadSec: (base.shellReloadSec ?? 0.42) * shellReloadMult,
     cycleSec: base.cycleSec * cycleMult,
     adsTimeSec: base.adsTimeSec * adsMult,
+    sprintToFireSec: base.sprintToFireSec * sprintToFireMult,
+    tacSprintToFireSec: base.tacSprintToFireSec * sprintToFireMult,
     spreadMult,
     pellets: base.pellets + pelletBonus,
     auto: base.auto || (evo >= 3 && id === 'eagle50') || (evo === 4 && id === 'block50Cal'),

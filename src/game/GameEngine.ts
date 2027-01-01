@@ -88,9 +88,13 @@ type GamePhase = 'menu' | 'playing' | 'paused' | 'ended';
 
 const FIXED_DT = 1 / 60;
 const BASE_FOV = 78;
-const SPRINT_FOV = 85;
-const SLIDE_FOV = 88;
-const VM_HIP_FOV = 58;
+const SPRINT_FOV = 83;
+const TAC_SPRINT_FOV = 87.5;
+const SLIDE_FOV = 89;
+const VM_HIP_FOV = 66;
+const VM_SPRINT_FOV_BOOST = 4.5;
+const VM_TAC_SPRINT_FOV_BOOST = 7.5;
+const VM_SLIDE_FOV_BOOST = 8.5;
 
 interface WorldDamagePopup {
   id: number;
@@ -1863,12 +1867,19 @@ export class GameEngine {
       const targetRoll = p.state.sliding ? 0.052 : 0;
       this.slideCameraRoll += (targetRoll - this.slideCameraRoll) * (1 - Math.exp(-rawDt * 14));
 
-      // Render-rate smooth ADS/sprint/slide FOV + uniform FOV-proportional aim sensitivity.
+      // Render-rate smooth ADS/sprint/tac-sprint/slide FOV + uniform FOV-proportional aim sensitivity.
       const adsBlendNow = this.weapons.getAdsBlend();
       const wStatsNow = WEAPON_STATS[this.weapons.getActiveId()];
       const sprintFovNow = this.baseFov + (SPRINT_FOV - BASE_FOV);
+      const tacSprintFovNow = this.baseFov + (TAC_SPRINT_FOV - BASE_FOV);
       const slideFovNow = this.baseFov + (SLIDE_FOV - BASE_FOV);
-      const hipFovNow = p.state.sliding ? slideFovNow : p.state.sprinting ? sprintFovNow : this.baseFov;
+      const hipFovNow = p.state.sliding
+        ? slideFovNow
+        : p.state.tacticalSprinting
+          ? tacSprintFovNow
+          : p.state.sprinting
+            ? sprintFovNow
+            : this.baseFov;
       const targetWorldFov = THREE.MathUtils.lerp(
         hipFovNow + this.slideCancelFovBoost,
         wStatsNow.adsWorldFov,
@@ -1879,7 +1890,16 @@ export class GameEngine {
         this.camera.fov += (targetWorldFov - this.camera.fov) * fovLerp;
         this.camera.updateProjectionMatrix();
       }
-      const targetVmFovNow = THREE.MathUtils.lerp(VM_HIP_FOV, wStatsNow.adsVmFov, adsBlendNow);
+      const vmHipDynamic =
+        VM_HIP_FOV +
+        (p.state.sliding
+          ? VM_SLIDE_FOV_BOOST
+          : p.state.tacticalSprinting
+            ? VM_TAC_SPRINT_FOV_BOOST
+            : p.state.sprinting
+              ? VM_SPRINT_FOV_BOOST
+              : 0);
+      const targetVmFovNow = THREE.MathUtils.lerp(vmHipDynamic, wStatsNow.adsVmFov, adsBlendNow);
       if (Math.abs(this.vmCamera.fov - targetVmFovNow) > 0.03) {
         this.vmCamera.fov += (targetVmFovNow - this.vmCamera.fov) * fovLerp;
         this.vmCamera.updateProjectionMatrix();
@@ -1889,7 +1909,21 @@ export class GameEngine {
       this.input.setAdsSensitivityScale(THREE.MathUtils.clamp(curTan / baseTan, 0.3, 1.0));
 
       this.shake.update(rawDt, adsBlendNow);
-      this.camera.position.set(rx, ry + rEye, rz);
+      const bobPhaseNow = this.weapons.getSprintBobPhase();
+      const groundedRunFactor =
+        p.state.grounded && !p.state.sliding
+          ? Math.min(1, Math.hypot(p.state.vel.x, p.state.vel.z) / 9.4) * (1 - adsBlendNow)
+          : 0;
+      const sprintBobRoll =
+        groundedRunFactor *
+        (p.state.tacticalSprinting ? 0.011 : p.state.sprinting ? 0.0055 : 0.0018) *
+        Math.cos(bobPhaseNow);
+      const sprintBobY =
+        groundedRunFactor *
+        (p.state.tacticalSprinting ? 0.022 : p.state.sprinting ? 0.012 : 0.004) *
+        Math.abs(Math.sin(bobPhaseNow));
+
+      this.camera.position.set(rx, ry + rEye - sprintBobY, rz);
       this.camera.rotation.order = 'YXZ';
       this.camera.rotation.y = p.state.yaw + this.shake.yaw + this.shake.flinchYaw;
       this.camera.rotation.x = THREE.MathUtils.clamp(
@@ -1906,6 +1940,7 @@ export class GameEngine {
         : 0;
       this.camera.rotation.z =
         this.slideCameraRoll +
+        sprintBobRoll +
         this.recoil.cameraRoll +
         this.shake.roll +
         this.shake.flinchRoll +
@@ -2039,6 +2074,7 @@ export class GameEngine {
         crouch: frame.crouch,
         moveSpeedMult: WEAPON_STATS[activeWId].moveSpeedMult,
         adsHeld: frame.ads,
+        fireHeld: frame.fire || this.autoFireLocked,
       };
 
       stepCharacterPhysics(p.state, moveInput, this.world, dt);
@@ -2152,7 +2188,9 @@ export class GameEngine {
       velY: p.state.vel.y,
       isGrounded: p.state.grounded,
       isSprinting: p.state.sprinting,
+      isTacticalSprinting: p.state.tacticalSprinting,
       isSliding: p.state.sliding,
+      isMantling: p.state.mantling,
       yawDelta: frame.yawDelta,
       pitchDelta: frame.pitchDelta,
       alive: p.alive,
@@ -2510,9 +2548,17 @@ export class GameEngine {
       streak: p.streak,
       isAds: this.weapons.getAdsBlend() > 0.55,
       crosshairTargetLocked: this.autoFireLocked,
+      crosshairSpreadPx: this.weapons.getCrosshairSpreadPx(
+        Math.min(1, Math.hypot(p.state.vel.x, p.state.vel.z) / 9.4),
+        p.state.grounded,
+        p.state.sprinting,
+        p.state.tacticalSprinting,
+        p.state.sliding,
+      ),
       sniperScopeActive: this.weapons.isSniperScopeActive(),
       sniperScopeTint: this.weapons.getSniperScopeTint(),
       isSprinting: p.state.sprinting,
+      isTacticalSprinting: p.state.tacticalSprinting,
       isSliding: p.state.sliding,
       reload: this.weapons.getReloadHudState(),
       hitmarkerTimer: this.hitmarkerTimer,

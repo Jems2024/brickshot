@@ -88,6 +88,8 @@ export class WeaponSystem {
   private evoPopScale = 1.0;
 
   private fireCooldown = 0;
+  private sprintOutTimer = 0;
+  private shotBloomDeg = 0;
   private cycleTimer = 0;
   private cycleDuration = 0;
   private switchDip = 0;
@@ -192,6 +194,43 @@ export class WeaponSystem {
     return this.adsBlend;
   }
 
+  getSprintBobPhase(): number {
+    return this.animator.getBobPhase();
+  }
+
+  getTacSprintBlend(): number {
+    return this.animator.getTacSprintBlend();
+  }
+
+  getSprintOutTimer(): number {
+    return this.sprintOutTimer;
+  }
+
+  /**
+   * Computes dynamic CoD hipfire crosshair spread in pixels based on weapon base
+   * spread, locomotion speed, sprint/tac-sprint, airborne state, shot bloom, and ADS.
+   */
+  getCrosshairSpreadPx(
+    speedRatio: number,
+    isGrounded: boolean,
+    isSprinting: boolean,
+    isTacticalSprinting: boolean,
+    isSliding: boolean,
+  ): number {
+    const base = WEAPON_STATS[this.activeId];
+    const eff = getEffectiveStats(this.activeId, this.evolution);
+    let deg = base.hipSpreadDeg * eff.spreadMult;
+    deg += Math.min(1, speedRatio) * 1.15;
+    if (isSliding) deg += 0.9;
+    else if (isTacticalSprinting) deg += 2.35;
+    else if (isSprinting) deg += 1.45;
+    if (!isGrounded) deg += 2.1;
+    deg += this.shotBloomDeg;
+    // Smoothly tighten ticks inward as the player enters ADS.
+    const tightened = THREE.MathUtils.lerp(deg, base.adsSpreadDeg * eff.spreadMult, this.adsBlend);
+    return THREE.MathUtils.clamp(6 + tightened * 3.8, 5, 42);
+  }
+
   isSniperScopeActive(): boolean {
     return Boolean(
       WEAPON_STATS[this.activeId].sniperScope &&
@@ -237,6 +276,8 @@ export class WeaponSystem {
     this.cubes = 0;
     this.evolution = 1;
     this.fireCooldown = 0;
+    this.sprintOutTimer = 0;
+    this.shotBloomDeg = 0;
     this.cycleTimer = 0;
     this.cycleDuration = 0;
     this.cycleShellEjected = false;
@@ -292,6 +333,8 @@ export class WeaponSystem {
 
     this.switchDip = 1.0;
     this.fireCooldown = Math.max(this.fireCooldown, 0.16);
+    this.sprintOutTimer = 0;
+    this.shotBloomDeg = 0;
     this.cycleTimer = 0;
     this.cycleDuration = 0;
     this.cycleShellEjected = false;
@@ -373,6 +416,8 @@ export class WeaponSystem {
   }
 
   addSlideCancelPop(): void {
+    // Classic CoD slide-cancel resets sprint-to-fire delay immediately!
+    this.sprintOutTimer = 0;
     this.animator.addSlideCancelPop();
   }
 
@@ -440,7 +485,9 @@ export class WeaponSystem {
       velY?: number;
       isGrounded: boolean;
       isSprinting: boolean;
+      isTacticalSprinting?: boolean;
       isSliding: boolean;
+      isMantling?: boolean;
       yawDelta: number;
       pitchDelta: number;
       alive: boolean;
@@ -451,6 +498,8 @@ export class WeaponSystem {
     }
 
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    this.shotBloomDeg *= Math.exp(-dt * 11.5);
+    if (this.shotBloomDeg < 0.01) this.shotBloomDeg = 0;
     this.cycleTimer = Math.max(0, this.cycleTimer - dt);
     if (this.cycleDuration > 0 && this.cycleTimer > 0 && !this.cycleShellEjected) {
       const cycleProg = 1 - this.cycleTimer / Math.max(0.01, this.cycleDuration);
@@ -466,6 +515,25 @@ export class WeaponSystem {
     const base = WEAPON_STATS[this.activeId];
     const st = this.states.get(this.activeId)!;
     const eff = getEffectiveStats(this.activeId, this.evolution);
+
+    const isTacSprint = Boolean(opts.isTacticalSprinting);
+    const visualSprintActive =
+      (opts.isSprinting || isTacSprint) &&
+      !opts.isSliding &&
+      !opts.isMantling &&
+      !opts.adsHeld &&
+      !opts.fireHeld &&
+      !opts.autoFireTarget &&
+      this.reload.phase === 'idle';
+
+    // CoD Sprint-to-Fire: sprinting arms a short raise delay; ADS or stopping sprint recovers fast.
+    if (visualSprintActive) {
+      const targetDelay = isTacSprint ? eff.tacSprintToFireSec : eff.sprintToFireSec;
+      this.sprintOutTimer = Math.max(this.sprintOutTimer, targetDelay);
+    } else if (this.sprintOutTimer > 0) {
+      const recoverRate = opts.adsHeld ? 1.45 : 1.0;
+      this.sprintOutTimer = Math.max(0, this.sprintOutTimer - dt * recoverRate);
+    }
 
     if (opts.alive && opts.reloadPressed) {
       this.triggerReload();
@@ -566,6 +634,7 @@ export class WeaponSystem {
       opts.alive &&
       this.reload.phase === 'idle' &&
       this.fireCooldown <= 0 &&
+      this.sprintOutTimer <= 0 &&
       this.cycleTimer <= 0 &&
       this.switchDip < 0.35
     ) {
@@ -574,6 +643,7 @@ export class WeaponSystem {
         if (st.ammo > 0) {
           st.ammo--;
           this.fireCooldown = eff.fireIntervalSec;
+          this.shotBloomDeg = Math.min(4.8, this.shotBloomDeg + (this.adsBlend > 0.5 ? 0.3 : 0.85));
           const recoilScale = (this.adsBlend > 0.5 ? 0.58 : 1.0) * eff.recoilMult;
           this.animator.addRecoil(
             base.recoilKickZ * recoilScale,
@@ -630,8 +700,10 @@ export class WeaponSystem {
       strafeRatio: opts.strafeRatio ?? 0,
       velY: opts.velY ?? 0,
       isGrounded: opts.isGrounded,
-      isSprinting: opts.isSprinting,
+      isSprinting: visualSprintActive && !isTacSprint,
+      isTacticalSprinting: visualSprintActive && isTacSprint,
       isSliding: opts.isSliding,
+      isMantling: Boolean(opts.isMantling),
       isAds: wantAds,
       adsBlend: this.adsBlend,
       yawDelta: opts.yawDelta,
@@ -668,7 +740,9 @@ export class WeaponSystem {
       this.inspectActive,
       dt,
       this.isDryReload,
-      opts.isSprinting,
+      visualSprintActive,
+      visualSprintActive && isTacSprint,
+      this.animator.getBobPhase(),
     );
 
     return result;

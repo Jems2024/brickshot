@@ -160,4 +160,90 @@ describe('First person grip and framing', () => {
       expect(hands.spareMagMesh.visible).toBe(false);
     }
   });
+
+  it.each(ALL_WEAPON_IDS)('keeps hipfire clear of the crosshair and frames CoD tactical sprint cleanly for %s', (id) => {
+    const hands = new FirstPersonHands(palette);
+    const anim = new SpringAnimator();
+    const bp = WEAPON_BLUEPRINTS[id];
+    const st = WEAPON_STATS[id];
+    const model = builder.buildModel(bp.specs, bp.scale);
+    const mount = new THREE.Group();
+    mount.add(model.root, hands.root);
+    hands.attachToWeapon(bp, model.parts);
+
+    const hipCam = new THREE.PerspectiveCamera(66, 16 / 9, 0.01, 10);
+    const tacCam = new THREE.PerspectiveCamera(73.5, 16 / 9, 0.01, 10);
+
+    const stepState = (isSprinting: boolean, isTacticalSprinting: boolean, ticks = 45) => {
+      for (let i = 0; i < ticks; i++) {
+        anim.update(mount, {
+          dt: 1 / 60,
+          time: i / 60,
+          blueprint: bp,
+          parts: model.parts,
+          speedRatio: isSprinting || isTacticalSprinting ? 1 : 0,
+          strafeRatio: 0,
+          velY: 0,
+          isGrounded: true,
+          isSprinting,
+          isTacticalSprinting,
+          isSliding: false,
+          isMantling: false,
+          isAds: false,
+          adsBlend: 0,
+          yawDelta: 0,
+          pitchDelta: 0,
+          reloadPhase: 'idle',
+          reloadProgress: 0,
+          reloadMode: st.reloadMode,
+          isDryReload: false,
+          cycleAction: st.cycleAction,
+          cycleProgress: 0,
+          inspectActive: false,
+          inspectProgress: 0,
+          switchDip: 0,
+          evoPopScale: 1,
+        });
+        hands.update(
+          bp,
+          model.parts,
+          'idle',
+          0,
+          st.reloadMode,
+          st.cycleAction,
+          0,
+          0,
+          false,
+          1 / 60,
+          false,
+          isSprinting || isTacticalSprinting,
+          isTacticalSprinting,
+          anim.getBobPhase(),
+        );
+      }
+      mount.updateMatrixWorld(true);
+    };
+
+    // 1. Hipfire: weapon receiver stays cleanly in lower-right quadrant (never covering center crosshair).
+    stepState(false, false, 60);
+    const hipOriginNdc = mount.position.clone().project(hipCam);
+    expect(hipOriginNdc.x).toBeGreaterThan(0.18);
+    expect(hipOriginNdc.y).toBeLessThan(-0.35);
+    expect(Math.abs(bp.hipRot.y)).toBeLessThan(0.09);
+
+    // 2. Normal sprint: weapon drops cleanly low-ready below center horizon.
+    stepState(true, false, 45);
+    const sprintOriginNdc = mount.position.clone().project(hipCam);
+    expect(sprintOriginNdc.y).toBeLessThan(-0.45);
+    expect(mount.rotation.x).toBeLessThan(0);
+
+    // 3. Tactical sprint: weapon shifts outward right, pitches barrel high-ready (+rx),
+    //    and left support hand detaches off to lower-left periphery instead of crossing center.
+    const restLeftX = hands.getLeftHandPosition().x;
+    stepState(true, true, 50);
+    const tacOriginNdc = mount.position.clone().project(tacCam);
+    expect(tacOriginNdc.x).toBeGreaterThan(0.24);
+    expect(mount.rotation.x).toBeGreaterThan(0.65);
+    expect(hands.getLeftHandPosition().x).toBeLessThan(restLeftX - 0.1);
+  });
 });

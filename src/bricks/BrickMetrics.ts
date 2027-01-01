@@ -5,8 +5,8 @@
  */
 export const U = 1.0;
 
-/** Optical size in the dedicated 58-degree view camera. World models use bp.worldScale. */
-export const WEAPON_BRICK_SCALE = 0.0295;
+/** Optical size in the dedicated 66-degree CoD view camera. World models use bp.worldScale. */
+export const WEAPON_BRICK_SCALE = 0.026;
 
 /** Subtle seam between adjacent stacked bricks so every piece catches specular highlights. */
 export const BRICK_GAP = 0.032;
