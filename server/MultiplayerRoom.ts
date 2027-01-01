@@ -618,6 +618,106 @@ export class MultiplayerRoom {
     });
   }
 
+  handleMelee(
+    ws: WebSocket,
+    payload: {
+      fireSeq: number;
+      weaponId: WeaponId;
+      yaw: number;
+      pitch: number;
+      shotServerTime: number;
+    },
+  ): void {
+    const shooter = this.getCombatantBySocket(ws);
+    if (!shooter || !shooter.alive || this.matchEnded) return;
+    if (!shooter.loadout.includes(payload.weaponId)) return;
+    if (shooter.fireCooldown > 0.01) return;
+
+    const now = Date.now();
+    const wId = payload.weaponId;
+    shooter.weaponId = wId;
+    shooter.reloadTimer = 0;
+    shooter.reloadWeaponId = null;
+    shooter.fireCooldown = 0.48;
+    shooter.state.yaw = Number.isFinite(payload.yaw) ? payload.yaw : shooter.state.yaw;
+    shooter.state.pitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, Number.isFinite(payload.pitch) ? payload.pitch : 0));
+
+    const shotTime = this.lagComp.resolveShotTime(payload.shotServerTime, now);
+    const origin: Vec3 = {
+      x: shooter.state.pos.x,
+      y: shooter.state.pos.y + shooter.state.eyeHeight,
+      z: shooter.state.pos.z,
+    };
+    const fwd = dirFromYawPitch(shooter.state.yaw, shooter.state.pitch);
+    const range = 2.55;
+    const damage =
+      shooter.evolution === 4 ? 95 : shooter.evolution === 3 ? 82 : shooter.evolution === 2 ? 72 : 65;
+
+    let bestTarget: ServerCombatant | null = null;
+    let bestDist = range;
+    let end: Vec3 = { x: origin.x + fwd.x * 1.4, y: origin.y + fwd.y * 1.4, z: origin.z + fwd.z * 1.4 };
+
+    for (const other of this.combatants.values()) {
+      if (other.id === shooter.id) continue;
+      if (this.mode === 'tdm' && other.team === shooter.team) continue;
+      const pose = this.lagComp.getRewoundPose(other.id, shotTime);
+      if (!pose || !pose.alive || pose.spawnInvuln > 0) continue;
+
+      const cx = pose.pos.x;
+      const cy = pose.pos.y + pose.height * 0.56;
+      const cz = pose.pos.z;
+      const dx = cx - origin.x;
+      const dy = cy - origin.y;
+      const dz = cz - origin.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > bestDist || dist < 1e-4) continue;
+      const dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / dist;
+      const inCone = dot >= 0.72 || (dist <= 1.15 && dot > 0.35);
+      if (!inCone) continue;
+      if (!this.world.hasLineOfSight(origin, { x: cx, y: cy, z: cz })) continue;
+
+      bestDist = dist;
+      bestTarget = other;
+      end = { x: cx, y: cy, z: cz };
+    }
+
+    if (bestTarget) {
+      const res = this.applyDamage(shooter, bestTarget, damage, false, wId);
+      this.broadcast({
+        type: 's:hit',
+        shooterId: shooter.id,
+        victimId: bestTarget.id,
+        weaponId: wId,
+        origin,
+        ends: [end],
+        damage,
+        headshot: false,
+        cracked: res.cracked,
+        killed: res.killed,
+      });
+      return;
+    }
+
+    const wallHit = this.world.raycast(origin, fwd, range);
+    if (wallHit) {
+      if (wallHit.kind === 'destructible' && wallHit.brickId !== undefined) {
+        this.world.damageBrick(wallHit.brickId, 100);
+      }
+      this.broadcast({
+        type: 's:hit',
+        shooterId: shooter.id,
+        victimId: null,
+        weaponId: wId,
+        origin,
+        ends: [wallHit.point],
+        damage: 0,
+        headshot: false,
+        cracked: false,
+        killed: false,
+      });
+    }
+  }
+
   private applyDamage(
     attacker: ServerCombatant,
     victim: ServerCombatant,

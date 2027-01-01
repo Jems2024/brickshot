@@ -126,6 +126,7 @@ export interface PlayerInputFrame {
   ads: boolean;
   reload: boolean;
   inspect: boolean;
+  melee: boolean;
   weaponSwitch: WeaponId | null;
   yawDelta: number;
   pitchDelta: number;

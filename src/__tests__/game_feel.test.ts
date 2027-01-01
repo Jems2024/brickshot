@@ -175,6 +175,10 @@ describe('Paso 5 Game Feel (CameraShake, Smooth ADS, Sensitivity Scaling & Audio
       bus.emit('hit', { headshot: true, kill: false, distance: 18 });
       bus.emit('hit', { headshot: true, kill: true, distance: 25 });
       bus.emit('slideCancel', { speed: 11.4 });
+      bus.emit('meleeSwing', { weaponId: 'brick8Rail' });
+      bus.emit('meleeHit', { target: 'enemy', kill: false });
+      bus.emit('meleeHit', { target: 'brick', kill: false });
+      bus.emit('meleeHit', { target: 'wall', kill: false });
       bus.emit('playerDamage', { amount: 28, fromPos: { x: 4, y: 0, z: -6 } });
       bus.emit('shot', { weaponId: 'ak47', isPlayer: true, evolution: 1 });
       bus.emit('shot', { weaponId: 'boltAwp', isPlayer: false, position: { x: 18, y: 1, z: -24 } });

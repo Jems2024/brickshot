@@ -200,6 +200,18 @@ describe('Phase 2 Authoritative WebSocket Server (E2E)', () => {
     const hitsFromAlpha = a.packets.filter((p) => p.type === 's:hit' && p.shooterId === welcomeA.playerId);
     expect(hitsFromAlpha.length).toBe(1);
 
+    // c:melee is accepted cleanly by the authoritative server (cancels reload without errors).
+    a.ws.send(JSON.stringify({
+      type: 'c:melee',
+      fireSeq: 4,
+      weaponId: 'snap9',
+      yaw: 0,
+      pitch: 0,
+      shotServerTime: Date.now(),
+    }));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(a.packets.filter((p) => p.type === 's:error').length).toBe(0);
+
     a.ws.close();
     b.ws.close();
   });

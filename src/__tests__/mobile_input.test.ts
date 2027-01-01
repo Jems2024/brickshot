@@ -30,6 +30,7 @@ describe('Mobile Touch Input Controls & Auto-Fire', () => {
     input.setTouchFire(true);
     expect(input.toggleTouchAds()).toBe(true);
     input.triggerReload();
+    input.triggerMelee();
     input.triggerWeaponSwitch('snap9');
 
     const frame = input.sampleFrame();
@@ -39,16 +40,21 @@ describe('Mobile Touch Input Controls & Auto-Fire', () => {
     expect(frame.fire).toBe(true);
     expect(frame.ads).toBe(true);
     expect(frame.reload).toBe(true);
+    expect(frame.melee).toBe(true);
     expect(frame.weaponSwitch).toBe('snap9');
     expect(frame.yawDelta).toBeLessThan(0);
     expect(frame.pitchDelta).toBeGreaterThan(0);
 
+    // One-shot melee flag clears on next sampleFrame and on resetState.
+    expect(input.sampleFrame().melee).toBe(false);
+    input.triggerMelee();
     input.resetState();
     const after = input.sampleFrame();
     expect(after.forward).toBe(0);
     expect(after.fire).toBe(false);
     expect(after.ads).toBe(false);
     expect(after.sprint).toBe(false);
+    expect(after.melee).toBe(false);
   });
 
   it('toggles touch auto-fire cleanly and clears it when disabled or reset', () => {

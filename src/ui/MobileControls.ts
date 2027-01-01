@@ -56,6 +56,7 @@ export class MobileControls {
   private btnJump!: HTMLButtonElement;
   private btnSlide!: HTMLButtonElement;
   private btnReload!: HTMLButtonElement;
+  private btnMelee!: HTMLButtonElement;
   private btnAuto!: HTMLButtonElement;
 
   private joyPointerId: number | null = null;
@@ -112,6 +113,7 @@ export class MobileControls {
       <button type="button" class="mc-btn mc-auto" id="mc-auto" aria-label="Auto disparo">AUTO: SÍ</button>
       <div class="mc-actions">
         <button type="button" class="mc-btn mc-reload" id="mc-reload" aria-label="Recargar">R</button>
+        <button type="button" class="mc-btn mc-melee" id="mc-melee" aria-label="Golpe cuerpo a cuerpo">MEL</button>
         <button type="button" class="mc-btn mc-ads" id="mc-ads" aria-label="Apuntar">MIRA</button>
         <button type="button" class="mc-btn mc-jump" id="mc-jump" aria-label="Saltar">▲</button>
         <button type="button" class="mc-btn mc-slide" id="mc-slide" aria-label="Deslizar">SLD</button>
@@ -128,6 +130,7 @@ export class MobileControls {
     this.btnJump = this.root.querySelector('#mc-jump')!;
     this.btnSlide = this.root.querySelector('#mc-slide')!;
     this.btnReload = this.root.querySelector('#mc-reload')!;
+    this.btnMelee = this.root.querySelector('#mc-melee')!;
     this.btnAuto = this.root.querySelector('#mc-auto')!;
   }
 
@@ -319,6 +322,16 @@ export class MobileControls {
       e.stopPropagation();
       this.onUnlockAudio();
       this.input.triggerReload();
+      this.input.setTouchAds(false);
+      this.btnAds.classList.remove('active');
+    });
+
+    // --- Melee Bash Button ---
+    this.btnMelee.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onUnlockAudio();
+      this.input.triggerMelee();
       this.input.setTouchAds(false);
       this.btnAds.classList.remove('active');
     });

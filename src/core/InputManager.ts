@@ -10,6 +10,7 @@ export class InputManager {
   private pitchDelta = 0;
   private pendingReload = false;
   private pendingInspect = false;
+  private pendingMelee = false;
   private pendingJump = false;
   private pendingSwitch: WeaponId | null = null;
   private locked = false;
@@ -152,6 +153,10 @@ export class InputManager {
     this.pendingReload = true;
   }
 
+  triggerMelee(): void {
+    this.pendingMelee = true;
+  }
+
   triggerWeaponSwitch(id: WeaponId): void {
     this.pendingSwitch = id;
   }
@@ -216,6 +221,7 @@ export class InputManager {
       ads: (this.mouseRight && this.locked) || this.touchAds,
       reload: this.pendingReload,
       inspect: this.pendingInspect,
+      melee: this.pendingMelee,
       weaponSwitch: this.pendingSwitch,
       yawDelta: this.yawDelta,
       pitchDelta: this.pitchDelta,
@@ -225,6 +231,7 @@ export class InputManager {
     this.pitchDelta = 0;
     this.pendingReload = false;
     this.pendingInspect = false;
+    this.pendingMelee = false;
     this.pendingJump = false;
     this.pendingSwitch = null;
     return frame;
@@ -239,6 +246,7 @@ export class InputManager {
     this.pitchDelta = 0;
     this.pendingReload = false;
     this.pendingInspect = false;
+    this.pendingMelee = false;
     this.pendingJump = false;
     this.pendingSwitch = null;
     this.adsSensScale = 1.0;
@@ -259,6 +267,9 @@ export class InputManager {
     }
     if (e.code === 'KeyF' && !e.repeat) {
       this.pendingInspect = true;
+    }
+    if ((e.code === 'KeyV' || e.code === 'KeyE') && !e.repeat) {
+      this.pendingMelee = true;
     }
     if (e.code === 'Digit1' && !e.repeat) {
       this.pendingSwitch = this.loadoutGetter()[0];
@@ -290,6 +301,10 @@ export class InputManager {
     }
     if (e.button === 2) {
       this.mouseRight = true;
+    }
+    if (e.button === 1) {
+      e.preventDefault();
+      this.pendingMelee = true;
     }
   };
 

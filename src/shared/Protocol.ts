@@ -219,6 +219,14 @@ export type ClientPacket =
       shotServerTime: number;
     }
   | {
+      type: 'c:melee';
+      fireSeq: number;
+      weaponId: WeaponId;
+      yaw: number;
+      pitch: number;
+      shotServerTime: number;
+    }
+  | {
       type: 'c:reload';
       weaponId: WeaponId;
     }

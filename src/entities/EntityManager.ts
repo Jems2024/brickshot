@@ -663,6 +663,138 @@ export class EntityManager {
     return { hit: false, headshot: false, kill: false };
   }
 
+  /**
+   * Finds a close enemy inside a tight CoD melee lunge cone with clear LOS.
+   */
+  findMeleeLungeTarget(
+    eyeOrigin: THREE.Vector3,
+    forwardDir: THREE.Vector3,
+    maxRange: number,
+    world: WorldCollider,
+  ): Vec3 | null {
+    const fLen = forwardDir.length() || 1;
+    const fx = forwardDir.x / fLen;
+    const fy = forwardDir.y / fLen;
+    const fz = forwardDir.z / fLen;
+    let bestDist = maxRange;
+    let bestPos: Vec3 | null = null;
+
+    for (const bot of this.bots) {
+      if (!bot.alive || bot.spawnInvuln > 0) continue;
+      if (this.mode === 'tdm' && bot.team === this.player.team) continue;
+      const chestX = bot.state.pos.x;
+      const chestY = bot.state.pos.y + bot.state.height * 0.56;
+      const chestZ = bot.state.pos.z;
+      const dx = chestX - eyeOrigin.x;
+      const dy = chestY - eyeOrigin.y;
+      const dz = chestZ - eyeOrigin.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist < 1.1 || dist > bestDist) continue;
+      const dot = (dx * fx + dy * fy + dz * fz) / dist;
+      if (dot < 0.86) continue;
+      if (!world.hasLineOfSight(eyeOrigin, { x: chestX, y: chestY, z: chestZ })) continue;
+      bestDist = dist;
+      bestPos = { x: bot.state.pos.x, y: bot.state.pos.y, z: bot.state.pos.z };
+    }
+    return bestPos;
+  }
+
+  /**
+   * Executes a close-quarters Call of Duty weapon bash against bots, destructible bricks, or walls.
+   */
+  handlePlayerMelee(
+    eyeOrigin: THREE.Vector3,
+    forwardDir: THREE.Vector3,
+    range: number,
+    damage: number,
+    brickDamage: number,
+    weaponId: WeaponId,
+    world: WorldCollider,
+    debris: DebrisPhysics,
+    vfx: CombatVFX,
+  ): { hit: boolean; target: 'enemy' | 'brick' | 'wall' | 'none'; kill: boolean } {
+    const fLen = forwardDir.length() || 1;
+    const fx = forwardDir.x / fLen;
+    const fy = forwardDir.y / fLen;
+    const fz = forwardDir.z / fLen;
+
+    let bestBot: BotEntity | null = null;
+    let bestDist = range;
+    let hitPoint = { x: eyeOrigin.x + fx * 1.2, y: eyeOrigin.y + fy * 1.2, z: eyeOrigin.z + fz * 1.2 };
+
+    for (const bot of this.bots) {
+      if (!bot.alive || bot.spawnInvuln > 0) continue;
+      if (this.mode === 'tdm' && bot.team === this.player.team) continue;
+
+      const chestX = bot.state.pos.x;
+      const chestY = bot.state.pos.y + bot.state.height * 0.56;
+      const chestZ = bot.state.pos.z;
+      const dx = chestX - eyeOrigin.x;
+      const dy = chestY - eyeOrigin.y;
+      const dz = chestZ - eyeOrigin.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > bestDist || dist < 1e-4) continue;
+      const dot = (dx * fx + dy * fy + dz * fz) / dist;
+      const inCone = dot >= 0.72 || (dist <= 1.15 && dot > 0.35);
+      if (!inCone) continue;
+      if (!world.hasLineOfSight(eyeOrigin, { x: chestX, y: chestY, z: chestZ })) continue;
+
+      bestDist = dist;
+      bestBot = bot;
+      hitPoint = { x: chestX, y: chestY, z: chestZ };
+    }
+
+    if (bestBot) {
+      const prevHp = bestBot.hp;
+      this.tmpNormal.set(-fx, -fy, -fz);
+      const vfxPos = this.tmpEnd.set(hitPoint.x, hitPoint.y, hitPoint.z);
+      vfx.spawnSurfaceImpact(vfxPos, this.tmpNormal, 'armor', undefined, true);
+      const killed = this.damageBot(
+        bestBot,
+        damage,
+        false,
+        this.player.id,
+        this.player.name,
+        this.player.team,
+        weaponId,
+        debris,
+      );
+      if (!killed) {
+        bestBot.state.vel.x += fx * 5.2;
+        bestBot.state.vel.z += fz * 5.2;
+        bestBot.state.vel.y += 1.8;
+      }
+      const cracked = !killed && prevHp >= 38 && bestBot.hp < 38;
+      this.bus.emit('hit', {
+        headshot: false,
+        kill: killed,
+        cracked,
+        amount: damage,
+        point: hitPoint,
+        distance: bestDist,
+      });
+      this.bus.emit('meleeHit', { target: 'enemy', kill: killed });
+      return { hit: true, target: 'enemy', kill: killed };
+    }
+
+    const wallHit = world.raycast(eyeOrigin, { x: fx, y: fy, z: fz }, range);
+    if (wallHit) {
+      this.tmpNormal.set(wallHit.normal.x, wallHit.normal.y, wallHit.normal.z);
+      const vfxPos = this.tmpEnd.set(wallHit.point.x, wallHit.point.y, wallHit.point.z);
+      if (wallHit.kind === 'destructible' && wallHit.brickId !== undefined) {
+        world.damageBrick(wallHit.brickId, brickDamage);
+        vfx.spawnSurfaceImpact(vfxPos, this.tmpNormal, 'brick', undefined, true);
+        this.bus.emit('meleeHit', { target: 'brick', kill: false });
+        return { hit: true, target: 'brick', kill: false };
+      }
+      vfx.spawnSurfaceImpact(vfxPos, this.tmpNormal, 'concrete', undefined, false);
+      this.bus.emit('meleeHit', { target: 'wall', kill: false });
+      return { hit: true, target: 'wall', kill: false };
+    }
+
+    return { hit: false, target: 'none', kill: false };
+  }
+
   private damagePlayer(amount: number, attacker: BotEntity, debris: DebrisPhysics): void {
     const p = this.player;
     if (!p.alive || p.spawnInvuln > 0) return;

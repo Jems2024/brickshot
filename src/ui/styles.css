@@ -1585,6 +1585,23 @@ label,
   color: var(--amber-bright);
 }
 
+.mc-melee {
+  right: 122px;
+  bottom: 96px;
+  width: 42px;
+  height: 42px;
+  font-size: 9px;
+  letter-spacing: 0.4px;
+  border-color: rgba(196, 83, 76, 0.72);
+  color: var(--ink);
+  background: rgba(184, 74, 69, 0.22);
+}
+
+.mc-melee:active {
+  background: rgba(184, 74, 69, 0.56);
+  border-color: var(--ink);
+}
+
 .mc-auto {
   position: fixed;
   top: calc(env(safe-area-inset-top, 0px) + 34px);

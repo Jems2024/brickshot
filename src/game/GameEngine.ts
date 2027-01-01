@@ -2074,7 +2074,7 @@ export class GameEngine {
         crouch: frame.crouch,
         moveSpeedMult: WEAPON_STATS[activeWId].moveSpeedMult,
         adsHeld: frame.ads,
-        fireHeld: frame.fire || this.autoFireLocked,
+        fireHeld: frame.fire || this.autoFireLocked || frame.melee || this.weapons.isMeleeActive(),
       };
 
       stepCharacterPhysics(p.state, moveInput, this.world, dt);
@@ -2182,6 +2182,7 @@ export class GameEngine {
       adsHeld: frame.ads,
       reloadPressed: frame.reload,
       inspectPressed: frame.inspect,
+      meleePressed: frame.melee,
       switchTo: frame.weaponSwitch,
       speedRatio,
       strafeRatio: frame.right,
@@ -2195,6 +2196,82 @@ export class GameEngine {
       pitchDelta: frame.pitchDelta,
       alive: p.alive,
     });
+
+    if (this.weapons.consumeMeleeSwingStarted()) {
+      this.shake.addReloadImpulse(-0.016, 0.026);
+      if (p.alive && p.state.grounded) {
+        const lungeOrigin = this.tmpEye.set(
+          p.state.pos.x,
+          p.state.pos.y + p.state.eyeHeight,
+          p.state.pos.z,
+        );
+        const lungeFwd = this.tmpFwd.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+        const targetPos = !this.isOnline
+          ? this.entities.findMeleeLungeTarget(lungeOrigin, lungeFwd, 3.0, this.world)
+          : null;
+        if (targetPos) {
+          const dx = targetPos.x - p.state.pos.x;
+          const dz = targetPos.z - p.state.pos.z;
+          const d = Math.hypot(dx, dz) || 1;
+          p.state.vel.x = (dx / d) * 6.8;
+          p.state.vel.z = (dz / d) * 6.8;
+        }
+      }
+    }
+
+    const meleeRes = this.weapons.consumeMeleeImpact();
+    if (meleeRes && p.alive) {
+      const eyeOrigin = this.tmpEye.set(
+        p.state.pos.x,
+        p.state.pos.y + p.state.eyeHeight,
+        p.state.pos.z,
+      );
+      const baseFwd = this.tmpFwd.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+      if (this.isOnline) {
+        this.net.send({
+          type: 'c:melee',
+          fireSeq: this.nextFireSeq++,
+          weaponId: meleeRes.weaponId,
+          yaw: p.state.yaw,
+          pitch: p.state.pitch,
+          shotServerTime: this.net.getEstimatedServerTime(),
+        });
+        const localWall = this.world.raycast(eyeOrigin, baseFwd, meleeRes.range);
+        if (localWall) {
+          this.weapons.addMeleeHitKick();
+          this.shake.addTrauma(0.18);
+          this.tmpNormal.set(localWall.normal.x, localWall.normal.y, localWall.normal.z);
+          this.tmpEnd.set(localWall.point.x, localWall.point.y, localWall.point.z);
+          this.vfx.spawnSurfaceImpact(
+            this.tmpEnd,
+            this.tmpNormal,
+            localWall.kind === 'destructible' ? 'brick' : 'concrete',
+            undefined,
+            localWall.kind === 'destructible',
+          );
+          this.bus.emit('meleeHit', {
+            target: localWall.kind === 'destructible' ? 'brick' : 'wall',
+            kill: false,
+          });
+        }
+      } else {
+        const hit = this.entities.handlePlayerMelee(
+          eyeOrigin,
+          baseFwd,
+          meleeRes.range,
+          meleeRes.damage,
+          meleeRes.brickDamage,
+          meleeRes.weaponId,
+          this.world,
+          this.debris,
+          this.vfx,
+        );
+        if (hit.hit) {
+          this.weapons.addMeleeHitKick();
+          this.shake.addTrauma(hit.target === 'enemy' ? 0.34 : 0.18);
+        }
+      }
+    }
 
     const adsBlend = this.weapons.getAdsBlend();
     this.weapons.viewModelRoot.visible = this.phase === 'playing' && !this.weapons.isSniperScopeActive();

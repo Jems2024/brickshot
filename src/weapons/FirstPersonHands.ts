@@ -394,18 +394,24 @@ export class FirstPersonHands {
     isSprinting = false,
     isTacticalSprinting = false,
     bobPhase = 0,
+    isMeleeing = false,
   ): void {
     // Decay live trigger pull smoothly.
     this.triggerPull *= Math.exp(-Math.max(0, dt) * 18);
     if (this.triggerPull < 1e-3) this.triggerPull = 0;
 
-    // Live right index finger: trigger discipline during reload/sprint/inspect, squeeze on fire!
+    // Live right index finger: trigger discipline during reload/sprint/inspect, tight bash grip in melee!
     const indexFinger = this.rightRig.fingers[0];
     if (reloadPhase === 'reloading' || isSprinting || isTacticalSprinting || inspectActive) {
       const relaxed = 0.22;
       indexFinger.proximal.rotation.y = 0.28 + relaxed * 0.85 + 0.015;
       indexFinger.proximal.rotation.x = -0.02;
       indexFinger.distal.rotation.y = 0.35 + relaxed * 0.9;
+    } else if (isMeleeing) {
+      const gripCurl = 1.05;
+      indexFinger.proximal.rotation.y = 0.28 + gripCurl * 0.85 + 0.015;
+      indexFinger.proximal.rotation.x = -0.08 * gripCurl;
+      indexFinger.distal.rotation.y = 0.35 + gripCurl * 0.9;
     } else {
       const curl = Math.min(1.25, this.baseRightIndexCurl + this.triggerPull * 0.42);
       indexFinger.proximal.rotation.y = 0.28 + curl * 0.85 + 0.015;
@@ -539,13 +545,14 @@ export class FirstPersonHands {
     // athletically along the lower-left edge so the center sightline stays 100% clear.
     const wantTacArm =
       isTacticalSprinting &&
+      !isMeleeing &&
       reloadPhase === 'idle' &&
       !inspectActive &&
       adsBlend < 0.2 &&
       cycleProgress === 0;
     this.tacSprintArmBlend +=
       ((wantTacArm ? 1 : 0) - this.tacSprintArmBlend) *
-      (1 - Math.exp(-Math.max(0.001, dt) * (wantTacArm ? 14 : 24)));
+      (1 - Math.exp(-Math.max(0.001, dt) * (wantTacArm ? 14 : isMeleeing ? 34 : 24)));
     if (this.tacSprintArmBlend < 1e-4) this.tacSprintArmBlend = 0;
     if (this.tacSprintArmBlend > 0) {
       const tb = this.tacSprintArmBlend;

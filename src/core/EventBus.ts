@@ -34,6 +34,8 @@ export interface GameEvents {
   footstep: { sprint: boolean; slide: boolean };
   slideCancel: { speed: number };
   adsChange: { active: boolean; weaponId: WeaponId };
+  meleeSwing: { weaponId: WeaponId };
+  meleeHit: { target: 'enemy' | 'brick' | 'wall'; kill?: boolean };
   matchEnd: { winnerTeam: TeamId | 'draw' | null; playerWon: boolean };
 }
 

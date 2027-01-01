@@ -65,6 +65,8 @@ export interface AnimatorContext {
   cycleProgress: number;
   inspectActive: boolean;
   inspectProgress: number;
+  meleeActive?: boolean;
+  meleeProgress?: number;
   switchDip: number;
   evoPopScale: number;
 }
@@ -157,6 +159,12 @@ export class SpringAnimator {
     this.kickRotSpring.vel.z += 2.2;
   }
 
+  addMeleeHitKick(): void {
+    this.kickPosSpring.vel.z += 1.6;
+    this.kickRotSpring.vel.x += 1.2;
+    this.kickRotSpring.vel.z -= 1.8;
+  }
+
   private resetSubParts(parts: Record<BrickPartGroup, THREE.Group>): void {
     parts.magazine.position.set(0, 0, 0);
     parts.magazine.rotation.set(0, 0, 0);
@@ -194,6 +202,8 @@ export class SpringAnimator {
       cycleProgress,
       inspectActive,
       inspectProgress,
+      meleeActive = false,
+      meleeProgress = 0,
       switchDip,
       evoPopScale,
     } = ctx;
@@ -228,6 +238,7 @@ export class SpringAnimator {
     const canSprintPose =
       !isSliding &&
       !isMantling &&
+      !meleeActive &&
       adsBlend < 0.2 &&
       !inspectActive &&
       reloadPhase === 'idle' &&
@@ -237,12 +248,12 @@ export class SpringAnimator {
 
     this.tacSprintBlend +=
       ((wantTacSprint ? 1 : 0) - this.tacSprintBlend) *
-      (1 - Math.exp(-dt * (wantTacSprint ? 13 : 22)));
+      (1 - Math.exp(-dt * (wantTacSprint ? 13 : meleeActive ? 36 : 22)));
     if (this.tacSprintBlend < 1e-4) this.tacSprintBlend = 0;
 
     this.normalSprintBlend +=
       ((wantNormalSprint ? 1 : 0) - this.normalSprintBlend) *
-      (1 - Math.exp(-dt * (wantNormalSprint ? 14 : 21)));
+      (1 - Math.exp(-dt * (wantNormalSprint ? 14 : meleeActive ? 36 : 21)));
     if (this.normalSprintBlend < 1e-4) this.normalSprintBlend = 0;
 
     this.slideBlend +=
@@ -347,6 +358,48 @@ export class SpringAnimator {
       ry += Math.sin(p * Math.PI * 2) * 0.9;
       rz += bell * 0.54;
       rx += Math.sin(p * Math.PI) * 0.2;
+    }
+
+    // Call of Duty Weapon Melee Bash: quick back-right wind-up -> violent cross-body whip -> smooth recovery.
+    if (meleeActive) {
+      const p = Math.max(0, Math.min(1, meleeProgress));
+      const windX = 0.045;
+      const windY = -0.022;
+      const windZ = 0.042;
+      const windRx = 0.14;
+      const windRy = -0.3;
+      const windRz = -0.26;
+      const bashX = -0.23;
+      const bashY = 0.04;
+      const bashZ = -0.17;
+      const bashRx = -0.26;
+      const bashRy = 1.08;
+      const bashRz = 0.94;
+      if (p < 0.16) {
+        const w = easeOutCubic(p / 0.16);
+        tx += windX * w;
+        ty += windY * w;
+        tz += windZ * w;
+        rx += windRx * w;
+        ry += windRy * w;
+        rz += windRz * w;
+      } else if (p < 0.38) {
+        const sT = easeOutCubic((p - 0.16) / 0.22);
+        tx += THREE.MathUtils.lerp(windX, bashX, sT);
+        ty += THREE.MathUtils.lerp(windY, bashY, sT);
+        tz += THREE.MathUtils.lerp(windZ, bashZ, sT);
+        rx += THREE.MathUtils.lerp(windRx, bashRx, sT);
+        ry += THREE.MathUtils.lerp(windRy, bashRy, sT);
+        rz += THREE.MathUtils.lerp(windRz, bashRz, sT);
+      } else {
+        const rec = 1 - easeInOutCubic((p - 0.38) / 0.62);
+        tx += bashX * rec;
+        ty += bashY * rec;
+        tz += bashZ * rec;
+        rx += bashRx * rec;
+        ry += bashRy * rec;
+        rz += bashRz * rec;
+      }
     }
 
     this.resetSubParts(parts);

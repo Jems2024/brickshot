@@ -1139,6 +1139,8 @@ export class ProceduralAudio {
     });
     bus.on('slideCancel', () => this.playSlideCancel());
     bus.on('adsChange', ({ active }) => this.playAdsTransition(active));
+    bus.on('meleeSwing', () => this.playMeleeSwing());
+    bus.on('meleeHit', ({ target, kill }) => this.playMeleeHit(target, Boolean(kill)));
     bus.on('playerDamage', ({ amount }) => this.playPlayerHurt(amount));
   }
 
@@ -1869,5 +1871,68 @@ export class ProceduralAudio {
     osc.stop(t + 0.08);
 
     this.playPlasticClackAt(0.18, 540, 0.02);
+  }
+
+  private playMeleeSwing(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime;
+
+    // Fast bandpass-swept whoosh for heavy weapon bash.
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(220, t);
+    filter.frequency.exponentialRampToValueAtTime(950, t + 0.08);
+    filter.frequency.exponentialRampToValueAtTime(300, t + 0.19);
+    filter.Q.value = 1.4;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, t);
+    ng.gain.linearRampToValueAtTime(0.24 * this.effectiveSfxVolume, t + 0.055);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    src.connect(filter).connect(ng).connect(this.masterGain);
+    src.start(t);
+    src.stop(t + 0.21);
+
+    this.playPlasticClackAt(0.14 * this.effectiveSfxVolume, 460, 0.015);
+  }
+
+  private playMeleeHit(target: 'enemy' | 'brick' | 'wall', kill: boolean): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime;
+    const vol = this.effectiveSfxVolume;
+
+    // Punchy low-end body/brick thud.
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(target === 'enemy' ? 155 : 130, t);
+    osc.frequency.exponentialRampToValueAtTime(42, t + 0.11);
+    const og = this.ctx.createGain();
+    og.gain.setValueAtTime((kill ? 0.42 : target === 'enemy' ? 0.34 : 0.24) * vol, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.125);
+    osc.connect(og).connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.13);
+
+    // Layer real impact sample when decoded.
+    this.playSample(
+      GAMEPLAY_SFX_PATHS.impact,
+      (target === 'enemy' ? 0.8 : 0.55) * vol,
+      target === 'brick' ? 1.15 : 0.92,
+    );
+
+    // Crisp filtered crunch burst.
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(target === 'brick' ? 1650 : 980, t);
+    bp.Q.value = 1.2;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime((target === 'enemy' ? 0.26 : 0.2) * vol, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+    src.connect(bp).connect(ng).connect(this.masterGain);
+    src.start(t);
+    src.stop(t + 0.09);
   }
 }

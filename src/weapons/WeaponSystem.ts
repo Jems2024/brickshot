@@ -28,6 +28,29 @@ import {
 
 export const WEAPON_ORDER: WeaponId[] = ALL_WEAPON_IDS;
 
+export const MELEE_DURATION_SEC = 0.44;
+export const MELEE_COOLDOWN_SEC = 0.52;
+export const MELEE_IMPACT_PROGRESS = 0.28;
+export const MELEE_RANGE_M = 2.45;
+export const MELEE_BASE_DAMAGE = 65;
+export const MELEE_BRICK_DAMAGE = 100;
+
+export function getMeleeDamage(evolution: WeaponEvolutionLevel): number {
+  if (evolution === 4) return 95;
+  if (evolution === 3) return 82;
+  if (evolution === 2) return 72;
+  return MELEE_BASE_DAMAGE;
+}
+
+export interface MeleeResult {
+  hitCheck: true;
+  weaponId: WeaponId;
+  evolution: WeaponEvolutionLevel;
+  damage: number;
+  brickDamage: number;
+  range: number;
+}
+
 const EJECT_COLORS: Record<WeaponId, PlasticColorName> = {
   snap9: 'cyan',
   eagle50: 'darkGray',
@@ -99,6 +122,13 @@ export class WeaponSystem {
   private inspectActive = false;
   private inspectElapsed = 0;
   private lastFireHeld = false;
+
+  private meleeActive = false;
+  private meleeElapsed = 0;
+  private meleeCooldown = 0;
+  private meleeImpactFired = false;
+  private pendingMeleeImpact: MeleeResult | null = null;
+  private pendingMeleeSwingStarted = false;
 
   private reload: ClassicReloadState = {
     phase: 'idle',
@@ -260,6 +290,30 @@ export class WeaponSystem {
     return wId;
   }
 
+  consumeMeleeImpact(): MeleeResult | null {
+    const ev = this.pendingMeleeImpact;
+    this.pendingMeleeImpact = null;
+    return ev;
+  }
+
+  consumeMeleeSwingStarted(): boolean {
+    const started = this.pendingMeleeSwingStarted;
+    this.pendingMeleeSwingStarted = false;
+    return started;
+  }
+
+  isMeleeActive(): boolean {
+    return this.meleeActive;
+  }
+
+  getMeleeProgress(): number {
+    return this.meleeActive ? Math.min(1, this.meleeElapsed / MELEE_DURATION_SEC) : 0;
+  }
+
+  addMeleeHitKick(): void {
+    this.animator.addMeleeHitKick();
+  }
+
   getBreechLocalVmPosition(): THREE.Vector3 {
     const bp = WEAPON_BLUEPRINTS[this.activeId];
     const model = this.models.get(this.activeId)!;
@@ -286,6 +340,12 @@ export class WeaponSystem {
     this.adsBlend = 0;
     this.lastWantAds = false;
     this.inspectActive = false;
+    this.meleeActive = false;
+    this.meleeElapsed = 0;
+    this.meleeCooldown = 0;
+    this.meleeImpactFired = false;
+    this.pendingMeleeImpact = null;
+    this.pendingMeleeSwingStarted = false;
     this.switchDip = 0.6;
     this.reload = { phase: 'idle', elapsed: 0, duration: 1.55 };
     this.ejectFiredForReload = false;
@@ -341,6 +401,11 @@ export class WeaponSystem {
     this.pendingCycleShell = null;
     this.lastWantAds = false;
     this.inspectActive = false;
+    this.meleeActive = false;
+    this.meleeElapsed = 0;
+    this.meleeImpactFired = false;
+    this.pendingMeleeImpact = null;
+    this.pendingMeleeSwingStarted = false;
     this.reload.phase = 'idle';
     this.reload.elapsed = 0;
   }
@@ -479,6 +544,7 @@ export class WeaponSystem {
       adsHeld: boolean;
       reloadPressed: boolean;
       inspectPressed: boolean;
+      meleePressed?: boolean;
       switchTo: WeaponId | null;
       speedRatio: number;
       strafeRatio?: number;
@@ -498,6 +564,7 @@ export class WeaponSystem {
     }
 
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
+    this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
     this.shotBloomDeg *= Math.exp(-dt * 11.5);
     if (this.shotBloomDeg < 0.01) this.shotBloomDeg = 0;
     this.cycleTimer = Math.max(0, this.cycleTimer - dt);
@@ -516,9 +583,49 @@ export class WeaponSystem {
     const st = this.states.get(this.activeId)!;
     const eff = getEffectiveStats(this.activeId, this.evolution);
 
+    // Trigger CoD weapon melee bash (cancels reload, ADS, inspect, sprint & cycle timer immediately).
+    if (opts.alive && opts.meleePressed && this.meleeCooldown <= 0 && !this.meleeActive) {
+      this.meleeActive = true;
+      this.meleeElapsed = 0;
+      this.meleeImpactFired = false;
+      this.meleeCooldown = MELEE_COOLDOWN_SEC;
+      this.pendingMeleeSwingStarted = true;
+      this.reload.phase = 'idle';
+      this.reload.elapsed = 0;
+      this.inspectActive = false;
+      this.cycleTimer = 0;
+      this.cycleDuration = 0;
+      this.cycleShellEjected = false;
+      this.sprintOutTimer = 0;
+      this.adsProgress = 0;
+      this.adsBlend = 0;
+      this.bus.emit('meleeSwing', { weaponId: this.activeId });
+    }
+
+    if (this.meleeActive) {
+      this.meleeElapsed += dt;
+      const mp = Math.min(1, this.meleeElapsed / MELEE_DURATION_SEC);
+      if (!this.meleeImpactFired && mp >= MELEE_IMPACT_PROGRESS) {
+        this.meleeImpactFired = true;
+        this.pendingMeleeImpact = {
+          hitCheck: true,
+          weaponId: this.activeId,
+          evolution: this.evolution,
+          damage: getMeleeDamage(this.evolution),
+          brickDamage: MELEE_BRICK_DAMAGE,
+          range: MELEE_RANGE_M,
+        };
+      }
+      if (this.meleeElapsed >= MELEE_DURATION_SEC) {
+        this.meleeActive = false;
+        this.meleeElapsed = 0;
+      }
+    }
+
     const isTacSprint = Boolean(opts.isTacticalSprinting);
     const visualSprintActive =
       (opts.isSprinting || isTacSprint) &&
+      !this.meleeActive &&
       !opts.isSliding &&
       !opts.isMantling &&
       !opts.adsHeld &&
@@ -535,7 +642,7 @@ export class WeaponSystem {
       this.sprintOutTimer = Math.max(0, this.sprintOutTimer - dt * recoverRate);
     }
 
-    if (opts.alive && opts.reloadPressed) {
+    if (opts.alive && opts.reloadPressed && !this.meleeActive) {
       this.triggerReload();
     }
 
@@ -544,6 +651,7 @@ export class WeaponSystem {
     // Allow firing to interrupt shell-by-shell shotgun reload if at least 1 shell is loaded.
     if (
       opts.alive &&
+      !this.meleeActive &&
       this.reload.phase === 'reloading' &&
       base.reloadMode === 'shellByShell' &&
       (fireJustPressed || Boolean(opts.autoFireTarget)) &&
@@ -618,7 +726,12 @@ export class WeaponSystem {
     }
 
     const boltEasingOut = base.cycleAction === 'bolt' && this.cycleTimer > 0.12;
-    const wantAds = opts.alive && opts.adsHeld && this.reload.phase === 'idle' && !boltEasingOut;
+    const wantAds =
+      opts.alive &&
+      opts.adsHeld &&
+      !this.meleeActive &&
+      this.reload.phase === 'idle' &&
+      !boltEasingOut;
     if (wantAds !== this.lastWantAds) {
       this.lastWantAds = wantAds;
       this.bus.emit('adsChange', { active: wantAds, weaponId: this.activeId });
@@ -632,6 +745,7 @@ export class WeaponSystem {
     let result: FireResult | null = null;
     if (
       opts.alive &&
+      !this.meleeActive &&
       this.reload.phase === 'idle' &&
       this.fireCooldown <= 0 &&
       this.sprintOutTimer <= 0 &&
@@ -716,6 +830,8 @@ export class WeaponSystem {
       cycleProgress,
       inspectActive: this.inspectActive,
       inspectProgress: Math.min(1, this.inspectElapsed / 2.2),
+      meleeActive: this.meleeActive,
+      meleeProgress: this.getMeleeProgress(),
       switchDip: this.switchDip,
       evoPopScale: this.evoPopScale,
     });
@@ -743,6 +859,7 @@ export class WeaponSystem {
       visualSprintActive,
       visualSprintActive && isTacSprint,
       this.animator.getBobPhase(),
+      this.meleeActive,
     );
 
     return result;

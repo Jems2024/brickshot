@@ -779,4 +779,110 @@ describe('sprint viewmodel visibility', () => {
     palette.dispose();
     geom.dispose();
   });
+
+  it('executes CoD weapon melee bash: cancels reload/ADS/sprint, emits swing, triggers impact peak, scales damage & animates all 10 weapons', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const builder = new BrickBuilder(geom, palette);
+    const bus = new EventBus();
+    const swings: string[] = [];
+    bus.on('meleeSwing', ({ weaponId }) => swings.push(weaponId));
+    const sys = new WeaponSystem(builder, bus, palette);
+
+    sys.resetForNewMatch(['brick8Rail', 'snap9']);
+    sys.update(0.3, 0.3, IDLE_OPTS);
+
+    // Fire 1 shot so we can start a reload, then cancel reload + ADS + sprint with melee.
+    expect(sys.update(0.016, 0.32, { ...IDLE_OPTS, fireHeld: true })?.fired).toBe(true);
+    expect(sys.triggerReload()).toBe('started');
+    expect(sys.getReloadHudState().active).toBe(true);
+
+    sys.update(0.016, 0.34, { ...IDLE_OPTS, adsHeld: true, isSprinting: true, isTacticalSprinting: true, meleePressed: true });
+    expect(sys.isMeleeActive()).toBe(true);
+    expect(sys.consumeMeleeSwingStarted()).toBe(true);
+    expect(sys.consumeMeleeSwingStarted()).toBe(false);
+    expect(sys.getReloadHudState().active).toBe(false);
+    expect(sys.getAdsBlend()).toBe(0);
+    expect(swings).toEqual(['brick8Rail']);
+
+    // Firing is blocked during the swing, and cooldown prevents immediate double-swing.
+    expect(sys.update(0.02, 0.36, { ...IDLE_OPTS, fireHeld: true, meleePressed: true })).toBeNull();
+    expect(swings).toHaveLength(1);
+
+    // Advance until impact peak (~28% of 0.44s = 0.123s).
+    let impact = null;
+    for (let i = 0; i < 20; i++) {
+      sys.update(0.016, 0.38 + i * 0.016, IDLE_OPTS);
+      const ev = sys.consumeMeleeImpact();
+      if (ev) {
+        impact = ev;
+        break;
+      }
+    }
+    expect(impact).not.toBeNull();
+    expect(impact!.damage).toBe(65);
+    expect(impact!.brickDamage).toBe(100);
+    expect(sys.consumeMeleeImpact()).toBeNull();
+
+    // Evolution scales melee damage (Lv4 = 95).
+    sys.addCubes(65);
+    for (let i = 0; i < 40; i++) sys.update(0.02, 0.8 + i * 0.02, IDLE_OPTS);
+    expect(sys.isMeleeActive()).toBe(false);
+    sys.update(0.016, 1.7, { ...IDLE_OPTS, meleePressed: true });
+    let evoImpact = null;
+    for (let i = 0; i < 20; i++) {
+      sys.update(0.016, 1.72 + i * 0.016, IDLE_OPTS);
+      const ev = sys.consumeMeleeImpact();
+      if (ev) {
+        evoImpact = ev;
+        break;
+      }
+    }
+    expect(evoImpact?.damage).toBe(95);
+
+    // Bash animation stays finite and sweeps left across screen on all 10 weapons.
+    const anim = new SpringAnimator();
+    const mount = new THREE.Group();
+    for (const id of ALL_WEAPON_IDS) {
+      const bp = WEAPON_BLUEPRINTS[id];
+      const model = builder.buildModel(bp.specs, bp.scale);
+      anim.bindBlueprint(bp, model.parts);
+      let minX = Infinity;
+      for (let i = 0; i <= 25; i++) {
+        const p = i / 25;
+        anim.update(mount, {
+          time: i / 60,
+          dt: 1 / 60,
+          blueprint: bp,
+          parts: model.parts,
+          speedRatio: 0,
+          isGrounded: true,
+          isSprinting: false,
+          isSliding: false,
+          isAds: false,
+          adsBlend: 0,
+          yawDelta: 0,
+          pitchDelta: 0,
+          reloadPhase: 'idle',
+          reloadProgress: 0,
+          reloadMode: 'mag',
+          cycleAction: 'none',
+          cycleProgress: 0,
+          inspectActive: false,
+          inspectProgress: 0,
+          meleeActive: true,
+          meleeProgress: p,
+          switchDip: 0,
+          evoPopScale: 1,
+        });
+        expect(Number.isFinite(mount.position.x + mount.position.y + mount.position.z)).toBe(true);
+        expect(Number.isFinite(mount.rotation.x + mount.rotation.y + mount.rotation.z)).toBe(true);
+        minX = Math.min(minX, mount.position.x);
+      }
+      expect(minX, id).toBeLessThan(bp.hipPos.x - 0.1);
+    }
+
+    palette.dispose();
+    geom.dispose();
+  });
 });

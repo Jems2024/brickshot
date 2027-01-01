@@ -268,6 +268,19 @@ export function createGameServer(options: { staticDir?: string } = {}): GameServ
           });
           break;
         }
+        case 'c:melee': {
+          if (!abuse.firePackets.consume(socketId)) return;
+          const room = socketRooms.get(ws);
+          if (!room || !isValidWeaponId(parsed.weaponId)) return;
+          room.handleMelee(ws, {
+            fireSeq: Number(parsed.fireSeq) || 0,
+            weaponId: parsed.weaponId,
+            yaw: Number(parsed.yaw) || 0,
+            pitch: Number(parsed.pitch) || 0,
+            shotServerTime: Number(parsed.shotServerTime) || Date.now(),
+          });
+          break;
+        }
         case 'c:select_team': {
           const room = socketRooms.get(ws);
           if (!room || !isValidTeam(parsed.team)) return;
