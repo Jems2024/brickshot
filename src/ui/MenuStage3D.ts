@@ -943,7 +943,7 @@ export class MenuStage3D {
 
     if (this.page === 'play') {
       const activeSoldier = this.lobbySoldiers[this.selectedTeam];
-      const baseYaw = activeSoldier.isUsingMeshyRig() ? Math.PI - 0.28 : -0.28;
+      const baseYaw = activeSoldier.isUsingMeshyRig() ? Math.PI + 0.37 : -0.28;
       activeSoldier.updateVisual(
         dt,
         { x: 0.62, y: 0.02, z: 0.0 },
@@ -980,7 +980,7 @@ export class MenuStage3D {
 
       const e = easeInOutCubic(this.swapProgress);
       const swapTurn = this.swapActive ? (1 - e) * (heroTeam === 'red' ? 0.55 : -0.55) : 0;
-      const heroBaseYaw = heroSoldier.isUsingMeshyRig() ? Math.PI : 0;
+      const heroBaseYaw = heroSoldier.isUsingMeshyRig() ? Math.PI + 0.34 : 0;
       const backBaseYaw = backSoldier.isUsingMeshyRig() ? Math.PI : 0;
       const backFaceAngle = backTeam === 'red' ? 0.34 : -0.34;
 

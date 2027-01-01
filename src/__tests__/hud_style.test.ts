@@ -16,6 +16,15 @@ const css = readFileSync(resolve(rootDir, 'src/ui/styles.css'), 'utf8');
 const hudTs = readFileSync(resolve(rootDir, 'src/ui/HudController.ts'), 'utf8');
 
 describe('Paso 3.6 Minimalist Golden Hour HUD & Mobile Layout Integrity', () => {
+  it('boots with only the animated brand and respects reduced motion', () => {
+    const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
+    const overlay = html.slice(html.indexOf('<div id="loading-root"'), html.indexOf('<script type="module"'));
+    expect(overlay).toContain('role="progressbar"');
+    expect(overlay.replace(/<[^>]+>/g, '').trim()).toBe('BRICKSHOT');
+    expect(css).toMatch(/\.ls-logo \.cm-logo\s*\{[^}]*animation:/);
+    expect(css).toMatch(/prefers-reduced-motion:\s*reduce[^{]*\{\s*\.ls-logo[^}]*animation:\s*none/);
+  });
+
   it('removes all banned neon cyan, magenta, orange, and lime values from HUD and CSS', () => {
     const banned = [
       '#00f2fe',
@@ -258,7 +267,10 @@ describe('Paso 3.6 Minimalist Golden Hour HUD & Mobile Layout Integrity', () => 
     }
   });
 
-  it('opens the 3-map live preview picker on play and forwards chosen mapId on confirm', () => {
+  it.each([
+    { rule: 'kills', scoreLimit: 100, timeLimitSec: 0 },
+    { rule: 'time', scoreLimit: 0, timeLimitSec: 300 },
+  ])('requires an objective, then opens the 3D picker before starting local $rule', ({ rule, scoreLimit, timeLimitSec }) => {
     const prevWindow = (globalThis as { window?: unknown }).window;
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
@@ -281,10 +293,10 @@ describe('Paso 3.6 Minimalist Golden Hour HUD & Mobile Layout Integrity', () => 
       }),
       querySelectorAll: (sel: string) => {
         if (sel === '[data-rule]') {
-          return [{
-            dataset: { rule: 'kills' },
-            addEventListener: (_ev: string, fn: () => void) => listeners.set('rule:kills', fn),
-          }];
+          return ['kills', 'time'].map((id) => ({
+            dataset: { rule: id },
+            addEventListener: (_ev: string, fn: () => void) => listeners.set('rule:' + id, fn),
+          }));
         }
         if (sel === '[data-pick-map]') {
           return ['neonBlocks', 'cargoShip', 'brickHouse'].map((id) => ({
@@ -297,7 +309,7 @@ describe('Paso 3.6 Minimalist Golden Hour HUD & Mobile Layout Integrity', () => 
     } as unknown as HTMLElement;
 
     const previews: Array<string | null> = [];
-    let startedMap: string | undefined;
+    const started: unknown[] = [];
     let ctrl: MenuController | null = null;
     try {
       ctrl = new MenuController(
@@ -313,7 +325,7 @@ describe('Paso 3.6 Minimalist Golden Hour HUD & Mobile Layout Integrity', () => 
           volume: 0.7,
         },
         {
-          onStart: (cfg) => { startedMap = cfg.mapId; },
+          onStart: (cfg) => { started.push(cfg); },
           onResume: () => {},
           onSettingsChange: () => {},
           onCreateOnlineRoom: () => {},
@@ -325,7 +337,14 @@ describe('Paso 3.6 Minimalist Golden Hour HUD & Mobile Layout Integrity', () => 
       );
 
       ctrl.showStartMenu();
-      listeners.get('rule:kills')!();
+      expect(fakeRoot.innerHTML).toContain('id="tab-local"');
+      expect(fakeRoot.innerHTML).not.toContain('data-pick-map');
+      listeners.get('#btn-play')!();
+      expect(previews).toEqual([]);
+      expect(started).toEqual([]);
+      listeners.get('rule:' + rule)!();
+      expect(fakeRoot.innerHTML).toContain('id="btn-play"');
+      expect(fakeRoot.innerHTML).not.toContain('data-pick-map');
       listeners.get('#btn-play')!();
 
       expect(fakeRoot.innerHTML).toContain('mp-shell');
@@ -339,8 +358,11 @@ describe('Paso 3.6 Minimalist Golden Hour HUD & Mobile Layout Integrity', () => 
       expect(previews.at(-1)).toBe('cargoShip');
       expect(fakeRoot.innerHTML).toContain('JUGAR EN BARCO DE CARGA');
 
+      expect(started).toEqual([]);
       listeners.get('#btn-map-confirm')!();
-      expect(startedMap).toBe('cargoShip');
+      expect(started).toEqual([
+        expect.objectContaining({ mapId: 'cargoShip', matchRule: rule, scoreLimit, timeLimitSec }),
+      ]);
       expect(previews.at(-1)).toBe('cargoShip');
     } finally {
       ctrl?.dispose();

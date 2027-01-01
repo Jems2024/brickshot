@@ -1,3 +1,4 @@
+import { menuIcon, menuLogo, modeIcons } from './MenuIcons.ts';
 import { getMapMeta, MAP_CATALOG } from '../arena/ArenaBlueprint.ts';
 import {
   isForcedLandscapeActive,
@@ -22,6 +23,7 @@ import type {
 } from '../core/Types.ts';
 import {
   DEFAULT_LOADOUT,
+  NET_CONFIG,
   getMatchRuleLimits,
   type RoomSummary,
   sanitizeLoadoutPair,
@@ -158,7 +160,7 @@ export function buildSummaryLeaderboard(
     .slice(0, Math.max(1, limit));
 }
 
-function escapeSummaryHtml(text: string): string {
+function escapeMenuHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -293,10 +295,6 @@ export class MenuController {
     if (chip) {
       chip.textContent = wsConnected ? '[WS] ONLINE' : `${backend.toUpperCase()} ACTIVO`;
     }
-    const hw = this.root.querySelector('#cm-hw-status');
-    if (hw) {
-      hw.textContent = `${backend.toUpperCase()} ACTIVO`;
-    }
   }
 
   setRooms(rooms: RoomSummary[]): void {
@@ -413,7 +411,7 @@ export class MenuController {
     return `
       <header class="cm-topbar">
         <div class="cm-brand" data-nav="play">
-          <span class="cm-logo-cube" aria-hidden="true"></span>
+          ${menuLogo}
           <span class="cm-brand-text">BRICK<span class="cm-brand-accent">SHOT</span></span>
         </div>
         <nav class="cm-nav" aria-label="Menú principal">
@@ -421,8 +419,7 @@ export class MenuController {
             .map(
               (item) => `
             <button type="button" class="cm-nav-btn ${this.page === item.id ? 'active' : ''}" data-nav="${item.id}">
-              <span>${item.label}</span>
-              ${this.page === item.id ? '<i class="cm-nav-dot"></i>' : ''}
+              ${menuIcon(item.id)}<span>${item.label}</span>
             </button>`,
             )
             .join('')}
@@ -432,7 +429,7 @@ export class MenuController {
             <i class="cm-dot ${this.wsConnected ? 'online' : ''}"></i>
             <span id="cm-status-text">${statusText}</span>
           </span>
-          <span class="cm-user-name">${this.settings.nickname}</span>
+          <span class="cm-user-name">${escapeMenuHtml(this.settings.nickname)}</span>
           <span class="cm-ver">${APP_VERSION}</span>
         </div>
       </header>
@@ -448,8 +445,8 @@ export class MenuController {
         (r) => `
         <div class="room-row">
           <div>
-            <b style="color:#00f0ff">${r.roomCode}</b>
-            <span class="room-meta">${r.mode === 'tdm' ? 'TDM' : 'SOLO'} · ${getMapMeta(r.mapId ?? 'neonBlocks').name} · ${r.matchRule === 'time' ? '3 MIN' : '50 KILLS'} · ${r.humans}J+${r.bots}B</span>
+            <b class="cm-room-code">${r.roomCode}</b>
+            <span class="room-meta">${r.mode === 'tdm' ? 'TDM' : 'SOLO'} · ${getMapMeta(r.mapId ?? 'neonBlocks').name} · ${r.matchRule === 'time' ? `${NET_CONFIG.TIME_LIMIT_SEC / 60} MIN` : `${NET_CONFIG.SCORE_LIMIT} BAJAS`} · ${r.humans}J+${r.bots}B</span>
           </div>
           <button type="button" class="cm-chip active" data-join-code="${r.roomCode}">UNIRSE</button>
         </div>`,
@@ -474,30 +471,20 @@ export class MenuController {
 
   private renderRulePicker(): string {
     const warn = this.ruleWarning && this.selectedRule === null;
-    const reqTag =
-      this.selectedRule === null
-        ? '<span class="cm-rule-req">OBLIGATORIO</span>'
-        : '';
     return `
       <div class="cm-field">
-        <span class="cm-field-lbl">ELIGE TIPO DE PARTIDA${reqTag}</span>
-        <div class="cm-rule-grid">
-          <button type="button" class="cm-rule-card ${this.selectedRule === 'kills' ? 'active' : ''} ${warn ? 'needs-pick' : ''}" data-rule="kills">
-            <span class="cm-rule-top">
-              <span class="cm-rule-title">POR KILLS</span>
-              <span class="cm-rule-badge">100</span>
-            </span>
-            <span class="cm-rule-sub">Primero en 100 bajas</span>
+        <span class="cm-field-lbl">OBJETIVO</span>
+        <div class="cm-rule-grid" role="group" aria-label="Objetivo de la partida">
+          <button type="button" class="cm-rule-card ${this.selectedRule === 'kills' ? 'active' : ''} ${warn ? 'needs-pick' : ''}"
+            data-rule="kills" aria-pressed="${this.selectedRule === 'kills'}">
+            ${menuIcon('target')} ${NET_CONFIG.SCORE_LIMIT} bajas
           </button>
-          <button type="button" class="cm-rule-card ${this.selectedRule === 'time' ? 'active' : ''} ${warn ? 'needs-pick' : ''}" data-rule="time">
-            <span class="cm-rule-top">
-              <span class="cm-rule-title">POR TIEMPO</span>
-              <span class="cm-rule-badge">5 MIN</span>
-            </span>
-            <span class="cm-rule-sub">Más bajas en 05:00</span>
+          <button type="button" class="cm-rule-card ${this.selectedRule === 'time' ? 'active' : ''} ${warn ? 'needs-pick' : ''}"
+            data-rule="time" aria-pressed="${this.selectedRule === 'time'}">
+            ${menuIcon('clock')} ${NET_CONFIG.TIME_LIMIT_SEC / 60} minutos
           </button>
         </div>
-        <div class="cm-rule-hint ${warn ? 'visible' : ''}" id="cm-rule-hint">Selecciona primero si quieres jugar por 100 Kills o por 5 Minutos.</div>
+        <div class="cm-rule-hint ${warn ? 'visible' : ''}" role="alert" id="cm-rule-hint">Elige un objetivo para continuar.</div>
       </div>
     `;
   }
@@ -506,50 +493,38 @@ export class MenuController {
     const prim = WEAPON_STATS[this.config.loadout[0]];
     const sec = WEAPON_STATS[this.config.loadout[1]];
     const teamLabel = this.config.playerTeam === 'red' ? 'ROJO' : 'AZUL';
-    const ruleSummary =
-      this.selectedRule === 'time'
-        ? '5 MIN'
-        : this.selectedRule === 'kills'
-          ? '100 KILLS'
-          : 'ELIGE KILLS O TIEMPO';
-    const playCtaLabel =
-      this.selectedRule === 'time'
-        ? '▶ JUGAR · 5 MINUTOS'
-        : this.selectedRule === 'kills'
-          ? '▶ JUGAR · 100 KILLS'
-          : 'ELIGE KILLS O TIEMPO PARA JUGAR';
-
     const modeBody =
       this.tab === 'local'
         ? `
           <div class="cm-field">
-            <span class="cm-field-lbl">DIFICULTAD</span>
-            <div class="cm-seg-inline">
-              <button type="button" class="cm-chip ${this.config.difficulty === 'easy' ? 'active' : ''}" data-diff="easy">FÁCIL</button>
-              <button type="button" class="cm-chip ${this.config.difficulty === 'normal' ? 'active' : ''}" data-diff="normal">NORMAL</button>
-              <button type="button" class="cm-chip ${this.config.difficulty === 'veteran' ? 'active' : ''}" data-diff="veteran">VETERANO</button>
+            <span class="cm-field-lbl">MODO DE JUEGO</span>
+            <div class="cm-seg-inline cm-modes" role="group" aria-label="Modo de juego">
+              <button type="button" class="cm-chip ${this.config.mode === 'tdm' ? 'active' : ''}"
+                data-mode="tdm" aria-pressed="${this.config.mode === 'tdm'}">${modeIcons.tdm} Por equipos</button>
+              <button type="button" class="cm-chip ${this.config.mode === 'ffa' ? 'active' : ''}"
+                data-mode="ffa" aria-pressed="${this.config.mode === 'ffa'}">${modeIcons.ffa} Solo vs. bots</button>
             </div>
           </div>
-
           <div class="cm-field">
-            <span class="cm-field-lbl">MODO</span>
-            <div class="cm-seg-inline">
-              <button type="button" class="cm-chip ${this.config.mode === 'tdm' ? 'active' : ''}" data-mode="tdm">EQUIPO VS EQUIPO</button>
-              <button type="button" class="cm-chip ${this.config.mode === 'ffa' ? 'active' : ''}" data-mode="ffa">SOLO VS BOTS</button>
+            <span class="cm-field-lbl">DIFICULTAD DE LOS BOTS</span>
+            <div class="cm-seg-inline" role="group" aria-label="Dificultad de los bots">
+              ${(['easy', 'normal', 'veteran'] as const).map((level, index) => {
+                const active = this.config.difficulty === level;
+                return `<button type="button" class="cm-chip ${active ? 'active' : ''}" data-diff="${level}" aria-pressed="${active}">
+                  <span class="cm-tier" aria-hidden="true"><i></i><i></i><i></i></span>
+                  ${['Fácil', 'Normal', 'Veterano'][index]}
+                </button>`;
+              }).join('')}
             </div>
           </div>
-
           ${this.renderRulePicker()}
-
-          <div class="cm-summary-line">
-            EQUIPO <b>${teamLabel}</b> · ${ruleSummary} · ${prim.displayName} / ${sec.displayName}
-          </div>
-
-          <button type="button" class="cm-btn-cta ${this.selectedRule === null ? 'locked' : ''}" id="btn-play">${playCtaLabel}</button>
+          <button type="button" class="cm-btn-cta" id="btn-play">
+            ${this.selectedRule ? menuIcon('play') + ' JUGAR' : 'ELIGE UN OBJETIVO'}
+          </button>
         `
         : `
           <div class="cm-field-row">
-            <input id="lobby-nick" class="cm-input" maxlength="16" value="${this.settings.nickname}" placeholder="Operador..." />
+            <input id="lobby-nick" class="cm-input" maxlength="16" value="${escapeMenuHtml(this.settings.nickname)}" placeholder="Operador..." />
             <button type="button" class="cm-chip ${this.fillBots ? 'active' : ''}" id="btn-toggle-bots">${this.fillBots ? 'BOTS SÍ' : 'BOTS NO'}</button>
           </div>
           <div class="cm-seg-inline">
@@ -565,11 +540,11 @@ export class MenuController {
             <input id="lobby-code" class="cm-input cm-code-input" maxlength="6" value="${this.joinCode}" placeholder="CÓDIGO" />
             <button type="button" class="cm-btn-ghost" id="btn-join-room">UNIRSE</button>
           </div>
-          <div class="lobby-error ${this.lobbyError ? 'visible' : ''}" id="lobby-error">${this.lobbyError}</div>
+          <div class="lobby-error ${this.lobbyError ? 'visible' : ''}" id="lobby-error">${escapeMenuHtml(this.lobbyError)}</div>
           <details class="cm-details" ${this.serverUrl ? 'open' : ''}>
             <summary>SERVIDOR WS & LINK COMPARTIBLE</summary>
             <div class="cm-details-body">
-              <input id="lobby-server-url" class="cm-input" value="${this.serverUrl}" placeholder="https://brickshot.onrender.com" />
+              <input id="lobby-server-url" class="cm-input" value="${escapeMenuHtml(this.serverUrl)}" placeholder="https://brickshot.onrender.com" />
               <button type="button" class="cm-btn-ghost cm-btn-full" id="btn-copy-lobby-link">${this.copyLinkFeedback ? '¡LINK COPIADO!' : 'COPIAR LINK SALA'}</button>
             </div>
           </details>
@@ -582,10 +557,13 @@ export class MenuController {
 
     return `
       <main class="cm-page cm-page-play">
-        <section class="cm-glass cm-play-panel">
+        <section class="cm-play-panel cm-${this.tab}">
+          <h1 class="cm-quick-title">${this.tab === 'local' ? 'PARTIDA RÁPIDA' : 'PARTIDA ONLINE'}</h1>
           <div class="cm-mode-tabs">
-            <button type="button" class="cm-mode-tab ${this.tab === 'local' ? 'active' : ''}" id="tab-local">LOCAL (BOTS)</button>
-            <button type="button" class="cm-mode-tab ${this.tab === 'online' ? 'active' : ''}" id="tab-online">MULTIJUGADOR ONLINE</button>
+            <button type="button" class="cm-mode-tab ${this.tab === 'local' ? 'active' : ''}" id="tab-local"
+              aria-pressed="${this.tab === 'local'}">${menuIcon('local')} Local</button>
+            <button type="button" class="cm-mode-tab ${this.tab === 'online' ? 'active' : ''}" id="tab-online"
+              aria-pressed="${this.tab === 'online'}">${menuIcon('net')} Online</button>
           </div>
           ${modeBody}
         </section>
@@ -593,11 +571,6 @@ export class MenuController {
         <div class="cm-play-shortcuts">
           <button type="button" class="cm-mini-link" data-nav="team">EQUIPO: <b class="${this.config.playerTeam === 'red' ? 't-red' : 't-blue'}">${teamLabel}</b></button>
           <button type="button" class="cm-mini-link" data-nav="arsenal">ARMAMENTO: <b>${prim.displayName} / ${sec.displayName}</b></button>
-        </div>
-
-        <div class="cm-hw-badge">
-          <div><i class="cm-dot online"></i> <span id="cm-hw-status">${this.activeBackendLabel.toUpperCase()} ACTIVO</span></div>
-          <small>${APP_VERSION} // 60 FPS</small>
         </div>
       </main>
     `;
@@ -982,7 +955,7 @@ export class MenuController {
       el.setAttribute?.('aria-pressed', String(selected));
       const stateEl = el.querySelector?.('.mp-state');
       if (stateEl) {
-        stateEl.textContent = selected ? '✓ EN VISTA PREVIA' : 'VER MAPA';
+        stateEl.textContent = selected ? '✓ SELECCIONADO' : 'VER MAPA';
       }
     }
     confirmBtn.textContent = this.getMapConfirmLabel(picked);
@@ -991,7 +964,7 @@ export class MenuController {
 
   private renderMapPicker(): string {
     const currentMap = this.config.mapId ?? 'neonBlocks';
-    const ruleLabel = this.selectedRule === 'time' ? '5 MIN' : '100 KILLS';
+    const ruleLabel = this.selectedRule === 'time' ? `${NET_CONFIG.TIME_LIMIT_SEC / 60} MIN` : `${NET_CONFIG.SCORE_LIMIT} BAJAS`;
     const modeLabel = this.mapPickerMode === 'online' ? 'ONLINE' : 'LOCAL';
     const confirmLabel = this.getMapConfirmLabel(currentMap);
 
@@ -1005,7 +978,7 @@ export class MenuController {
           </div>
           <div class="mp-name">${m.name}</div>
           <div class="mp-sub">${m.subtitle}</div>
-          <div class="mp-state">${selected ? '✓ EN VISTA PREVIA' : 'VER MAPA'}</div>
+          <div class="mp-state">${selected ? '✓ SELECCIONADO' : 'VER MAPA'}</div>
         </button>
       `;
     }).join('');
@@ -1014,7 +987,7 @@ export class MenuController {
       <div class="mp-shell" role="dialog" aria-label="Seleccionar mapa">
         <header class="mp-top">
           <div class="mp-top-left">
-            <span class="mp-kicker">BRICKSHOT // ESCENARIOS</span>
+            <span class="mp-kicker">${menuLogo} BRICKSHOT</span>
             <h1 class="mp-title">ELIGE EL MAPA</h1>
           </div>
           <div class="mp-pills">
@@ -1422,7 +1395,7 @@ export class MenuController {
       <div class="cm-modal-scrim">
         <div class="cm-glass cm-corners cm-pause-card">
           <div class="cm-pause-head">
-            <div class="cm-brand-text" style="font-size:28px">PAUSA</div>
+            <div class="cm-pause-title">${menuLogo} PAUSA</div>
             <span class="cm-tag">${onlineRoomCode ? `SALA ${onlineRoomCode}` : 'ESC'}</span>
           </div>
 
@@ -1566,7 +1539,7 @@ export class MenuController {
           <div class="${rowClass}">
             <div class="ms-board-player">
               <span class="ms-board-rank">${idx + 1}.</span>
-              <span class="ms-board-name">${escapeSummaryHtml(cleanName)}${showYou ? ' <span class="ms-you">(TÚ)</span>' : ''}</span>
+              <span class="ms-board-name">${escapeMenuHtml(cleanName)}${showYou ? ' <span class="ms-you">(TÚ)</span>' : ''}</span>
             </div>
             <div class="ms-board-kd">${row.kills} BAJAS / ${row.deaths} MUERTES</div>
             <div class="ms-board-score">
@@ -1581,16 +1554,16 @@ export class MenuController {
 
     this.root.innerHTML = `
       <div class="cm-modal-scrim ms-scrim">
-        <div class="ms-scrim-tag">BRICKSHOT // RESUMEN DE PARTIDA</div>
-        <div class="ms-card ${outcomeClass}" role="dialog" aria-modal="true" aria-label="${escapeSummaryHtml(summary.winnerText)}">
+        <div class="ms-scrim-tag">${menuLogo} RESUMEN DE PARTIDA</div>
+        <div class="ms-card ${outcomeClass}" role="dialog" aria-modal="true" aria-label="${escapeMenuHtml(summary.winnerText)}">
           <span class="ms-corner ms-corner-tl" aria-hidden="true"></span>
           <span class="ms-corner ms-corner-tr" aria-hidden="true"></span>
           <span class="ms-corner ms-corner-bl" aria-hidden="true"></span>
           <span class="ms-corner ms-corner-br" aria-hidden="true"></span>
 
           <header class="ms-header">
-            <h1 class="ms-title">${escapeSummaryHtml(summary.winnerText)}</h1>
-            <div class="ms-subtitle">PARTIDA FINALIZADA • ${escapeSummaryHtml(mapLabel)}</div>
+            <h1 class="ms-title">${escapeMenuHtml(summary.winnerText)}</h1>
+            <div class="ms-subtitle">PARTIDA FINALIZADA • ${escapeMenuHtml(mapLabel)}</div>
           </header>
 
           <section class="ms-teams-bar" aria-label="${solo ? 'Marcador individual' : 'Marcador de equipos'}">

@@ -935,6 +935,22 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
       const hipsY = hips.getWorldPosition(new THREE.Vector3()).y;
       expect(hipsY, `cycle ${cycle} background hipsY`).toBeLessThan(1.5);
     }
+    // The exported head points along +Z. Test the actual menu yaw, not just
+    // individual neck angles, since the rifle clip also rotates the spine.
+    for (const [page, yaw, eye] of [
+      ['team', Math.PI + 0.34, new THREE.Vector3(0, 0, 1)],
+      ['lobby', Math.PI + 0.37, new THREE.Vector3(-0.42, 0, 2.04).normalize()],
+    ] as const) {
+      swapTrooper.setShowcasePose(page);
+      swapTrooper.setWeaponVisible(true);
+      const visor = swapTrooper.root.getObjectByName('mixamorigHead')!;
+      for (let frame = 0; frame < 80; frame++) {
+        swapTrooper.updateVisual(0.02, zeroPos, yaw, 0);
+        if (frame < 12) continue;
+        const gaze = new THREE.Vector3(0, 0, 1).applyQuaternion(visor.getWorldQuaternion(new THREE.Quaternion()));
+        expect(gaze.dot(eye), `${page} visor frame ${frame}`).toBeGreaterThan(0.96);
+      }
+    }
     swapTrooper.dispose();
 
     // 2. All 10 weapons stay physically gripped by both right and left palms in team showcase.
@@ -960,6 +976,16 @@ describe('Paso 3.5 BlockCharacterMesh & RemoteCombatants animations', () => {
 
       expect(rPalm.distanceTo(gR), `${wid} rPalm->gripR`).toBeLessThan(0.06);
       expect(lPalm.distanceTo(gL), `${wid} lPalm->gripL`).toBeLessThan(0.08);
+      // The support fingers wrap under long weapons rather than pointing past the muzzle.
+      if (wid !== 'snap9' && wid !== 'eagle50') {
+        const joint = (name: string) => wMount.worldToLocal(
+          trooper.root.getObjectByName('mixamorigLeftHandIndex' + name)!.getWorldPosition(new THREE.Vector3()),
+        );
+        const knuckle = joint('2');
+        const fingertip = joint('4');
+        expect(fingertip.y, `${wid} support fingers`).toBeGreaterThan(knuckle.y);
+        expect(Math.abs(fingertip.z - knuckle.z), `${wid} finger reach`).toBeLessThan(0.055);
+      }
       trooper.dispose();
     }
 

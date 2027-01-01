@@ -9,6 +9,13 @@
     <meta name="apple-mobile-web-app-title" content="BRICKSHOT" />
     <meta name="theme-color" content="#0d1226" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <style>
+      /* First paint while the game module and its stylesheet are still in flight. */
+      .ls-overlay { position: fixed; inset: 0; display: grid; place-items: center; background: #0d1420; }
+      .ls-logo { display: flex; align-items: center; gap: .34em; font: italic 1000 clamp(28px, min(8vw, 13vh), 86px)/1 "Arial Black", system-ui, sans-serif; letter-spacing: -.06em; color: #fffaf3; }
+      .ls-logo svg { width: 1.5em; height: 1.5em; }
+      .ls-logo b { color: #ffbc53; }
+    </style>
     <title>BRICKSHOT — FPS de Bloques 3D</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='8' y='20' width='48' height='36' rx='6' fill='%23ff5e0e'/%3E%3Crect x='14' y='10' width='16' height='12' rx='4' fill='%23facc15'/%3E%3Crect x='34' y='10' width='16' height='12' rx='4' fill='%2326b7e8'/%3E%3C/svg%3E" />
     <script>
@@ -33,31 +40,23 @@
       <div id="hud-root"></div>
       <div id="mobile-controls-root" class="hidden"></div>
       <div id="menu-root"></div>
-      <div id="loading-root" class="ls-overlay ls-mode-full" aria-live="polite">
-        <div class="ls-kicker">BRICKSHOT // SISTEMA DE DESPLIEGUE</div>
-        <div class="ls-card">
-          <span class="ls-corner ls-corner-tl" aria-hidden="true"></span>
-          <span class="ls-corner ls-corner-tr" aria-hidden="true"></span>
-          <span class="ls-corner ls-corner-bl" aria-hidden="true"></span>
-          <span class="ls-corner ls-corner-br" aria-hidden="true"></span>
-          <div class="ls-head">
-            <span class="ls-spinner" aria-hidden="true"></span>
-            <div class="ls-head-copy">
-              <div class="ls-title-row">
-                <h2 class="ls-title">BRICKSHOT</h2>
-                <span class="ls-badge">INICIANDO</span>
-              </div>
-              <div class="ls-sub">CARGANDO MOTOR 3D</div>
-            </div>
-          </div>
-          <div class="ls-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="8">
-            <div class="ls-bar-fill" style="width:8%"></div>
-          </div>
-          <div class="ls-meta">
-            <span class="ls-detail">Iniciando motor 3D...</span>
-            <span class="ls-pct">8%</span>
-          </div>
-          <div class="ls-tip">Preparando arena, armas y soldados tácticos...</div>
+      <div id="loading-root" class="ls-overlay ls-mode-full" role="progressbar"
+           aria-label="Cargando BRICKSHOT" aria-valuenow="0">
+        <div class="ls-logo" aria-hidden="true">
+          <svg class="cm-logo" viewBox="0 0 50 51">
+            <path fill="#ffb033" d="M1 15L25 25V48L1 38Z"/>
+            <path fill="#cb661c" d="M25 25L49 15V38L25 48Z"/>
+            <path fill="#ffd679" d="M1 15L25 5L49 15L25 25Z"/>
+            <path fill="none" stroke="#ffebac" d="M1 15L25 25L49 15"/>
+            <g id="logo-stud">
+              <path fill="#ffb033" d="M20 7v3a5 2.4 0 0 0 10 0V7"/>
+              <ellipse cx="25" cy="7" rx="5" ry="2.4" fill="#ffebac"/>
+            </g>
+            <use href="#logo-stud" x="-11" y="5"/>
+            <use href="#logo-stud" x="11" y="5"/>
+            <use href="#logo-stud" y="10"/>
+          </svg>
+          <span>BRICK<b>SHOT</b></span>
         </div>
       </div>
     </div>

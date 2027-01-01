@@ -322,6 +322,7 @@ export class BlockCharacterMesh {
   private meshyRestQuats = new Map<string, THREE.Quaternion>();
   private meshyRestPositions = new Map<string, THREE.Vector3>();
   private meshyPostureSavedQuats = new Map<string, THREE.Quaternion>();
+  private readonly postureQuatPool: THREE.Quaternion[] = [];
   private meshyRightHand: THREE.Object3D | null = null;
   private meshyLeftHand: THREE.Object3D | null = null;
   private meshyPalmLocalY = 5.5;
@@ -735,6 +736,15 @@ export class BlockCharacterMesh {
     const lFore = this.meshyBones.get('mixamorigLeftForeArm');
     const lHand = this.meshyLeftHand;
 
+    // Lower the dominant arm from the shoulder. The support arm follows the final grip
+    // through IK. Keep the two original palm samples for the clip's barrel direction.
+    const rArm = this.meshyBones.get('mixamorigRightArm');
+    const showcase = this.showcasePose !== 'combat' && !!(rArm && rFore && lArm && lFore && lHand);
+    if (showcase) {
+      this.tmpHalfQ.setFromAxisAngle(this.axisX, isPistol ? -0.32 : -0.20);
+      this.rotateMeshyBoneInRootSpace(rArm, 'mixamorigRightArm', this.tmpHalfQ);
+    }
+
     const snapWeaponToPalmR = (yMult: number, zMult: number): void => {
       this.meshyRightHand!.updateWorldMatrix(true, false);
       this.tmpInvRoot.copy(this.root.matrixWorld).invert();
@@ -744,7 +754,7 @@ export class BlockCharacterMesh {
         .applyMatrix4(this.tmpInvRoot);
       // Offset the palm toward the outside of the grip to leave space for the curled fingers.
       this.tmpGripOffset
-        .set(bp.handRightLocal.x * ws * 0.85, bp.handRightLocal.y * ws * yMult, bp.handRightLocal.z * ws * zMult)
+        .set(bp.handRightLocal.x * ws * (showcase ? 1.10 : 0.85), bp.handRightLocal.y * ws * yMult, bp.handRightLocal.z * ws * zMult)
         .applyQuaternion(this.weaponMount.quaternion);
       this.weaponMount.position.copy(this.tmpPalmR).sub(this.tmpGripOffset);
     };
@@ -775,6 +785,12 @@ export class BlockCharacterMesh {
         this.tmpHandX.set(-1, 0, 0).applyQuaternion(this.tmpWeaponWorldQ).normalize();
         this.tmpHandY.set(0, 1, 0).applyQuaternion(this.tmpWeaponWorldQ).normalize();
         this.tmpHandZ.set(0, 0, -1).applyQuaternion(this.tmpWeaponWorldQ).normalize();
+      } else if (showcase) {
+        // The glove wraps around the side of the guard, with the thumb alongside the barrel.
+        this.tmpHandX.set(-0.88, -0.47, 0).applyQuaternion(this.tmpWeaponWorldQ).normalize();
+        this.tmpHandY.set(-0.38, 0.71, -0.58).applyQuaternion(this.tmpWeaponWorldQ).normalize();
+        this.tmpHandZ.crossVectors(this.tmpHandX, this.tmpHandY).normalize();
+        this.tmpHandY.crossVectors(this.tmpHandZ, this.tmpHandX).normalize();
       } else {
         // Cradle handguard from below-left: palm faces (+0.50, +0.86, 0), negated = (-0.50, -0.86, 0).
         this.tmpHandX.set(-0.50, -0.86, 0).applyQuaternion(this.tmpWeaponWorldQ).normalize();
@@ -792,6 +808,18 @@ export class BlockCharacterMesh {
         this.meshyLeftHandBasisLocalQ,
         this.tmpTargetBasisW,
       );
+      if (showcase) {
+        // This Mixamo rig uses the index chain for all four gloved fingers.
+        this.poseGloveJoint('mixamorigRightHandIndex1', 0.20, 0.14, -1);
+        this.poseGloveJoint('mixamorigRightHandIndex2', -0.8, 0, -0.6);
+        this.poseGloveJoint('mixamorigRightHandIndex3', -0.88, 0, 0.45);
+        if (!isPistol) {
+          this.poseGloveJoint('mixamorigLeftHandIndex1', 0.9, -0.25, -0.36);
+          this.poseGloveJoint('mixamorigLeftHandIndex2', 0.6, 0.8, 0);
+          this.poseGloveJoint('mixamorigLeftHandIndex3', -0.42, 0.9, 0);
+          this.poseGloveJoint('mixamorigLeftHandThumb1', 0, 0.95, -0.3);
+        }
+      }
     };
 
     // Seat the palm below and behind the foregrip so the curled fingertips rest on it.
@@ -799,8 +827,8 @@ export class BlockCharacterMesh {
       if (!lArm || !lFore || !lHand) return;
       this.weaponMount.updateWorldMatrix(true, false);
       this.ikTargetWorld.set(
-        bp.handLeftLocal.x * ws - (isPistol ? 0.009 : 0),
-        bp.handLeftLocal.y * ws - (isPistol ? 0.044 : 0.025),
+        bp.handLeftLocal.x * ws - (showcase ? 0.014 : isPistol ? 0.009 : 0),
+        bp.handLeftLocal.y * ws - (isPistol ? 0.044 : showcase ? 0.04 : 0.025),
         bp.handLeftLocal.z * ws + (isPistol ? 0.056 : 0.042),
       );
       this.ikTargetWorld.applyMatrix4(this.weaponMount.matrixWorld);
@@ -829,7 +857,7 @@ export class BlockCharacterMesh {
     if (isPistol) {
       // Compact two-handed Weaver pistol stance aims straight forward along root -Z (+ smoothed pitch),
       // seated solidly inside the right hand palm with left hand cupping the grip.
-      this.tmpEuler.set(this.showcasePose === 'combat' ? this.smoothedAimPitch : 0, 0, 0, 'YXZ');
+      this.tmpEuler.set(this.showcasePose === 'combat' ? this.smoothedAimPitch : showcase ? -0.15 : 0, 0, 0, 'YXZ');
       this.weaponMount.quaternion.setFromEuler(this.tmpEuler);
       snapWeaponToPalmR(1.42, 0.80);
       seatSupportWrist();
@@ -865,6 +893,10 @@ export class BlockCharacterMesh {
         this.tmpY.crossVectors(this.tmpZ, this.tmpX).normalize();
         this.tmpBasis.makeBasis(this.tmpX, this.tmpY, this.tmpZ);
         this.weaponMount.quaternion.setFromRotationMatrix(this.tmpBasis);
+        if (showcase) {
+          this.tmpQuat.setFromAxisAngle(this.axisX, -0.16);
+          this.weaponMount.quaternion.multiply(this.tmpQuat);
+        }
 
         snapWeaponToPalmR(1.0, 1.0);
 
@@ -878,6 +910,18 @@ export class BlockCharacterMesh {
 
     this.weaponMount.position.copy(this.tmpPalmR);
     this.weaponMount.quaternion.identity();
+  }
+
+  private poseGloveJoint(name: string, x: number, y: number, z: number): void {
+    const joint = this.meshyBones.get(name);
+    const child = joint?.children[0];
+    if (!joint || !child) return;
+    joint.getWorldQuaternion(this.tmpBoneWorldQ);
+    this.tmpVecA.copy(child.position).normalize();
+    this.tmpVecB.set(x, y, z).normalize().applyQuaternion(this.tmpWeaponWorldQ).applyQuaternion(this.tmpBoneWorldQ.invert());
+    this.tmpDeltaQ.setFromUnitVectors(this.tmpVecA, this.tmpVecB);
+    this.saveMeshyBoneQuat(name);
+    joint.quaternion.multiply(this.tmpHalfQ.identity().rotateTowards(this.tmpDeltaQ, 0.56));
   }
 
   private buildSkeletalTrooper(
@@ -1378,7 +1422,9 @@ export class BlockCharacterMesh {
     const bone = this.meshyBones.get(name);
     if (!bone) return;
     if (!this.meshyPostureSavedQuats.has(name)) {
-      this.meshyPostureSavedQuats.set(name, bone.quaternion.clone());
+      const index = this.meshyPostureSavedQuats.size;
+      const saved = this.postureQuatPool[index] ??= new THREE.Quaternion();
+      this.meshyPostureSavedQuats.set(name, saved.copy(bone.quaternion));
     }
   }
 
@@ -1427,7 +1473,7 @@ export class BlockCharacterMesh {
    */
   private applyMeshyUprightPosture(isRun: boolean, aimPitch = 0, isCrouch = false): void {
     if (this.currentClipName === 'walk_rifle') {
-      // Align rifle palm-to-palm yaw straight forward (-Z) on spine1+spine2 without touching head/neck.
+      // Keep the walk cycle, but open the shoulders slightly for the menu camera.
       const s1 = this.meshyBones.get('mixamorigSpine1');
       const s2 = this.meshyBones.get('mixamorigSpine2');
       if (
@@ -1447,7 +1493,7 @@ export class BlockCharacterMesh {
         const dz = this.tmpPalmL.z - this.tmpPalmR.z;
         if (dx * dx + dz * dz > 1e-4) {
           const curYaw = THREE.MathUtils.clamp(Math.atan2(-dx, -dz), -0.95, 0.95);
-          const fixYaw = -curYaw * 0.92;
+          const fixYaw = -curYaw * 0.92 + (this.showcasePose === 'combat' ? 0 : 0.17);
           this.tmpHalfQ.setFromAxisAngle(this.axisY, fixYaw * 0.5);
           this.rotateMeshyBoneInRootSpace(s1, 'mixamorigSpine1', this.tmpHalfQ);
           this.rotateMeshyBoneInRootSpace(s2, 'mixamorigSpine2', this.tmpHalfQ);
@@ -1456,6 +1502,9 @@ export class BlockCharacterMesh {
       if (this.shootKick > 0.01) {
         this.applyMeshyPostureDelta('mixamorigSpine2', -this.shootKick * 0.06);
       }
+      const neck = this.meshyBones.get('mixamorigNeck');
+      const head = this.meshyBones.get('mixamorigHead');
+      if (this.showcasePose !== 'combat' && neck && head) this.alignMeshyGaze(neck, head, aimPitch);
       return;
     }
 
@@ -1527,7 +1576,13 @@ export class BlockCharacterMesh {
       this.rotateMeshyBoneInRootSpace(spine2, 'mixamorigSpine2', this.tmpHalfQ);
     }
 
-    // 4. Align head & neck gaze toward (0, sin(aimPitch), -cos(aimPitch)) in root space.
+    this.alignMeshyGaze(neck, head, aimPitch);
+  }
+
+  private alignMeshyGaze(neck: THREE.Object3D, head: THREE.Object3D, aimPitch: number): void {
+    // Aim relative to the character, so dragging the team preview still turns the whole model.
+    const showcase = this.showcasePose !== 'combat' && this.meshyBones.has('mixamorigSpine2');
+    const gazeYaw = showcase ? (this.showcasePose === 'lobby' ? -0.5 : -0.31) + 0.055 * Math.sin(this.idleTime * 0.86) : 0;
     head.updateWorldMatrix(true, false);
     this.root.getWorldQuaternion(this.tmpRootWorldQ);
     this.tmpRootWorldQInv.copy(this.tmpRootWorldQ).invert();
@@ -1535,9 +1590,9 @@ export class BlockCharacterMesh {
     this.tmpBoneInRootQ.copy(this.tmpRootWorldQInv).multiply(this.tmpBoneWorldQ);
     // Mixamo head local +Z is face forward.
     this.tmpVecA.set(0, 0, 1).applyQuaternion(this.tmpBoneInRootQ);
-    this.tmpVecB.set(0, Math.sin(aimPitch), -Math.cos(aimPitch)).normalize();
+    this.tmpVecB.set(-Math.sin(gazeYaw) * Math.cos(aimPitch), Math.sin(aimPitch), -Math.cos(gazeYaw) * Math.cos(aimPitch));
     if (this.setDeltaBetweenUnitVectors(this.tmpVecA, this.tmpVecB, this.tmpDeltaQ)) {
-      this.tmpHalfQ.identity().slerp(this.tmpDeltaQ, 0.46);
+      this.tmpHalfQ.identity().slerp(this.tmpDeltaQ, showcase ? 0.49 : 0.46);
       this.rotateMeshyBoneInRootSpace(neck, 'mixamorigNeck', this.tmpHalfQ);
       this.rotateMeshyBoneInRootSpace(head, 'mixamorigHead', this.tmpHalfQ);
     }
@@ -1549,7 +1604,7 @@ export class BlockCharacterMesh {
     head.getWorldQuaternion(this.tmpBoneWorldQ);
     this.tmpBoneInRootQ.copy(this.tmpRootWorldQInv).multiply(this.tmpBoneWorldQ);
     this.tmpVecA.set(1, 0, 0).applyQuaternion(this.tmpBoneInRootQ);
-    const rollFix = THREE.MathUtils.clamp(this.tmpVecA.y * 0.75, -0.35, 0.35);
+    const rollFix = THREE.MathUtils.clamp(this.tmpVecA.y * (showcase ? -0.85 : 0.75), -0.35, 0.35);
     if (Math.abs(rollFix) > 1e-4) {
       this.tmpDeltaQ.setFromAxisAngle(this.axisNegZ, rollFix);
       this.rotateMeshyBoneInRootSpace(head, 'mixamorigHead', this.tmpDeltaQ);
