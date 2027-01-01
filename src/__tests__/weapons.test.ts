@@ -640,7 +640,7 @@ describe('10-Weapon Modular Brick Arsenal & 2-Weapon Loadout', () => {
 });
 
 describe('sprint viewmodel visibility', () => {
-  it('keeps every weapon low, right and away from the centre reticle while sprinting', () => {
+  it('raises every weapon while sprinting but keeps it right and away from the centre reticle', () => {
     const geom = new BrickGeometryFactory();
     const palette = new PlasticPalette();
     const builder = new BrickBuilder(geom, palette);
@@ -654,7 +654,7 @@ describe('sprint viewmodel visibility', () => {
 
       // Let the sprint blend and springs settle, sampling the bob cycle.
       let minX = Infinity;
-      let maxY = -Infinity;
+      let minY = Infinity;
       let maxZ = -Infinity;
       for (let frame = 0; frame < 180; frame++) {
         anim.update(mount, {
@@ -685,15 +685,15 @@ describe('sprint viewmodel visibility', () => {
         });
         if (frame >= 120) {
           minX = Math.min(minX, mount.position.x);
-          maxY = Math.max(maxY, mount.position.y);
+          minY = Math.min(minY, mount.position.y);
           maxZ = Math.max(maxZ, mount.position.z);
         }
       }
 
-      // Never drift left of the hip pose toward the reticle, never rise
-      // above it, and never come closer to the camera while sprinting.
-      expect(minX, id).toBeGreaterThanOrEqual(bp.hipPos.x - 0.004);
-      expect(maxY, id).toBeLessThanOrEqual(bp.hipPos.y - 0.02);
+      // Raised above the hip pose (sprint carry), shifted right away from
+      // the reticle, and never closer to the camera while sprinting.
+      expect(minX, id).toBeGreaterThanOrEqual(bp.hipPos.x + 0.02);
+      expect(minY, id).toBeGreaterThanOrEqual(bp.hipPos.y + 0.01);
       expect(maxZ, id).toBeLessThanOrEqual(bp.hipPos.z);
     }
 
