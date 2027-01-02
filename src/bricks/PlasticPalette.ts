@@ -6,7 +6,9 @@ import {
   float,
   materialAO,
   materialColor,
+  materialRoughness,
   mix,
+  mx_noise_float,
   normalLocal,
   normalView,
   normalWorld,
@@ -19,6 +21,7 @@ import {
 import { GOLDEN_HOUR_SUN_DIR } from '../arena/GoldenHourSky.ts';
 import type { PbrTextureBundle } from '../assets/AssetLibrary.ts';
 import type { PlasticColorName } from '../core/Types.ts';
+import { getIndustrialBrickMaps } from './ProceduralSurfaceMaps.ts';
 
 export const PLASTIC_HEX: Record<PlasticColorName, number> = {
   orange: 0xf96316,
@@ -314,6 +317,11 @@ function applyMoldedBrickShading(
     const groundBase = smoothstep(float(0.0), float(0.42), positionWorld.y);
     const baseAo = mix(float(1.0), mix(float(0.46), float(1.0), groundBase), vertMask);
     aoExpr = aoExpr.mul(baseAo);
+    const wMicro = mx_noise_float(positionWorld.mul(1.8));
+    const faceR = clamp(materialRoughness.add(wMicro.mul(0.07)), 0.16, 0.92);
+    mat.roughnessNode = mix(faceR, float(0.86), seamMask);
+  } else {
+    mat.roughnessNode = mix(materialRoughness, float(0.84), seamMask);
   }
   mat.aoNode = aoExpr;
 }
@@ -630,16 +638,17 @@ export class PlasticPalette {
   }
 
   createInstancedBase(roughness = 0.32, clearcoat = 0.62): THREE.MeshPhysicalNodeMaterial {
+    const wear = getIndustrialBrickMaps();
     const mat = new THREE.MeshPhysicalNodeMaterial({
       color: 0xffffff,
-      roughness,
+      roughness: roughness > 0.9 ? roughness : 1.0,
       metalness: 0.16,
       clearcoat,
       clearcoatRoughness: 0.18,
       reflectivity: 0.74,
-      roughnessMap: this.polymerRoughnessMap,
-      bumpMap: this.polymerBumpMap,
-      bumpScale: 0.01,
+      roughnessMap: wear.roughnessMap,
+      normalMap: wear.normalMap,
+      normalScale: new THREE.Vector2(0.38, 0.38),
       envMapIntensity: 1.32,
     });
     applyMoldedBrickShading(mat, 0.18, 0.5, true);

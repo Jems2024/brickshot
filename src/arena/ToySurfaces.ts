@@ -192,3 +192,126 @@ export function surface(kind: string, low: boolean) {
   }
   return t;
 }
+
+/**
+ * Generates paired normal + roughness CanvasTextures aligned pixel-for-pixel
+ * with ToyRoom's 8×8 studded baseplate (glossy stud tops/flats, matte recessed collars/joints).
+ */
+export function surfacePlateMaps(
+  low: boolean,
+): { normalMap: T.CanvasTexture; roughnessMap: T.CanvasTexture } | null {
+  if (typeof document === 'undefined') return null;
+  const size = low ? 256 : 512;
+  const hCanvas = document.createElement('canvas');
+  hCanvas.width = hCanvas.height = size;
+  const hctx = hCanvas.getContext('2d')!;
+  hctx.scale(size / 512, size / 512);
+
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = rCanvas.height = size;
+  const rctx = rCanvas.getContext('2d')!;
+  rctx.scale(size / 512, size / 512);
+
+  hctx.fillStyle = '#808080';
+  hctx.fillRect(0, 0, 512, 512);
+  // Satin-glossy molded ABS baseplate flats (~0.39 roughness to preserve crisp specular without blowing out soldiers).
+  rctx.fillStyle = '#646464';
+  rctx.fillRect(0, 0, 512, 512);
+
+  let state = 919;
+  const rand = (): number => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+
+  // Fine molded tile joint seams (matte ~0.86 roughness, recessed height).
+  hctx.strokeStyle = '#282828';
+  hctx.lineWidth = 3;
+  rctx.strokeStyle = '#dcdcdc';
+  rctx.lineWidth = 4;
+  for (let i = 0; i <= 8; i++) {
+    const p = i * 64;
+    hctx.beginPath(); hctx.moveTo(p, 0); hctx.lineTo(p, 512); hctx.stroke();
+    hctx.beginPath(); hctx.moveTo(0, p); hctx.lineTo(512, p); hctx.stroke();
+    rctx.beginPath(); rctx.moveTo(p, 0); rctx.lineTo(p, 512); rctx.stroke();
+    rctx.beginPath(); rctx.moveTo(0, p); rctx.lineTo(512, p); rctx.stroke();
+  }
+
+  // Subtle play scratches across the baseplate.
+  for (let i = 0; i < 42; i++) {
+    const ax = rand() * 512;
+    const ay = rand() * 512;
+    const ang = rand() * Math.PI * 2;
+    const len = 18 + rand() * 42;
+    const bx = ax + Math.cos(ang) * len;
+    const by = ay + Math.sin(ang) * len;
+    hctx.strokeStyle = 'rgba(72,72,72,0.55)';
+    hctx.lineWidth = 1.2;
+    hctx.beginPath(); hctx.moveTo(ax, ay); hctx.lineTo(bx, by); hctx.stroke();
+    rctx.strokeStyle = 'rgba(130,130,130,0.65)';
+    rctx.lineWidth = 1.5;
+    rctx.beginPath(); rctx.moveTo(ax, ay); rctx.lineTo(bx, by); rctx.stroke();
+  }
+
+  // 8×8 raised studs: glossy smooth crowns (~0.24) + matte recessed collar rings (~0.84).
+  for (let i = 0; i < 8; i++) {
+    for (let j = 0; j < 8; j++) {
+      const cx = i * 64 + 32;
+      const cy = j * 64 + 32;
+      hctx.fillStyle = '#363636';
+      hctx.beginPath(); hctx.arc(cx, cy, 23.2, 0, Math.PI * 2); hctx.fill();
+      hctx.fillStyle = '#e4e4e4';
+      hctx.beginPath(); hctx.arc(cx, cy, 20.2, 0, Math.PI * 2); hctx.fill();
+
+      rctx.fillStyle = '#d6d6d6';
+      rctx.beginPath(); rctx.arc(cx, cy, 23.4, 0, Math.PI * 2); rctx.fill();
+      rctx.fillStyle = '#3d3d3d';
+      rctx.beginPath(); rctx.arc(cx, cy, 19.6, 0, Math.PI * 2); rctx.fill();
+    }
+  }
+
+  // Build tangent-space normal canvas from height canvas (3×3 Sobel).
+  const src = hctx.getImageData(0, 0, size, size).data;
+  const nCanvas = document.createElement('canvas');
+  nCanvas.width = nCanvas.height = size;
+  const nctx = nCanvas.getContext('2d')!;
+  const outImg = nctx.createImageData(size, size);
+  const out = outImg.data;
+  const sample = (x: number, y: number): number => {
+    const wx = ((x % size) + size) % size;
+    const wy = ((y % size) + size) % size;
+    return src[(wy * size + wx) * 4] / 255;
+  };
+  const strength = 2.6;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const tl = sample(x - 1, y - 1);
+      const t = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const l = sample(x - 1, y);
+      const r = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const b = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+      const dx = (tl + 2 * l + bl - (tr + 2 * r + br)) * strength;
+      const dy = (tl + 2 * t + tr - (bl + 2 * b + br)) * strength;
+      const dz = 1.0;
+      const invLen = 1 / (Math.hypot(dx, dy, dz) || 1);
+      const idx = (y * size + x) * 4;
+      out[idx] = Math.round(((dx * invLen) * 0.5 + 0.5) * 255);
+      out[idx + 1] = Math.round(((dy * invLen) * 0.5 + 0.5) * 255);
+      out[idx + 2] = Math.round(((dz * invLen) * 0.5 + 0.5) * 255);
+      out[idx + 3] = 255;
+    }
+  }
+  nctx.putImageData(outImg, 0, 0);
+
+  const normalMap = new T.CanvasTexture(nCanvas);
+  const roughnessMap = new T.CanvasTexture(rCanvas);
+  for (const map of [normalMap, roughnessMap]) {
+    map.wrapS = map.wrapT = T.RepeatWrapping;
+    map.repeat.set(8, 8);
+    map.anisotropy = low ? 1 : 4;
+  }
+  return { normalMap, roughnessMap };
+}

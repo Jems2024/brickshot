@@ -16,6 +16,7 @@ import {
   createRoundedBoxGeometry,
 } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
+import { getIndustrialBrickMaps, getToyPlasticMaps } from '../bricks/ProceduralSurfaceMaps.ts';
 import { PostFXPipeline } from '../core/PostFXPipeline.ts';
 import { getTargetPixelRatio, resolveDefaultQuality } from '../core/RendererFactory.ts';
 import { BlockCharacterMesh } from '../entities/BlockCharacterMesh.ts';
@@ -703,5 +704,80 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
     expect(fx.getQuality()).toBe('ultra');
     fx.setAdaptiveAoReduced(false);
     fx.dispose();
+  });
+
+  it('Phase 3 SUELO Y MATERIALES: generates glossy/matte wear+crack maps, adds UVs & TSL roughnessNode across maps', () => {
+    for (const maps of [getIndustrialBrickMaps(), getToyPlasticMaps()]) {
+      expect(maps.normalMap.image.width).toBe(256);
+      expect(maps.normalMap.image.height).toBe(256);
+      const nData = maps.normalMap.image.data as Uint8Array;
+      const rData = maps.roughnessMap.image.data as Uint8Array;
+      let minRough = 255;
+      let maxRough = 0;
+      for (let i = 0; i < rData.length; i += 4) {
+        expect(Number.isFinite(nData[i])).toBe(true);
+        if (rData[i] < minRough) minRough = rData[i];
+        if (rData[i] > maxRough) maxRough = rData[i];
+      }
+      expect(minRough).toBeLessThan(100);
+      expect(maxRough).toBeGreaterThan(195);
+    }
+
+    const bp = createArenaBlueprint('neonBlocks');
+    const scenery = makeOutdoorScenery(bp, false);
+    let outdoorBatches = 0;
+    let foundOutdoorMat = false;
+    let roundHasUv = false;
+    scenery.root.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        outdoorBatches++;
+        const mat = obj.material as THREE.MeshStandardNodeMaterial;
+        if (mat.isMeshStandardNodeMaterial && mat.normalMap && mat.roughnessMap && mat.roughnessNode) {
+          foundOutdoorMat = true;
+          if (obj.geometry.attributes.uv && obj.geometry.attributes.position.count > 24) {
+            roundHasUv = true;
+          }
+        }
+      }
+    });
+    expect(outdoorBatches).toBeLessThan(30);
+    expect(foundOutdoorMat).toBe(true);
+    expect(roundHasUv).toBe(true);
+    scenery.dispose();
+
+    const toy = makeToyRoom(false, 'ultra');
+    let toyPlasticOk = false;
+    let toyPlateOk = false;
+    toy.root.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        const mat = obj.material as THREE.MeshStandardNodeMaterial;
+        if (mat.isMeshStandardNodeMaterial && mat.normalMap && mat.roughnessNode) {
+          toyPlasticOk = true;
+        }
+        if (mat.isMeshStandardNodeMaterial && !mat.normalMap && mat.roughnessNode && mat.metalness === 0.04) {
+          toyPlateOk = true;
+        }
+      }
+    });
+    expect(toyPlasticOk).toBe(true);
+    expect(toyPlateOk).toBe(true);
+    toy.dispose();
+
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const world = new WorldCollider();
+    const builder = new ArenaBuilder(geom, palette);
+    builder.setQuality('ultra');
+    builder.build(bp, world);
+    let floorNodeOk = false;
+    builder.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshPhysicalNodeMaterial) {
+        if (obj.material.aoNode) floorNodeOk = true;
+      }
+    });
+    expect(floorNodeOk).toBe(true);
+    builder.dispose();
+    palette.dispose();
+    geom.dispose();
   });
 });

@@ -10,11 +10,14 @@ import {
   materialRoughness,
   max,
   mix,
+  mx_fractal_noise_float,
+  mx_noise_float,
   normalView,
   positionViewDirection,
   positionWorld,
   pow,
   smoothstep,
+  vec2,
   vec3,
 } from 'three/tsl';
 import type { AssetLibrary } from '../assets/AssetLibrary.ts';
@@ -456,8 +459,8 @@ export class ArenaBuilder {
         map: colorTex,
         roughnessMap: roughTex,
         normalMap: normalTex ?? undefined,
-        normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: nightRain ? 0.44 : 0.90,
+        normalScale: new THREE.Vector2(0.62, 0.62),
+        roughness: 1.0,
         metalness: nightRain ? 0.38 : 0.08,
         clearcoat: nightRain ? 0.88 : 0.22,
         clearcoatRoughness: nightRain ? 0.09 : 0.28,
@@ -471,22 +474,67 @@ export class ArenaBuilder {
         map: colorTex,
         roughnessMap: roughTex,
         normalMap: normalTex ?? undefined,
-        normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: nightRain ? 0.36 : 0.88,
+        normalScale: new THREE.Vector2(0.62, 0.62),
+        roughness: 1.0,
         metalness: nightRain ? 0.42 : 0.10,
         clearcoat: nightRain ? 0.96 : 0.42,
         clearcoatRoughness: nightRain ? 0.05 : 0.12,
         envMapIntensity: nightRain ? 0.62 : 0.52,
       });
-      const puddleMask = smoothstep(float(0.52), float(0.12), materialRoughness);
+
+      // World-space procedural breakup (eliminates repeating tiled puddles and adds organic hairline cracks).
+      const p = positionWorld.xz;
+      const macroN = mx_fractal_noise_float(p.mul(0.085), 3, 2.0, 0.5);
+      const midN = mx_noise_float(p.mul(0.32));
+      const ridgeSrc = mx_fractal_noise_float(
+        p.mul(0.55).add(vec2(midN.mul(0.35), macroN.mul(0.35))),
+        3,
+        2.1,
+        0.52,
+      );
+      const crackRegion = smoothstep(
+        float(0.06),
+        float(0.34),
+        mx_fractal_noise_float(p.mul(0.14).add(vec2(7.1, -3.4)), 2, 2.0, 0.5),
+      );
+      const crackMask = nightRain
+        ? float(0.0)
+        : smoothstep(float(0.018), float(0.003), abs(ridgeSrc)).mul(crackRegion);
+      const wetRaw = nightRain
+        ? mx_fractal_noise_float(p.mul(0.14).add(vec2(3.7, -2.1)), 3, 2.0, 0.55)
+        : mx_fractal_noise_float(p.mul(0.11).add(vec2(1.9, 4.3)), 3, 2.0, 0.5);
+      const puddleMask = nightRain
+        ? smoothstep(float(-0.16), float(0.24), wetRaw)
+        : smoothstep(float(0.20), float(0.46), wetRaw);
       const fresnel = clamp(
         pow(float(1.0).sub(abs(dot(normalView, positionViewDirection))), 2.6),
         0.18,
         0.92,
       );
-      ultraMat.colorNode = materialColor
-        .mul(float(1.0).sub(puddleMask.mul(nightRain ? 0.34 : 0.26)))
-        .add((nightRain ? vec3(0.12, 0.24, 0.42) : vec3(0.36, 0.24, 0.16)).mul(puddleMask).mul(fresnel).mul(nightRain ? 0.32 : 0.26));
+
+      const roughNode = clamp(
+        mix(
+          mix(materialRoughness.add(macroN.mul(0.09)), float(0.92), crackMask),
+          float(nightRain ? 0.06 : 0.09),
+          puddleMask,
+        ),
+        0.05,
+        0.96,
+      );
+      const weatheredColor = materialColor
+        .mul(float(1.0).add(macroN.mul(0.14)).add(midN.mul(0.05)))
+        .mul(mix(float(1.0), float(0.86), crackMask))
+        .mul(float(1.0).sub(puddleMask.mul(nightRain ? 0.34 : 0.24)));
+
+      stdMat.roughnessNode = roughNode;
+      ultraMat.roughnessNode = roughNode;
+      stdMat.colorNode = weatheredColor;
+      ultraMat.colorNode = weatheredColor.add(
+        (nightRain ? vec3(0.16, 0.30, 0.50) : vec3(0.38, 0.26, 0.16))
+          .mul(puddleMask)
+          .mul(fresnel)
+          .mul(nightRain ? 0.42 : 0.28),
+      );
     } else {
       stdMat = new THREE.MeshPhysicalNodeMaterial({
         color: nightRain ? 0x162235 : 0x242f3e,
@@ -502,7 +550,7 @@ export class ArenaBuilder {
         mat.map = pendingFloorTex.map;
         mat.roughnessMap = pendingFloorTex.roughnessMap;
         mat.normalMap = pendingFloorTex.normalMap;
-        mat.normalScale.set(0.48, 0.48);
+        mat.normalScale.set(0.62, 0.62);
         mat.color.setHex(0x6c665f);
         mat.needsUpdate = true;
       }
@@ -617,7 +665,7 @@ export class ArenaBuilder {
           mat.map = floorTex.map;
           mat.roughnessMap = floorTex.roughnessMap;
           mat.normalMap = floorTex.normalMap;
-          mat.normalScale.set(0.48, 0.48);
+          mat.normalScale.set(0.62, 0.62);
           mat.color.setHex(0x6c665f);
           mat.needsUpdate = true;
         }
@@ -1430,7 +1478,7 @@ export class ArenaBuilder {
       const isCompact =
         typeof window !== 'undefined' && (window.innerWidth <= 960 || 'ontouchstart' in window);
       const res = isCompact ? 256 : 512;
-      const cacheKey = `${nightRain ? 'night' : 'day'}:${res}`;
+      const cacheKey = `${nightRain ? 'night' : 'day'}:${res}:v2`;
       let bundle = cachedBaseplateTextures.get(cacheKey);
       if (!bundle) {
         const s = res / 1024;
@@ -1452,7 +1500,8 @@ export class ArenaBuilder {
         if (cctx && rctx && bctx) {
           cctx.fillStyle = nightRain ? '#1e2b3f' : '#313842';
           cctx.fillRect(0, 0, res, res);
-          rctx.fillStyle = nightRain ? '#6a6a6a' : '#aaaaaa';
+          // Smooth glossy/satin plate face contrasting against strictly matte recessed seams.
+          rctx.fillStyle = nightRain ? '#505050' : '#6c6c6c';
           rctx.fillRect(0, 0, res, res);
           bctx.fillStyle = '#808080';
           bctx.fillRect(0, 0, res, res);
@@ -1460,11 +1509,28 @@ export class ArenaBuilder {
           const cells = 4;
           const step = res / cells;
 
+          // Subtle per-tile micro-grain so baseplates never look flat up close.
+          let seed = nightRain ? 907 : 313;
+          const rand = (): number => {
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+            return seed / 4294967296;
+          };
+          for (let i = 0; i < 650; i++) {
+            const gx = rand() * res;
+            const gy = rand() * res;
+            const gr = (1 + rand() * 3.5) * s * 2;
+            const dark = rand() > 0.5;
+            cctx.fillStyle = dark ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.045)';
+            cctx.fillRect(gx, gy, gr, gr);
+            rctx.fillStyle = dark ? 'rgba(138,138,138,0.18)' : 'rgba(72,72,72,0.16)';
+            rctx.fillRect(gx, gy, gr * 1.4, gr * 1.4);
+          }
+
           cctx.strokeStyle = nightRain ? '#0e1624' : '#171c23';
           cctx.lineWidth = Math.max(2, 14 * s);
           bctx.strokeStyle = '#1f1f1f';
           bctx.lineWidth = Math.max(2, 16 * s);
-          rctx.strokeStyle = '#bdbdbd';
+          rctx.strokeStyle = '#e6e6e6';
           rctx.lineWidth = Math.max(2, 18 * s);
 
           for (let i = 0; i <= cells; i++) {
@@ -1477,7 +1543,7 @@ export class ArenaBuilder {
             rctx.beginPath(); rctx.moveTo(0, p); rctx.lineTo(res, p); rctx.stroke();
           }
 
-          // Raised chamfered baseplate studs.
+          // Raised chamfered baseplate studs (glossy crowns, matte recessed collars).
           for (let gx = 0; gx < cells; gx++) {
             for (let gz = 0; gz < cells; gz++) {
               const cx = (gx + 0.5) * step;
@@ -1491,6 +1557,14 @@ export class ArenaBuilder {
               cctx.lineWidth = Math.max(1.5, 7 * s);
               cctx.stroke();
 
+              rctx.fillStyle = nightRain ? '#3d3d3d' : '#4f4f4f';
+              rctx.beginPath();
+              rctx.arc(cx, cy, step * 0.24, 0, Math.PI * 2);
+              rctx.fill();
+              rctx.strokeStyle = '#dcdcdc';
+              rctx.lineWidth = Math.max(1.5, 7 * s);
+              rctx.stroke();
+
               bctx.fillStyle = '#dcdcdc';
               bctx.beginPath();
               bctx.arc(cx, cy, step * 0.24, 0, Math.PI * 2);
@@ -1501,45 +1575,49 @@ export class ArenaBuilder {
             }
           }
 
-          // Mirror-wet rain puddles + subtle concentric ripple rings.
-          const puddles: [number, number, number, number][] = [
-            [230 * s, 320 * s, 240 * s, 148 * s],
-            [760 * s, 260 * s, 216 * s, 132 * s],
-            [520 * s, 770 * s, 296 * s, 172 * s],
-            [184 * s, 824 * s, 164 * s, 108 * s],
-          ];
-          for (const [px, py, rx, ry] of puddles) {
-            const grad = rctx.createRadialGradient(px, py, rx * 0.14, px, py, rx);
-            grad.addColorStop(0.0, '#101010');
-            grad.addColorStop(0.62, '#242424');
-            grad.addColorStop(1.0, 'rgba(170,170,170,0)');
-            rctx.fillStyle = grad;
-            rctx.beginPath();
-            rctx.ellipse(px, py, rx, ry, 0.22, 0, Math.PI * 2);
-            rctx.fill();
-
-            const cgrad = cctx.createRadialGradient(px, py, rx * 0.1, px, py, rx);
-            cgrad.addColorStop(0, 'rgba(16, 18, 22, 0.36)');
-            cgrad.addColorStop(1, 'rgba(16, 18, 22, 0)');
-            cctx.fillStyle = cgrad;
+          // Deterministic impact chips/dings & fine stress cracks (puddles moved to world-space TSL).
+          for (let i = 0; i < 18; i++) {
+            const dx = (0.06 + rand() * 0.88) * res;
+            const dy = (0.06 + rand() * 0.88) * res;
+            const dr = (3 + rand() * 7) * s * 1.6;
+            cctx.fillStyle = 'rgba(10,12,18,0.22)';
             cctx.beginPath();
-            cctx.ellipse(px, py, rx, ry, 0.22, 0, Math.PI * 2);
+            cctx.arc(dx, dy, dr, 0, Math.PI * 2);
             cctx.fill();
-
-            // Concentric raindrop ripples inside puddles.
-            for (const rr of [0.22, 0.38, 0.56]) {
-              bctx.strokeStyle = 'rgba(220,220,220,0.42)';
-              bctx.lineWidth = Math.max(1, 3 * s);
-              bctx.beginPath();
-              bctx.arc(px + (rr - 0.38) * 90 * s, py + (rr - 0.38) * 40 * s, rx * rr * 0.48, 0, Math.PI * 2);
-              bctx.stroke();
+            rctx.fillStyle = '#c8c8c8';
+            rctx.beginPath();
+            rctx.arc(dx, dy, dr * 1.2, 0, Math.PI * 2);
+            rctx.fill();
+            bctx.fillStyle = '#404040';
+            bctx.beginPath();
+            bctx.arc(dx, dy, dr, 0, Math.PI * 2);
+            bctx.fill();
+          }
+          for (let i = 0; i < 6; i++) {
+            let cx = rand() * res;
+            let cy = rand() * res;
+            let ang = rand() * Math.PI * 2;
+            cctx.strokeStyle = 'rgba(10,12,16,0.34)';
+            cctx.lineWidth = Math.max(1, 3.2 * s);
+            rctx.strokeStyle = '#ececec';
+            rctx.lineWidth = Math.max(1, 4.5 * s);
+            bctx.strokeStyle = '#202020';
+            bctx.lineWidth = Math.max(1, 4.0 * s);
+            for (const ctx of [cctx, rctx, bctx]) ctx.beginPath();
+            for (const ctx of [cctx, rctx, bctx]) ctx.moveTo(cx, cy);
+            for (let k = 0; k < 4; k++) {
+              cx += Math.cos(ang) * (24 + rand() * 34) * s * 1.8;
+              cy += Math.sin(ang) * (24 + rand() * 34) * s * 1.8;
+              ang += (rand() - 0.5) * 0.9;
+              for (const ctx of [cctx, rctx, bctx]) ctx.lineTo(cx, cy);
             }
+            for (const ctx of [cctx, rctx, bctx]) ctx.stroke();
           }
         }
 
         const colorTex = new THREE.CanvasTexture(colorCanvas);
         const roughTex = new THREE.CanvasTexture(roughCanvas);
-        const normalTex = this.buildNormalTextureFromHeightCanvas(bumpCanvas, 2.8);
+        const normalTex = this.buildNormalTextureFromHeightCanvas(bumpCanvas, 3.2);
         for (const t of [colorTex, roughTex, normalTex]) {
           if (!t) continue;
           t.wrapS = THREE.RepeatWrapping;
@@ -1559,9 +1637,10 @@ export class ArenaBuilder {
 
       const lowMat = new THREE.MeshStandardMaterial({
         map: colorTex,
+        roughnessMap: roughTex,
         normalMap: normalTex ?? undefined,
-        normalScale: new THREE.Vector2(0.35, 0.35),
-        roughness: nightRain ? 0.52 : 0.88,
+        normalScale: new THREE.Vector2(0.42, 0.42),
+        roughness: nightRain ? 0.85 : 0.96,
         metalness: nightRain ? 0.22 : 0.1,
       });
       this.floorLowMat = lowMat;

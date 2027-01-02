@@ -5,7 +5,10 @@ import {
   float,
   materialAO,
   materialColor,
+  materialRoughness,
   mix,
+  mx_fractal_noise_float,
+  mx_noise_float,
   normalLocal,
   normalWorld,
   positionLocal,
@@ -15,7 +18,8 @@ import {
 } from 'three/tsl';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import type { GraphicsQuality } from '../core/Types.ts';
-import { surface } from './ToySurfaces.ts';
+import { getToyPlasticMaps } from '../bricks/ProceduralSurfaceMaps.ts';
+import { surface, surfacePlateMaps } from './ToySurfaces.ts';
 import { kit } from './RoomKit.ts';
 import { homes, covers } from './ToyLayout.ts';
 
@@ -46,7 +50,8 @@ export function makeToyRoom(low: boolean, quality: GraphicsQuality = low ? 'low'
   }
   const pick = () => colors[Math.floor(rand() * colors.length)];
   const mat = new Map<string, T.Material>(),
-    geo = new Map<string, T.BufferGeometry>();
+    geo = new Map<string, T.BufferGeometry>(),
+    ownedMaps: T.Texture[] = [];
   const batches = new Map<
     string,
     { g: T.BufferGeometry; m: T.Material; group: T.Group; inst: [T.Matrix4, T.Color][]; shadow: boolean }
@@ -136,7 +141,14 @@ export function makeToyRoom(low: boolean, quality: GraphicsQuality = low ? 'low'
         blending: name === 'glow' ? T.AdditiveBlending : T.NormalBlending,
       });
     else if (name === 'plastic' && !low) {
-      const plasticMat = new T.MeshStandardNodeMaterial({ roughness: 0.36, metalness: 0.055 });
+      const toyMaps = getToyPlasticMaps();
+      const plasticMat = new T.MeshStandardNodeMaterial({
+        normalMap: toyMaps.normalMap,
+        normalScale: new T.Vector2(0.36, 0.36),
+        roughnessMap: toyMaps.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.055,
+      });
       const ax = abs(positionLocal.x);
       const ay = abs(positionLocal.y);
       const az = abs(positionLocal.z);
@@ -152,9 +164,37 @@ export function makeToyRoom(low: boolean, quality: GraphicsQuality = low ? 'low'
       const inFortBand = step(float(-0.04), fortDelta).mul(step(fortDelta, float(0.44)));
       const fortBase = mix(float(1.0), smoothstep(float(0.0), float(0.38), fortDelta), inFortBand);
       const baseAo = mix(float(1.0), mix(float(0.44), float(1.0), groundBase.mul(fortBase)), vertMask);
-      plasticMat.colorNode = materialColor.mul(mix(float(1.0), float(0.85), seamMask));
+
+      const wNoise = mx_fractal_noise_float(positionWorld.mul(0.65), 2, 2.0, 0.5);
+      const faceR = clamp(materialRoughness.add(wNoise.mul(0.06)), 0.16, 0.90);
+      plasticMat.colorNode = materialColor
+        .mul(mix(float(1.0), float(0.85), seamMask))
+        .mul(float(1.0).add(wNoise.mul(0.07)));
+      plasticMat.roughnessNode = mix(faceR, float(0.86), seamMask);
       plasticMat.aoNode = materialAO.mul(seamAo).mul(bottomAo).mul(baseAo);
       m = plasticMat;
+    } else if (name === 'plate' && !low) {
+      const pMaps = surfacePlateMaps(false);
+      if (pMaps) ownedMaps.push(pMaps.normalMap, pMaps.roughnessMap);
+      const plateMat = new T.MeshStandardNodeMaterial({
+        map: tex,
+        ...(pMaps
+          ? {
+              normalMap: pMaps.normalMap,
+              normalScale: new T.Vector2(0.48, 0.48),
+              roughnessMap: pMaps.roughnessMap,
+              roughness: 1.0,
+            }
+          : { roughness: 0.44 }),
+        metalness: 0.04,
+      });
+      const pNoise = mx_fractal_noise_float(positionWorld.xz.mul(0.18), 3, 2.0, 0.5);
+      const pMicro = mx_noise_float(positionWorld.xz.mul(0.75));
+      plateMat.colorNode = materialColor.mul(float(1.0).add(pNoise.mul(0.07)).add(pMicro.mul(0.025)));
+      plateMat.roughnessNode = clamp(materialRoughness.add(pNoise.mul(0.09)), 0.28, 0.94);
+      m = plateMat;
+    } else if (name === 'wood' && !low) {
+      m = new T.MeshStandardMaterial({ map: tex, roughness: 0.54, metalness: 0.02 });
     }
     else m = new T.MeshLambertMaterial({ map: tex });
     mat.set(name, m);
@@ -755,6 +795,7 @@ export function makeToyRoom(low: boolean, quality: GraphicsQuality = low ? 'low'
       (m as T.MeshBasicMaterial).map?.dispose();
       m.dispose();
     }
+    for (const om of ownedMaps) om.dispose();
     sun.shadow.dispose();
   }
   root.name = 'toy-room';

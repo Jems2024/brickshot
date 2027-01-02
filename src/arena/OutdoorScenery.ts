@@ -5,7 +5,10 @@ import {
   float,
   materialAO,
   materialColor,
+  materialRoughness,
   mix,
+  mx_fractal_noise_float,
+  mx_noise_float,
   normalLocal,
   normalWorld,
   positionLocal,
@@ -15,6 +18,7 @@ import {
 } from 'three/tsl';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { PLASTIC_HEX } from '../bricks/PlasticPalette.ts';
+import { getIndustrialBrickMaps } from '../bricks/ProceduralSurfaceMaps.ts';
 import type { ArenaBlueprint } from './ArenaBlueprint.ts';
 
 type Rotation = number | T.Quaternion | [number, number, number];
@@ -68,7 +72,14 @@ export function makeOutdoorScenery(map: ArenaBlueprint, low: boolean) {
   const standard = low
     ? new T.MeshLambertMaterial()
     : (() => {
-        const mat = new T.MeshStandardNodeMaterial({ roughness: 0.36, metalness: 0.035 });
+        const wear = getIndustrialBrickMaps();
+        const mat = new T.MeshStandardNodeMaterial({
+          normalMap: wear.normalMap,
+          normalScale: new T.Vector2(0.42, 0.42),
+          roughnessMap: wear.roughnessMap,
+          roughness: 1.0,
+          metalness: ship ? 0.09 : 0.05,
+        });
         const ax = abs(positionLocal.x);
         const ay = abs(positionLocal.y);
         const az = abs(positionLocal.z);
@@ -84,7 +95,23 @@ export function makeOutdoorScenery(map: ArenaBlueprint, low: boolean) {
         const inDeckBand = step(float(-0.04), deckDelta).mul(step(deckDelta, float(0.46)));
         const deckBase = mix(float(1.0), smoothstep(float(0.0), float(0.38), deckDelta), inDeckBand);
         const baseAo = mix(float(1.0), mix(float(0.44), float(1.0), groundBase.mul(deckBase)), vertMask);
-        mat.colorNode = materialColor.mul(mix(float(1.0), float(0.84), seamMask));
+
+        const wNoise = mx_fractal_noise_float(positionWorld.mul(0.45), 3, 2.0, 0.5);
+        const microN = mx_noise_float(positionWorld.mul(2.4));
+        const faceRough = clamp(materialRoughness.add(wNoise.mul(0.08)), 0.14, 0.94);
+
+        mat.colorNode = materialColor
+          .mul(mix(float(1.0), float(0.84), seamMask))
+          .mul(float(1.0).add(wNoise.mul(0.09)).add(microN.mul(0.03)));
+        if (ship) {
+          const rainWet = smoothstep(float(0.15), float(0.85), normalWorld.y).mul(
+            smoothstep(float(-0.2), float(0.35), wNoise),
+          );
+          const wetFace = mix(faceRough, float(0.14), rainWet.mul(0.75));
+          mat.roughnessNode = mix(wetFace, float(0.84), seamMask);
+        } else {
+          mat.roughnessNode = mix(faceRough, float(0.86), seamMask);
+        }
         mat.aoNode = materialAO.mul(seamAo).mul(bottomAo).mul(baseAo);
         return mat;
       })();
@@ -139,7 +166,22 @@ export function makeOutdoorScenery(map: ArenaBlueprint, low: boolean) {
             );
         }
   const cube = new T.BoxGeometry(),
-    round = low ? cube : new ConvexGeometry(corners),
+    round = low
+      ? cube
+      : (() => {
+          const g = new ConvexGeometry(corners);
+          const p = g.attributes.position;
+          const n = g.attributes.normal;
+          const uv: number[] = [];
+          for (let i = 0; i < p.count; i++) {
+            uv.push(
+              0.5 + (Math.abs(n.getX(i)) > 0.7 ? p.getZ(i) : p.getX(i)),
+              0.5 + (Math.abs(n.getY(i)) > 0.7 ? p.getZ(i) : p.getY(i)),
+            );
+          }
+          g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+          return g;
+        })(),
     plane = new T.PlaneGeometry(),
     stud = new T.CylinderGeometry(0.5, 0.5, 1, low ? 6 : 8),
     bead = new T.SphereGeometry(0.5, 10, 7);
