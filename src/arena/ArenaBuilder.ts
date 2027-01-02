@@ -17,6 +17,8 @@ import {
   positionWorld,
   pow,
   smoothstep,
+  uniform,
+  uv,
   vec2,
   vec3,
 } from 'three/tsl';
@@ -44,6 +46,8 @@ interface PatrolDrone {
 }
 
 const MOTE_COUNT = 96;
+const EMBER_COUNT = 44;
+const SEA_MIST_COUNT = 28;
 const RAIN_COUNT_ULTRA = 760;
 const RAIN_COUNT_HIGH = 560;
 const RAIN_COUNT_LOW = 180;
@@ -124,8 +128,17 @@ export class ArenaBuilder {
   private outdoorBlueprint: ArenaBlueprint | null = null;
   private outdoor: ReturnType<typeof makeOutdoorScenery> | null = null;
   private moteMesh: THREE.InstancedMesh | null = null;
+  private moteMode: 'neonBlocks' | 'brickHouse' = 'neonBlocks';
   private moteOffsets = new Float32Array(MOTE_COUNT * 3);
   private moteSpeeds = new Float32Array(MOTE_COUNT);
+  private emberMesh: THREE.InstancedMesh | null = null;
+  private emberOffsets = new Float32Array(EMBER_COUNT * 3);
+  private emberSpeeds = new Float32Array(EMBER_COUNT);
+  private seaMistMesh: THREE.InstancedMesh | null = null;
+  private seaMistData = new Float32Array(SEA_MIST_COUNT * 4);
+  private shipBeamOpacityUniform: { value: number } | null = null;
+  private houseSunbeamGroup: THREE.Group | null = null;
+  private houseBeamOpacityUniform: { value: number } | null = null;
   private isNightRain = false;
   private isCargoShip = false;
   private rainMesh: THREE.InstancedMesh | null = null;
@@ -140,7 +153,7 @@ export class ArenaBuilder {
   private oceanMesh: THREE.Mesh | null = null;
   private oceanBaseXZ: Float32Array | null = null;
   private oceanFrameTick = 0;
-  private volumetricBeams: THREE.MeshBasicMaterial[] = [];
+  private volumetricBeams: THREE.Material[] = [];
   private volumetricBeamCount = 0;
   private shipPointLights: THREE.PointLight[] = [];
   private warmLamps: THREE.Mesh[] = [];
@@ -180,6 +193,11 @@ export class ArenaBuilder {
     this.groundObstacleFootprints = [];
     this.volumetricBeams = [];
     this.volumetricBeamCount = 0;
+    this.shipBeamOpacityUniform = null;
+    this.houseSunbeamGroup = null;
+    this.houseBeamOpacityUniform = null;
+    this.emberMesh = null;
+    this.seaMistMesh = null;
     this.shipPointLights = [];
     this.warmLamps = [];
     this.beacons = [];
@@ -196,6 +214,8 @@ export class ArenaBuilder {
     if (blueprint.id === 'brickHouse') {
       this.buildToyScenery();
       this.addBrickHouseLighting();
+      this.addBrickHouseSunbeams();
+      this.addDustMotes('brickHouse');
       for (const { x, y, z, w, h, d, decorOnly } of blueprint.staticBlocks) {
         if (decorOnly) continue;
         world.addStaticBox({
@@ -272,12 +292,16 @@ export class ArenaBuilder {
     }
     if (this.isCargoShip) {
       this.addShipStormLighting();
+      this.addShipSeaMist();
     }
     if (this.isNightRain) {
       this.addRainSystem();
       this.addRainSplashes(blueprint.halfSize);
     } else {
-      this.addDustMotes();
+      this.addDustMotes('neonBlocks');
+      if (!this.isCargoShip) {
+        this.addGoldenHourEmbers();
+      }
     }
 
     this.addBreakableCover(blueprint, world);
@@ -579,6 +603,15 @@ export class ArenaBuilder {
     if (this.moteMesh) {
       this.moteMesh.visible = quality !== 'low';
     }
+    if (this.emberMesh) {
+      this.emberMesh.visible = quality !== 'low';
+    }
+    if (this.seaMistMesh) {
+      this.seaMistMesh.visible = quality !== 'low';
+    }
+    if (this.houseSunbeamGroup) {
+      this.houseSunbeamGroup.visible = quality !== 'low';
+    }
     if (this.rainMesh) {
       this.rainMesh.count =
         quality === 'low'
@@ -599,9 +632,15 @@ export class ArenaBuilder {
         pl.visible = true;
       }
     }
-    const beamOpacity = quality === 'low' ? 0.08 : quality === 'ultra' ? 0.15 : 0.14;
+    const beamOpacity = quality === 'low' ? 0.08 : quality === 'ultra' ? 0.17 : 0.14;
+    if (this.shipBeamOpacityUniform) {
+      this.shipBeamOpacityUniform.value = beamOpacity;
+    }
+    if (this.houseBeamOpacityUniform) {
+      this.houseBeamOpacityUniform.value = quality === 'ultra' ? 0.165 : 0.13;
+    }
     for (const bm of this.volumetricBeams) {
-      bm.opacity = beamOpacity;
+      if (bm instanceof THREE.MeshBasicMaterial) bm.opacity = beamOpacity;
     }
     this.goldenHourSky?.setQuality(quality);
     if (this.sunLight) {
@@ -701,12 +740,22 @@ export class ArenaBuilder {
     this.stormHemiLight = null;
     this.stormSkyMesh = null;
     this.moteMesh = null;
+    this.emberMesh = null;
+    this.seaMistMesh = null;
+    this.houseSunbeamGroup = null;
+    this.shipBeamOpacityUniform = null;
+    this.houseBeamOpacityUniform = null;
     this.rainMesh = null;
     this.rainSplashMesh = null;
     this.rainShelterBoxes = [];
     this.groundObstacleFootprints = [];
     this.volumetricBeams = [];
     this.volumetricBeamCount = 0;
+    this.shipBeamOpacityUniform = null;
+    this.houseSunbeamGroup = null;
+    this.houseBeamOpacityUniform = null;
+    this.emberMesh = null;
+    this.seaMistMesh = null;
     this.shipPointLights = [];
     this.warmLamps = [];
     this.beacons = [];
@@ -805,7 +854,7 @@ export class ArenaBuilder {
     if (this.moteMesh && this.moteMesh.visible && (!focusPos || focusPos.y < 10.5)) {
       const fx = focusPos?.x ?? 0;
       const fz = focusPos?.z ?? 0;
-      const halfSpan = 17;
+      const halfSpan = this.moteMode === 'brickHouse' ? 16 : 17;
       for (let i = 0; i < MOTE_COUNT; i++) {
         const idx = i * 3;
         const speed = this.moteSpeeds[i];
@@ -816,18 +865,67 @@ export class ArenaBuilder {
         if (this.moteOffsets[idx + 2] > halfSpan) this.moteOffsets[idx + 2] -= halfSpan * 2;
         if (this.moteOffsets[idx + 1] < 0.8) this.moteOffsets[idx + 1] = 11.5;
         if (this.moteOffsets[idx + 1] > 12.2) this.moteOffsets[idx + 1] = 1.2;
-        this.dummy.position.set(
-          fx + this.moteOffsets[idx],
-          this.moteOffsets[idx + 1],
-          fz + this.moteOffsets[idx + 2],
-        );
-        this.dummy.rotation.set(0, 0, 0);
-        const pulse = 0.75 + Math.sin(time * 2.1 + i) * 0.25;
+        const wx = (this.moteMode === 'brickHouse' ? 0 : fx) + this.moteOffsets[idx];
+        const wy = this.moteOffsets[idx + 1];
+        const wz = (this.moteMode === 'brickHouse' ? 0 : fz) + this.moteOffsets[idx + 2];
+        this.dummy.position.set(wx, wy, wz);
+        this.dummy.rotation.set(0, Math.atan2(fx - wx, fz - wz), 0);
+        const pulse = 0.78 + Math.sin(time * 2.0 + i) * 0.22;
         this.dummy.scale.setScalar(pulse);
         this.dummy.updateMatrix();
         this.moteMesh.setMatrixAt(i, this.dummy.matrix);
       }
       this.moteMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (this.emberMesh && this.emberMesh.visible) {
+      const fx = focusPos?.x ?? 0;
+      const fz = focusPos?.z ?? 0;
+      for (let i = 0; i < EMBER_COUNT; i++) {
+        const idx = i * 3;
+        const speed = this.emberSpeeds[i];
+        this.emberOffsets[idx + 1] += speed * dt;
+        this.emberOffsets[idx] += Math.sin(time * 0.9 + i * 2.1) * 0.35 * dt;
+        this.emberOffsets[idx + 2] += Math.cos(time * 0.75 + i * 1.3) * 0.28 * dt;
+        if (this.emberOffsets[idx + 1] > 15.0) {
+          this.emberOffsets[idx + 1] = 0.8;
+        }
+        const wx = this.emberOffsets[idx];
+        const wy = this.emberOffsets[idx + 1];
+        const wz = this.emberOffsets[idx + 2];
+        this.dummy.position.set(wx, wy, wz);
+        this.dummy.rotation.set(0, Math.atan2(fx - wx, fz - wz), 0);
+        const twinkle = 0.65 + Math.sin(time * 3.4 + i * 1.9) * 0.35;
+        this.dummy.scale.setScalar(twinkle);
+        this.dummy.updateMatrix();
+        this.emberMesh.setMatrixAt(i, this.dummy.matrix);
+      }
+      this.emberMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (this.seaMistMesh && this.seaMistMesh.visible) {
+      const fx = focusPos?.x ?? 0;
+      const fz = focusPos?.z ?? 0;
+      for (let i = 0; i < SEA_MIST_COUNT; i++) {
+        const base = i * 4;
+        let mx = this.seaMistData[base];
+        const my = this.seaMistData[base + 1];
+        let mz = this.seaMistData[base + 2];
+        const ph = this.seaMistData[base + 3];
+        mx -= 0.55 * dt;
+        mz -= 0.25 * dt;
+        if (mx < -26) mx += 52;
+        if (mz < -26) mz += 52;
+        this.seaMistData[base] = mx;
+        this.seaMistData[base + 2] = mz;
+        const bob = Math.sin(time * 0.65 + ph) * 0.22;
+        this.dummy.position.set(mx, my + bob, mz);
+        this.dummy.rotation.set(0, Math.atan2(fx - mx, fz - mz), 0);
+        this.dummy.scale.set(1.0 + Math.sin(time * 0.4 + ph) * 0.08, 1.0, 1.0);
+        this.dummy.updateMatrix();
+        this.seaMistMesh.setMatrixAt(i, this.dummy.matrix);
+      }
+      this.seaMistMesh.instanceMatrix.needsUpdate = true;
     }
 
     if (this.rainMesh && this.rainMesh.visible) {
@@ -1079,35 +1177,11 @@ export class ArenaBuilder {
     return tex;
   }
 
-  private createBeamConeTexture(size = 96): THREE.DataTexture {
-    const data = new Uint8Array(size * size * 4);
-    for (let y = 0; y < size; y++) {
-      const v = y / (size - 1);
-      // Soft fade from narrow bright top to diffused deck bottom.
-      const fade = Math.pow(v, 0.9) * Math.min(1, (1 - v) * 5.0 + 0.14);
-      for (let x = 0; x < size; x++) {
-        const idx = (y * size + x) * 4;
-        data[idx] = 215;
-        data[idx + 1] = 236;
-        data[idx + 2] = 255;
-        data[idx + 3] = Math.round(Math.max(0, Math.min(1, fade)) * 255);
-      }
-    }
-    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.magFilter = THREE.LinearFilter;
-    tex.minFilter = THREE.LinearFilter;
-    tex.needsUpdate = true;
-    this.ownedResources.push(tex);
-    return tex;
-  }
-
   private addShipStormLighting(): void {
-    const beamTex = this.createBeamConeTexture();
     const warmGlowTex = this.createSoftGlowTexture(255, 190, 102);
     const redGlowTex = this.createSoftGlowTexture(255, 52, 42);
 
-    const beamGeom = new THREE.CylinderGeometry(0.32, 3.8, 12.4, 16, 1, true);
+    const beamGeom = new THREE.CylinderGeometry(0.32, 3.8, 12.4, 20, 1, true);
     const floodHousingGeom = new THREE.BoxGeometry(1.15, 0.24, 0.48);
     const floodHousingMat = new THREE.MeshStandardMaterial({
       color: 0xe6f3ff,
@@ -1115,19 +1189,28 @@ export class ArenaBuilder {
       emissiveIntensity: 3.1,
       roughness: 0.2,
     });
-    const beamOpacity = this.currentQuality === 'low' ? 0.08 : this.currentQuality === 'ultra' ? 0.15 : 0.14;
+    const beamOpacity =
+      this.currentQuality === 'low' ? 0.08 : this.currentQuality === 'ultra' ? 0.17 : 0.14;
     this.ownedResources.push(beamGeom, floodHousingGeom, floodHousingMat);
 
-    // 4 overhead gantry floodlights + 2 stern bridge deck floodlights sharing 1 beam material
-    const sharedBeamMat = new THREE.MeshBasicMaterial({
-      map: beamTex,
+    // 4 overhead gantry floodlights + 2 stern bridge deck floodlights sharing 1 Fresnel-soft volumetric TSL material
+    const beamOpU = uniform(beamOpacity);
+    this.shipBeamOpacityUniform = beamOpU;
+    const sharedBeamMat = new THREE.MeshBasicNodeMaterial({
       color: 0xd0e8ff,
       transparent: true,
-      opacity: beamOpacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+    const coneFresnel = pow(abs(dot(normalView, positionViewDirection)), float(1.85));
+    const vGrad = pow(uv().y, float(1.15)).mul(smoothstep(float(1.0), float(0.86), uv().y));
+    const mistMod = mix(
+      float(0.76),
+      float(1.18),
+      mx_noise_float(positionWorld.mul(vec3(0.38, 0.24, 0.38))).mul(0.5).add(0.5),
+    );
+    sharedBeamMat.opacityNode = clamp(coneFresnel.mul(vGrad).mul(mistMod).mul(beamOpU), 0.0, 0.65);
     this.ownedResources.push(sharedBeamMat);
     this.volumetricBeams = [sharedBeamMat];
 
@@ -1314,6 +1397,102 @@ export class ArenaBuilder {
     }
   }
 
+  private addBrickHouseSunbeams(): void {
+    const group = new THREE.Group();
+    group.name = 'brickhouse_sunbeams';
+    group.visible = this.currentQuality !== 'low';
+
+    const sunDir = new THREE.Vector3(-44, -24, 31).normalize();
+    const beamOpU = uniform(this.currentQuality === 'ultra' ? 0.165 : 0.13);
+    this.houseBeamOpacityUniform = beamOpU;
+
+    const shaftGeom = new THREE.CylinderGeometry(3.2, 8.2, 54, 22, 1, true);
+    const shaftMat = new THREE.MeshBasicNodeMaterial({
+      color: 0xffc873,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const shaftFresnel = pow(abs(dot(normalView, positionViewDirection)), float(1.55));
+    const axialFade = smoothstep(float(0.0), float(0.24), uv().y).mul(
+      smoothstep(float(1.0), float(0.76), uv().y),
+    );
+    const dustBand = mix(
+      float(0.84),
+      float(1.18),
+      mx_noise_float(positionWorld.mul(vec3(0.14, 0.22, 0.14))).mul(0.5).add(0.5),
+    );
+    shaftMat.opacityNode = clamp(shaftFresnel.mul(axialFade).mul(dustBand).mul(beamOpU), 0.0, 0.45);
+
+    const quat = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      sunDir.clone().negate(),
+    );
+    const origins: Array<[number, number, number]> = [
+      [31.5, 20.5, -22.5],
+      [25.5, 16.5, -16.5],
+      [26.5, 15.0, -25.0],
+    ];
+    for (const [x, y, z] of origins) {
+      const shaft = new THREE.Mesh(shaftGeom, shaftMat);
+      shaft.position.set(x, y, z);
+      shaft.quaternion.copy(quat);
+      group.add(shaft);
+    }
+
+    this.ownedResources.push(shaftGeom, shaftMat);
+    this.houseSunbeamGroup = group;
+    this.arenaGeometryGroup.add(group);
+  }
+
+  private addShipSeaMist(): void {
+    const tex = this.createSoftGlowTexture(150, 190, 232);
+    const geom = new THREE.PlaneGeometry(6.2, 2.5);
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0.088,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const inst = new THREE.InstancedMesh(geom, mat, SEA_MIST_COUNT);
+    inst.name = 'arena_ship_mist';
+    inst.frustumCulled = false;
+    inst.castShadow = false;
+    inst.receiveShadow = false;
+    inst.visible = this.currentQuality !== 'low';
+    inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    let seed = 4219;
+    const rand = (): number => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < SEA_MIST_COUNT; i++) {
+      const ang = (i / SEA_MIST_COUNT) * Math.PI * 2 + (rand() - 0.5) * 0.28;
+      const rad = 13.0 + rand() * 11.0;
+      const mx = Math.cos(ang) * rad;
+      const mz = Math.sin(ang) * rad;
+      const my = 0.7 + rand() * 1.8;
+      const ph = rand() * Math.PI * 2;
+      const base = i * 4;
+      this.seaMistData[base] = mx;
+      this.seaMistData[base + 1] = my;
+      this.seaMistData[base + 2] = mz;
+      this.seaMistData[base + 3] = ph;
+      this.dummy.position.set(mx, my, mz);
+      this.dummy.rotation.set(0, Math.atan2(-mx, -mz), 0);
+      this.dummy.scale.setScalar(1);
+      this.dummy.updateMatrix();
+      inst.setMatrixAt(i, this.dummy.matrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    this.ownedResources.push(geom, mat);
+    this.seaMistMesh = inst;
+    this.arenaGeometryGroup.add(inst);
+  }
+
   hideDestructibleBrick(brickId: number): void {
     if (!this.destructibleMesh) return;
     this.dummy.position.set(0, -100, 0);
@@ -1328,28 +1507,42 @@ export class ArenaBuilder {
     }
   }
 
-  private addDustMotes(): void {
-    const geom = new THREE.BoxGeometry(0.04, 0.04, 0.04);
+  private addDustMotes(mode: 'neonBlocks' | 'brickHouse' = 'neonBlocks'): void {
+    this.moteMode = mode;
+    const size = mode === 'brickHouse' ? 0.115 : 0.13;
+    const tex = this.createSoftGlowTexture(255, 224, 166);
+    const geom = new THREE.PlaneGeometry(size, size);
     const mat = new THREE.MeshBasicMaterial({
-      color: 0xf5d7a1,
+      map: tex,
+      color: 0xffebc2,
       transparent: true,
-      opacity: 0.22,
+      opacity: mode === 'brickHouse' ? 0.48 : 0.52,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
     const inst = new THREE.InstancedMesh(geom, mat, MOTE_COUNT);
+    inst.name = mode === 'brickHouse' ? 'arena_bedroom_dust' : 'arena_golden_dust';
     inst.frustumCulled = false;
     inst.castShadow = false;
     inst.receiveShadow = false;
+    inst.visible = this.currentQuality !== 'low';
     inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
+    let seed = mode === 'brickHouse' ? 7717 : 2027;
+    const rand = (): number => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const span = mode === 'brickHouse' ? 32 : 34;
     for (let i = 0; i < MOTE_COUNT; i++) {
       const idx = i * 3;
-      this.moteOffsets[idx] = (Math.random() - 0.5) * 34;
-      this.moteOffsets[idx + 1] = 1.0 + Math.random() * 11;
-      this.moteOffsets[idx + 2] = (Math.random() - 0.5) * 34;
-      this.moteSpeeds[i] = 0.35 + Math.random() * 0.55;
+      this.moteOffsets[idx] = (rand() - 0.5) * span;
+      this.moteOffsets[idx + 1] = 1.0 + rand() * 11;
+      this.moteOffsets[idx + 2] = (rand() - 0.5) * span;
+      this.moteSpeeds[i] = 0.35 + rand() * 0.55;
       this.dummy.position.set(this.moteOffsets[idx], this.moteOffsets[idx + 1], this.moteOffsets[idx + 2]);
+      this.dummy.rotation.set(0, 0, 0);
       this.dummy.scale.setScalar(1);
       this.dummy.updateMatrix();
       inst.setMatrixAt(i, this.dummy.matrix);
@@ -1357,6 +1550,53 @@ export class ArenaBuilder {
     inst.instanceMatrix.needsUpdate = true;
     this.ownedResources.push(geom, mat);
     this.moteMesh = inst;
+    this.arenaGeometryGroup.add(inst);
+  }
+
+  private addGoldenHourEmbers(): void {
+    const tex = this.createSoftGlowTexture(255, 142, 58);
+    const geom = new THREE.PlaneGeometry(0.15, 0.15);
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      color: 0xff9d3b,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const inst = new THREE.InstancedMesh(geom, mat, EMBER_COUNT);
+    inst.name = 'arena_golden_embers';
+    inst.frustumCulled = false;
+    inst.castShadow = false;
+    inst.receiveShadow = false;
+    inst.visible = this.currentQuality !== 'low';
+    inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    let seed = 9187;
+    const rand = (): number => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < EMBER_COUNT; i++) {
+      const idx = i * 3;
+      this.emberOffsets[idx] = (rand() - 0.5) * 42;
+      this.emberOffsets[idx + 1] = 0.8 + rand() * 14.2;
+      this.emberOffsets[idx + 2] = (rand() - 0.5) * 42;
+      this.emberSpeeds[i] = 0.42 + rand() * 0.63;
+      this.dummy.position.set(
+        this.emberOffsets[idx],
+        this.emberOffsets[idx + 1],
+        this.emberOffsets[idx + 2],
+      );
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.setScalar(1);
+      this.dummy.updateMatrix();
+      inst.setMatrixAt(i, this.dummy.matrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    this.ownedResources.push(geom, mat);
+    this.emberMesh = inst;
     this.arenaGeometryGroup.add(inst);
   }
 

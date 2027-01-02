@@ -830,4 +830,79 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
     expect(nonEmissiveDebrisCount).toBeGreaterThan(20);
     vfx.dispose();
   });
+
+  it('Phase 5 AIRE: configures per-map volumetric fog presets, Fresnel beams, window sunbeams, embers, and sea mist with low-quality toggling', () => {
+    const dummyRenderer = {} as unknown as THREE.WebGPURenderer;
+    const dummyScene = new THREE.Scene();
+    const dummyCam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 400);
+    const fx = new PostFXPipeline(dummyRenderer, dummyScene, dummyCam, dummyScene, dummyCam);
+    for (const id of ['neonBlocks', 'cargoShip', 'brickHouse'] as const) {
+      fx.setAtmospherePreset(id);
+      expect(fx.getAtmosphereMapId()).toBe(id);
+    }
+    fx.dispose();
+
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const world = new WorldCollider();
+    const builder = new ArenaBuilder(geom, palette);
+
+    try {
+      // neonBlocks: soft dust + rising warm embers, both hidden on low
+      builder.setQuality('ultra');
+      builder.build(createArenaBlueprint('neonBlocks'), world);
+      const neonDust = builder.root.getObjectByName('arena_golden_dust');
+      const neonEmbers = builder.root.getObjectByName('arena_golden_embers');
+      expect(neonDust).toBeDefined();
+      expect(neonEmbers).toBeDefined();
+      expect(neonDust!.visible).toBe(true);
+      expect(neonEmbers!.visible).toBe(true);
+      builder.setQuality('low');
+      expect(neonDust!.visible).toBe(false);
+      expect(neonEmbers!.visible).toBe(false);
+
+      // cargoShip: Fresnel-soft volumetric beams + sea mist (preserving rain/splash/light invariants)
+      builder.setQuality('ultra');
+      builder.build(createArenaBlueprint('cargoShip'), world);
+      const shipMist = builder.root.getObjectByName('arena_ship_mist');
+      expect(shipMist).toBeDefined();
+      expect(shipMist!.visible).toBe(true);
+      const beam = builder.root.getObjectByName('ship_floodlight_beam') as THREE.Mesh | undefined;
+      expect(beam).toBeDefined();
+      expect(beam!.material).toBeInstanceOf(THREE.MeshBasicNodeMaterial);
+      const counts = builder.getStormLightCounts();
+      expect(counts.beams).toBeGreaterThanOrEqual(6);
+      expect(counts.lamps).toBeGreaterThanOrEqual(6);
+      expect(counts.beacons).toBeGreaterThanOrEqual(6);
+      expect(counts.pointLights).toBeGreaterThanOrEqual(4);
+      expect(builder.getRainMesh()!.count).toBe(760);
+      expect(builder.getRainSplashMesh()!.count).toBe(140);
+      builder.setQuality('high');
+      expect(builder.getRainMesh()!.count).toBe(560);
+      builder.setQuality('low');
+      expect(shipMist!.visible).toBe(false);
+      expect(builder.getRainMesh()!.count).toBe(180);
+      expect(builder.getRainSplashMesh()!.count).toBe(40);
+
+      // brickHouse: diagonal sunset window sunbeams + sunlit bedroom dust (preserving lamp/light invariants)
+      builder.setQuality('ultra');
+      builder.build(createArenaBlueprint('brickHouse'), world);
+      const houseShafts = builder.root.getObjectByName('brickhouse_sunbeams');
+      const houseDust = builder.root.getObjectByName('arena_bedroom_dust');
+      expect(houseShafts).toBeDefined();
+      expect(houseDust).toBeDefined();
+      expect(houseShafts!.visible).toBe(true);
+      expect(houseDust!.visible).toBe(true);
+      const houseCounts = builder.getStormLightCounts();
+      expect(houseCounts.lamps).toBe(2);
+      expect(houseCounts.pointLights).toBe(1);
+      builder.setQuality('low');
+      expect(houseShafts!.visible).toBe(false);
+      expect(houseDust!.visible).toBe(false);
+    } finally {
+      builder.dispose();
+      palette.dispose();
+      geom.dispose();
+    }
+  });
 });

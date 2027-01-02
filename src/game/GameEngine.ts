@@ -498,6 +498,7 @@ export class GameEngine {
       this.vmScene,
       this.vmCamera,
     );
+    this.postFx.setAtmospherePreset(this.arenaBlueprint.id);
 
     const saved = loadUserSettings();
     const initialQuality =
@@ -935,13 +936,18 @@ export class GameEngine {
     }
     const isNightRain = this.arenaBlueprint.environment === 'nightRain';
     this.scene.environmentRotation.set(0, this.getKeyLightAzimuth(targetId), 0);
+    this.postFx?.setAtmospherePreset(targetId);
     if (isNightRain) {
-      this.scene.fog = new THREE.FogExp2(0x050d1a, 0.0115);
+      this.scene.fog = new THREE.FogExp2(0x050d1a, 0.0095);
       this.scene.environmentIntensity = 0.08;
       this.vmScene.environmentIntensity = 0.22;
+    } else if (targetId === 'brickHouse') {
+      this.scene.fog = new THREE.FogExp2(0xe2b486, 0.0018);
+      this.scene.environmentIntensity = 0.20;
+      this.vmScene.environmentIntensity = 0.78;
     } else {
-      this.scene.fog = new THREE.FogExp2(0xd6a57c, 0.0042);
-      this.scene.environmentIntensity = targetId === 'brickHouse' ? 0.20 : 0.22;
+      this.scene.fog = new THREE.FogExp2(0xd6a57c, 0.0030);
+      this.scene.environmentIntensity = 0.22;
       this.vmScene.environmentIntensity = 0.78;
     }
     if (this.vmKeyLight) {

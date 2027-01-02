@@ -1,8 +1,14 @@
 import * as THREE from 'three/webgpu';
 import {
+  cameraPosition,
+  cameraProjectionMatrixInverse,
+  cameraWorldMatrix,
   clamp,
+  dot,
   emissive,
+  exp,
   float,
+  getViewPosition,
   length,
   luminance,
   max,
@@ -12,8 +18,10 @@ import {
   output,
   pass,
   perspectiveDepthToViewZ,
+  pow,
   screenUV,
   smoothstep,
+  uniform,
   vec2,
   vec3,
   vec4,
@@ -21,7 +29,8 @@ import {
 import { bilateralBlur } from 'three/addons/tsl/display/BilateralBlurNode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
-import type { GraphicsQuality } from './Types.ts';
+import { GOLDEN_HOUR_SUN_DIR } from '../arena/GoldenHourSky.ts';
+import type { GraphicsQuality, MapId } from './Types.ts';
 
 /**
  * Native Three.js r188 WebGPU TSL RenderPipeline managing 3 quality tiers + lightweight menu pass:
@@ -42,6 +51,15 @@ export class PostFXPipeline {
   private combatPipeline: THREE.RenderPipeline | null = null;
   private menuPipeline: THREE.RenderPipeline | null = null;
   private failed = false;
+  private mapId: MapId = 'neonBlocks';
+  private uAtmoEnabled = uniform(1.0);
+  private uFogColor = uniform(new THREE.Color(0xdda67b));
+  private uSunColor = uniform(new THREE.Color(0xffc880));
+  private uSunDir = uniform(GOLDEN_HOUR_SUN_DIR.clone());
+  // (density, heightFalloff, startDist, maxOpacity)
+  private uFogParams = uniform(new THREE.Vector4(0.0092, 0.075, 14.5, 0.34));
+  // (sunScatterStrength, sunPower, baseFloorY, sunGlowBoost)
+  private uScatterParams = uniform(new THREE.Vector4(0.34, 6.5, -2.0, 0.24));
 
   constructor(
     renderer: THREE.WebGPURenderer,
@@ -59,6 +77,79 @@ export class PostFXPipeline {
 
   getQuality(): GraphicsQuality {
     return this.quality;
+  }
+
+  getAtmosphereMapId(): MapId {
+    return this.mapId;
+  }
+
+  setAtmospherePreset(mapId: MapId): void {
+    this.mapId = mapId;
+    if (mapId === 'cargoShip') {
+      this.uFogColor.value.setHex(0x10223b);
+      this.uSunColor.value.setHex(0x4e79ab);
+      this.uSunDir.value.set(28, 36, -26).normalize();
+      this.uFogParams.value.set(0.0155, 0.14, 13.5, 0.44);
+      this.uScatterParams.value.set(0.22, 5.0, -1.5, 0.16);
+    } else if (mapId === 'brickHouse') {
+      this.uFogColor.value.setHex(0xebb882);
+      this.uSunColor.value.setHex(0xffcb80);
+      this.uSunDir.value.set(44, 24, -31).normalize();
+      this.uFogParams.value.set(0.0086, 0.052, 16.0, 0.28);
+      this.uScatterParams.value.set(0.42, 4.2, 0.0, 0.28);
+    } else {
+      this.uFogColor.value.setHex(0xe3a878);
+      this.uSunColor.value.setHex(0xffc97d);
+      this.uSunDir.value.copy(GOLDEN_HOUR_SUN_DIR);
+      this.uFogParams.value.set(0.0118, 0.072, 14.5, 0.42);
+      this.uScatterParams.value.set(0.48, 5.2, -2.0, 0.36);
+    }
+  }
+
+  private applyVolumetricFog(
+    worldRgb: THREE.Node<'vec3'>,
+    worldEmissive: THREE.Node<'vec3'>,
+    worldDepth: { r: THREE.Node<'float'> },
+  ): THREE.Node<'vec3'> {
+    const viewPos = getViewPosition(screenUV, worldDepth.r, cameraProjectionMatrixInverse);
+    const worldPos = cameraWorldMatrix.mul(vec4(viewPos, 1.0)).xyz;
+    const toFrag = worldPos.sub(cameraPosition);
+    const worldDist = length(toFrag);
+    const rayDir = toFrag.div(max(worldDist, float(0.0001)));
+
+    // Exclude sky dome (depthWrite: false -> depth ~ 1.0, or dist > 260m)
+    const skyMask = float(1.0)
+      .sub(smoothstep(float(220.0), float(290.0), worldDist))
+      .mul(smoothstep(float(0.99995), float(0.9995), worldDepth.r));
+
+    // Keep near combat zone (< startDist, ~13.5–16m) completely haze-free so enemies stay razor-sharp
+    const distPast = max(worldDist.sub(this.uFogParams.z), float(0.0));
+    const nearRamp = smoothstep(float(0.0), float(12.0), distPast);
+    const avgY = mix(cameraPosition.y, worldPos.y, float(0.55));
+    const relH = max(avgY.sub(this.uScatterParams.z), float(0.0));
+    const heightFactor = exp(relH.mul(this.uFogParams.y).negate());
+
+    const opticalDepth = distPast
+      .mul(this.uFogParams.x)
+      .mul(mix(float(0.3), float(1.0), heightFactor))
+      .mul(nearRamp);
+    const rawFog = float(1.0).sub(exp(opticalDepth.negate()));
+    const fogFactor = clamp(rawFog, float(0.0), this.uFogParams.w)
+      .mul(skyMask)
+      .mul(this.uAtmoEnabled);
+
+    // Directional Mie-style sun/moon forward in-scattering
+    const sunAlign = max(dot(rayDir, this.uSunDir), float(0.0));
+    const sunPhase = pow(sunAlign, this.uScatterParams.y).mul(this.uScatterParams.x);
+    const fogColorVec = this.uFogColor.rgb;
+    const sunColorVec = this.uSunColor.rgb;
+    const fogColor = fogColorVec.add(sunColorVec.mul(sunPhase));
+
+    // Allow emissive lights/neons/windows to punch cleanly through mist
+    const emissivePunch = clamp(luminance(worldEmissive).mul(0.55), float(0.0), float(0.65));
+    const effFog = fogFactor.mul(float(1.0).sub(emissivePunch));
+    const sunShaftGlow = sunColorVec.mul(sunPhase).mul(fogFactor).mul(this.uScatterParams.w);
+    return mix(worldRgb, fogColor, effFog).add(sunShaftGlow);
   }
 
   setBloomEnabled(enabled: boolean): void {
@@ -144,9 +235,11 @@ export class PostFXPipeline {
         const we = worldPass.getTextureNode('emissive');
         const vc = vmPass.getTextureNode('output');
         const ve = vmPass.getTextureNode('emissive');
+        const worldDepth = worldPass.getTextureNode('depth');
 
+        const worldFogged = this.applyVolumetricFog(wc.rgb, we.rgb, worldDepth);
         const invA = float(1.0).sub(clamp(vc.a, 0.0, 1.0));
-        const combinedRgb = wc.rgb.mul(invA).add(vc.rgb);
+        const combinedRgb = worldFogged.mul(invA).add(vc.rgb);
         const combinedEmissive = we.rgb.mul(invA).add(ve.rgb);
         const vig = mix(
           float(0.89),
@@ -204,9 +297,10 @@ export class PostFXPipeline {
         const directProtect = smoothstep(float(0.55), float(1.65), luminance(wc.rgb));
         const worldAoFac = mix(rawAo, mix(float(1.0), rawAo, float(0.45)), directProtect);
         const worldShaded = max(wc.rgb.sub(we.rgb), vec3(0.0)).mul(worldAoFac).add(we.rgb);
+        const worldFogged = this.applyVolumetricFog(worldShaded, we.rgb, worldDepth);
 
         const invA = float(1.0).sub(clamp(vc.a, 0.0, 1.0));
-        const combinedRgb = worldShaded.mul(invA).add(vc.rgb);
+        const combinedRgb = worldFogged.mul(invA).add(vc.rgb);
         const combinedEmissive = we.rgb.mul(invA).add(ve.rgb);
         const vig = mix(
           float(0.89),
