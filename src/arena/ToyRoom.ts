@@ -1,4 +1,18 @@
 import * as T from 'three/webgpu';
+import {
+  abs,
+  clamp,
+  float,
+  materialAO,
+  materialColor,
+  mix,
+  normalLocal,
+  normalWorld,
+  positionLocal,
+  positionWorld,
+  smoothstep,
+  step,
+} from 'three/tsl';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import type { GraphicsQuality } from '../core/Types.ts';
 import { surface } from './ToySurfaces.ts';
@@ -121,8 +135,27 @@ export function makeToyRoom(low: boolean, quality: GraphicsQuality = low ? 'low'
         depthWrite: name !== 'glow' && name !== 'shade',
         blending: name === 'glow' ? T.AdditiveBlending : T.NormalBlending,
       });
-    else if (name === 'plastic' && !low)
-      m = new T.MeshStandardMaterial({ roughness: 0.36, metalness: 0.055 });
+    else if (name === 'plastic' && !low) {
+      const plasticMat = new T.MeshStandardNodeMaterial({ roughness: 0.36, metalness: 0.055 });
+      const ax = abs(positionLocal.x);
+      const ay = abs(positionLocal.y);
+      const az = abs(positionLocal.z);
+      const edgeXY = smoothstep(float(0.41), float(0.495), ax).mul(smoothstep(float(0.41), float(0.495), ay));
+      const edgeXZ = smoothstep(float(0.41), float(0.495), ax).mul(smoothstep(float(0.41), float(0.495), az));
+      const edgeYZ = smoothstep(float(0.41), float(0.495), ay).mul(smoothstep(float(0.41), float(0.495), az));
+      const seamMask = clamp(edgeXY.add(edgeXZ).add(edgeYZ), 0.0, 1.0);
+      const seamAo = mix(float(1.0), float(0.54), seamMask);
+      const bottomAo = mix(float(1.0), float(0.5), smoothstep(float(-0.12), float(-0.72), normalLocal.y));
+      const vertMask = float(1.0).sub(smoothstep(float(0.45), float(0.85), normalWorld.y));
+      const groundBase = smoothstep(float(0.0), float(0.45), positionWorld.y);
+      const fortDelta = positionWorld.y.sub(float(3.44));
+      const inFortBand = step(float(-0.04), fortDelta).mul(step(fortDelta, float(0.44)));
+      const fortBase = mix(float(1.0), smoothstep(float(0.0), float(0.38), fortDelta), inFortBand);
+      const baseAo = mix(float(1.0), mix(float(0.44), float(1.0), groundBase.mul(fortBase)), vertMask);
+      plasticMat.colorNode = materialColor.mul(mix(float(1.0), float(0.85), seamMask));
+      plasticMat.aoNode = materialAO.mul(seamAo).mul(bottomAo).mul(baseAo);
+      m = plasticMat;
+    }
     else m = new T.MeshLambertMaterial({ map: tex });
     mat.set(name, m);
     return m;

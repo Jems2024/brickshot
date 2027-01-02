@@ -9,7 +9,10 @@ import {
   mix,
   normalLocal,
   normalView,
+  normalWorld,
+  positionLocal,
   positionViewDirection,
+  positionWorld,
   pow,
   smoothstep,
 } from 'three/tsl';
@@ -279,6 +282,7 @@ function applyMoldedBrickShading(
   mat: THREE.MeshPhysicalNodeMaterial,
   highlightStrength = 0.2,
   cavityFloor = 0.48,
+  worldBaseAo = false,
 ): void {
   const nx = abs(normalLocal.x);
   const ny = abs(normalLocal.y);
@@ -291,10 +295,27 @@ function applyMoldedBrickShading(
     3.4,
   );
 
-  mat.colorNode = materialColor.mul(
-    float(1.0).add(topBevel.mul(highlightStrength)).add(fresnel.mul(0.06)),
-  );
-  mat.aoNode = materialAO.mul(mix(float(1.0), float(cavityFloor), bottomCavity));
+  const ax = abs(positionLocal.x);
+  const ay = abs(positionLocal.y);
+  const az = abs(positionLocal.z);
+  const edgeXY = smoothstep(float(0.41), float(0.495), ax).mul(smoothstep(float(0.41), float(0.495), ay));
+  const edgeXZ = smoothstep(float(0.41), float(0.495), ax).mul(smoothstep(float(0.41), float(0.495), az));
+  const edgeYZ = smoothstep(float(0.41), float(0.495), ay).mul(smoothstep(float(0.41), float(0.495), az));
+  const seamMask = clamp(edgeXY.add(edgeXZ).add(edgeYZ), 0.0, 1.0);
+  const seamAo = mix(float(1.0), float(0.62), seamMask);
+
+  mat.colorNode = materialColor
+    .mul(float(1.0).add(topBevel.mul(highlightStrength)).add(fresnel.mul(0.06)))
+    .mul(mix(float(1.0), float(0.88), seamMask));
+
+  let aoExpr = materialAO.mul(mix(float(1.0), float(cavityFloor), bottomCavity)).mul(seamAo);
+  if (worldBaseAo) {
+    const vertMask = float(1.0).sub(smoothstep(float(0.45), float(0.85), normalWorld.y));
+    const groundBase = smoothstep(float(0.0), float(0.42), positionWorld.y);
+    const baseAo = mix(float(1.0), mix(float(0.46), float(1.0), groundBase), vertMask);
+    aoExpr = aoExpr.mul(baseAo);
+  }
+  mat.aoNode = aoExpr;
 }
 
 let cachedSunsetEnvTex: THREE.DataTexture | null = null;
@@ -621,7 +642,7 @@ export class PlasticPalette {
       bumpScale: 0.01,
       envMapIntensity: 1.32,
     });
-    applyMoldedBrickShading(mat, 0.18, 0.5);
+    applyMoldedBrickShading(mat, 0.18, 0.5, true);
     return mat;
   }
 

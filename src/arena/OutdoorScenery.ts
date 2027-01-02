@@ -1,4 +1,18 @@
 import * as T from 'three/webgpu';
+import {
+  abs,
+  clamp,
+  float,
+  materialAO,
+  materialColor,
+  mix,
+  normalLocal,
+  normalWorld,
+  positionLocal,
+  positionWorld,
+  smoothstep,
+  step,
+} from 'three/tsl';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { PLASTIC_HEX } from '../bricks/PlasticPalette.ts';
 import type { ArenaBlueprint } from './ArenaBlueprint.ts';
@@ -53,7 +67,27 @@ export function makeOutdoorScenery(map: ArenaBlueprint, low: boolean) {
   });
   const standard = low
     ? new T.MeshLambertMaterial()
-    : new T.MeshStandardMaterial({ roughness: 0.36, metalness: 0.035 });
+    : (() => {
+        const mat = new T.MeshStandardNodeMaterial({ roughness: 0.36, metalness: 0.035 });
+        const ax = abs(positionLocal.x);
+        const ay = abs(positionLocal.y);
+        const az = abs(positionLocal.z);
+        const edgeXY = smoothstep(float(0.41), float(0.495), ax).mul(smoothstep(float(0.41), float(0.495), ay));
+        const edgeXZ = smoothstep(float(0.41), float(0.495), ax).mul(smoothstep(float(0.41), float(0.495), az));
+        const edgeYZ = smoothstep(float(0.41), float(0.495), ay).mul(smoothstep(float(0.41), float(0.495), az));
+        const seamMask = clamp(edgeXY.add(edgeXZ).add(edgeYZ), 0.0, 1.0);
+        const seamAo = mix(float(1.0), float(0.54), seamMask);
+        const bottomAo = mix(float(1.0), float(0.5), smoothstep(float(-0.12), float(-0.72), normalLocal.y));
+        const vertMask = float(1.0).sub(smoothstep(float(0.45), float(0.85), normalWorld.y));
+        const groundBase = smoothstep(float(0.0), float(0.48), positionWorld.y);
+        const deckDelta = positionWorld.y.sub(float(3.3));
+        const inDeckBand = step(float(-0.04), deckDelta).mul(step(deckDelta, float(0.46)));
+        const deckBase = mix(float(1.0), smoothstep(float(0.0), float(0.38), deckDelta), inDeckBand);
+        const baseAo = mix(float(1.0), mix(float(0.44), float(1.0), groundBase.mul(deckBase)), vertMask);
+        mat.colorNode = materialColor.mul(mix(float(1.0), float(0.84), seamMask));
+        mat.aoNode = materialAO.mul(seamAo).mul(bottomAo).mul(baseAo);
+        return mat;
+      })();
   const plain = low ? standard : new T.MeshLambertMaterial(),
     led = new T.MeshBasicMaterial();
   const glow = new T.MeshBasicMaterial({
@@ -74,7 +108,7 @@ export function makeOutdoorScenery(map: ArenaBlueprint, low: boolean) {
         const boxDist = Math.max(dx, dy);
         const cornerDist = Math.hypot(Math.max(0, dx - 0.54), Math.max(0, dy - 0.54)) / 0.46;
         const edge = Math.max(0, Math.min(1, 1 - Math.max((boxDist - 0.66) / 0.34, cornerDist)));
-        const a = edge * edge * (3 - 2 * edge);
+        const a = Math.pow(edge, 1.35);
         const i = (y * 128 + x) * 4;
         d[i] = 10;
         d[i + 1] = 12;

@@ -5,14 +5,17 @@ import {
   float,
   length,
   luminance,
+  max,
   mix,
   mrt,
   normalView,
   output,
   pass,
+  perspectiveDepthToViewZ,
   screenUV,
   smoothstep,
   vec2,
+  vec3,
   vec4,
 } from 'three/tsl';
 import { bilateralBlur } from 'three/addons/tsl/display/BilateralBlurNode.js';
@@ -23,8 +26,8 @@ import type { GraphicsQuality } from './Types.ts';
 /**
  * Native Three.js r188 WebGPU TSL RenderPipeline managing 3 quality tiers + lightweight menu pass:
  * - 'low'   : direct render (mobile 60 FPS; still benefits from TSL brick cavity shader + HDRI)
- * - 'high'  : MRT selective emissive bloom + vignette
- * - 'ultra' : MRT + half-res 6-sample world GTAO with bilateral blur + selective bloom + vignette
+ * - 'high'  : MRT + 6-sample horizon-safe GTAO (0.45x) with bilateral blur + selective bloom + vignette
+ * - 'ultra' : MRT + 12-sample horizon-safe GTAO (0.55x) with bilateral blur + selective bloom + vignette
  * Menu mode renders a single worldPass (no vmPass, no GTAO, no normalView MRT) or direct render.
  */
 export class PostFXPipeline {
@@ -70,7 +73,7 @@ export class PostFXPipeline {
   setAdaptiveAoReduced(reduced: boolean): void {
     if (this.aoReduced === reduced) return;
     this.aoReduced = reduced;
-    if (this.quality === 'ultra' && this.combatPipeline) {
+    if ((this.quality === 'ultra' || this.quality === 'high') && this.combatPipeline) {
       this.combatPipeline.dispose();
       this.combatPipeline = null;
     }
@@ -132,8 +135,8 @@ export class PostFXPipeline {
       const worldPass = pass(this.scene, this.camera);
       const vmPass = pass(this.vmScene, this.vmCamera);
 
-      const useUltraAo = this.quality === 'ultra' && !this.aoReduced;
-      if (!useUltraAo) {
+      const useAo = (this.quality === 'ultra' || this.quality === 'high') && !this.aoReduced;
+      if (!useAo) {
         worldPass.setMRT(mrt({ output, emissive }));
         vmPass.setMRT(mrt({ output, emissive }));
 
@@ -159,8 +162,9 @@ export class PostFXPipeline {
           pipeline.outputNode = vec4(combinedRgb.mul(vig), 1.0);
         }
       } else {
-        // Ultra: reduced-res 6-sample world GTAO with bilateral edge-preserving blur + selective emissive bloom.
+        // High (Media) & Ultra (Alta): horizon-safe, direct-light-protected GTAO with bilateral blur.
         // Viewmodel skips GTAO/normal MRT since PlasticPalette already applies per-material TSL cavity AO.
+        const isUltra = this.quality === 'ultra';
         worldPass.setMRT(mrt({ output, normal: normalView, emissive }));
         vmPass.setMRT(mrt({ output, emissive }));
 
@@ -169,21 +173,37 @@ export class PostFXPipeline {
         const vc = vmPass.getTextureNode('output');
         const ve = vmPass.getTextureNode('emissive');
 
+        const worldDepth = worldPass.getTextureNode('depth');
         const worldAo = ao(
-          worldPass.getTextureNode('depth'),
+          worldDepth,
           worldPass.getTextureNode('normal'),
           this.camera,
         );
-        worldAo.resolutionScale = 0.45;
-        worldAo.radius.value = 0.45;
-        worldAo.thickness.value = 0.85;
-        worldAo.scale.value = 1.25;
-        worldAo.samples.value = 6;
-        const worldAoBlur = bilateralBlur(worldAo.getTextureNode(), undefined, 1.5, 0.14);
-        const worldAoFac = clamp(worldAoBlur.r, 0.28, 1.0);
+        worldAo.resolutionScale = isUltra ? 0.55 : 0.45;
+        worldAo.radius.value = isUltra ? 1.15 : 0.95;
+        worldAo.thickness.value = isUltra ? 0.72 : 0.65;
+        worldAo.scale.value = isUltra ? 1.65 : 1.45;
+        worldAo.samples.value = isUltra ? 12 : 6;
+        const worldAoBlur = bilateralBlur(
+          worldAo.getTextureNode(),
+          undefined,
+          isUltra ? 1.8 : 1.5,
+          isUltra ? 0.12 : 0.14,
+        );
 
-        // Preserve self-illuminated emissive regions from AO darkening.
-        const worldShaded = wc.rgb.sub(we.rgb).mul(worldAoFac).add(we.rgb);
+        // Fade AO smoothly to 1.0 before far depth quantizes to prevent sky/ocean horizon barcodes.
+        const viewDist = perspectiveDepthToViewZ(
+          worldDepth.r,
+          float(this.camera.near),
+          float(this.camera.far),
+        ).negate();
+        const farFade = smoothstep(float(36.0), float(64.0), viewDist);
+        const rawAo = mix(clamp(worldAoBlur.r, 0.24, 1.0), float(1.0), farFade);
+
+        // Protect direct sunlit highlights and self-illuminated emissive regions from dirty AO darkening.
+        const directProtect = smoothstep(float(0.55), float(1.65), luminance(wc.rgb));
+        const worldAoFac = mix(rawAo, mix(float(1.0), rawAo, float(0.45)), directProtect);
+        const worldShaded = max(wc.rgb.sub(we.rgb), vec3(0.0)).mul(worldAoFac).add(we.rgb);
 
         const invA = float(1.0).sub(clamp(vc.a, 0.0, 1.0));
         const combinedRgb = worldShaded.mul(invA).add(vc.rgb);
@@ -196,7 +216,12 @@ export class PostFXPipeline {
 
         if (this.bloomEnabled) {
           const hdrHighlights = combinedRgb.mul(smoothstep(1.25, 2.15, luminance(combinedRgb)));
-          const bloomNode = bloom(vec4(combinedEmissive.add(hdrHighlights), 1.0), 0.24, 0.38, 0.08);
+          const bloomNode = bloom(
+            vec4(combinedEmissive.add(hdrHighlights), 1.0),
+            isUltra ? 0.24 : 0.22,
+            0.38,
+            0.08,
+          );
           pipeline.outputNode = vec4(combinedRgb.add(bloomNode.rgb).mul(vig), 1.0);
         } else {
           pipeline.outputNode = vec4(combinedRgb.mul(vig), 1.0);

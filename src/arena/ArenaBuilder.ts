@@ -8,8 +8,11 @@ import {
   float,
   materialColor,
   materialRoughness,
+  max,
+  mix,
   normalView,
   positionViewDirection,
+  positionWorld,
   pow,
   smoothstep,
   vec3,
@@ -68,6 +71,7 @@ interface BeaconPhaseGroup {
 
 interface FloorMaterialConfig {
   nightRain: boolean;
+  halfSize: number;
   colorTex?: THREE.CanvasTexture;
   roughTex?: THREE.CanvasTexture;
   normalTex?: THREE.DataTexture | null;
@@ -442,7 +446,7 @@ export class ArenaBuilder {
 
   private ensureHighFloorMaterials(): void {
     if (this.floorStandardMat || !this.floorConfig) return;
-    const { nightRain, colorTex, roughTex, normalTex, pendingFloorTex } = this.floorConfig;
+    const { nightRain, halfSize, colorTex, roughTex, normalTex, pendingFloorTex } = this.floorConfig;
 
     let stdMat: THREE.MeshPhysicalNodeMaterial;
     let ultraMat: THREE.MeshPhysicalNodeMaterial;
@@ -503,6 +507,15 @@ export class ArenaBuilder {
         mat.needsUpdate = true;
       }
     }
+
+    const edgeDist = max(abs(positionWorld.x), abs(positionWorld.z));
+    const wallCornerAo = mix(
+      float(0.56),
+      float(1.0),
+      smoothstep(float(halfSize), float(Math.max(0, halfSize - 1.4)), edgeDist),
+    );
+    stdMat.aoNode = wallCornerAo;
+    ultraMat.aoNode = wallCornerAo;
 
     this.floorStandardMat = stdMat;
     this.floorUltraMat = ultraMat;
@@ -1474,7 +1487,7 @@ export class ArenaBuilder {
               cctx.beginPath();
               cctx.arc(cx, cy, step * 0.25, 0, Math.PI * 2);
               cctx.fill();
-              cctx.strokeStyle = 'rgba(0,0,0,0.48)';
+              cctx.strokeStyle = 'rgba(0,0,0,0.58)';
               cctx.lineWidth = Math.max(1.5, 7 * s);
               cctx.stroke();
 
@@ -1553,7 +1566,7 @@ export class ArenaBuilder {
       });
       this.floorLowMat = lowMat;
       this.ownedResources.push(lowMat);
-      this.floorConfig = { nightRain, colorTex, roughTex, normalTex };
+      this.floorConfig = { nightRain, halfSize, colorTex, roughTex, normalTex };
     } else {
       const lowMat = new THREE.MeshStandardMaterial({
         color: nightRain ? 0x162235 : 0x242f3e,
@@ -1562,7 +1575,7 @@ export class ArenaBuilder {
       });
       this.floorLowMat = lowMat;
       this.ownedResources.push(lowMat);
-      this.floorConfig = { nightRain };
+      this.floorConfig = { nightRain, halfSize };
     }
 
     if (this.currentQuality !== 'low') {

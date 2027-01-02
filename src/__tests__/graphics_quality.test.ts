@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { createArenaBlueprint, createBrickboxArena, MAP_CATALOG } from '../arena/ArenaBlueprint.ts';
 import { ArenaBuilder } from '../arena/ArenaBuilder.ts';
 import { CitySkylineBuilder } from '../arena/CitySkylineBuilder.ts';
+import { makeOutdoorScenery } from '../arena/OutdoorScenery.ts';
+import { makeToyRoom } from '../arena/ToyRoom.ts';
 import {
   getSharedCloudTexture,
   GOLDEN_HOUR_SUN_DIR,
@@ -14,6 +16,7 @@ import {
   createRoundedBoxGeometry,
 } from '../bricks/BrickGeometryFactory.ts';
 import { PlasticPalette } from '../bricks/PlasticPalette.ts';
+import { PostFXPipeline } from '../core/PostFXPipeline.ts';
 import { getTargetPixelRatio, resolveDefaultQuality } from '../core/RendererFactory.ts';
 import { BlockCharacterMesh } from '../entities/BlockCharacterMesh.ts';
 import {
@@ -651,5 +654,54 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
     builder.dispose();
     palette.dispose();
     geom.dispose();
+  });
+
+  it('Phase 2 PROFUNDIDAD: attaches TSL seam/base AO to OutdoorScenery, ToyRoom & PlasticPalette and switches PostFXPipeline cleanly', () => {
+    const bp = createArenaBlueprint('neonBlocks');
+    const scenery = makeOutdoorScenery(bp, false);
+    let outdoorAoCount = 0;
+    let outdoorBatches = 0;
+    scenery.root.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        outdoorBatches++;
+        const mat = obj.material as THREE.MeshStandardNodeMaterial;
+        if (mat.isMeshStandardNodeMaterial && mat.aoNode) outdoorAoCount++;
+      }
+    });
+    expect(outdoorBatches).toBeLessThan(30);
+    expect(outdoorAoCount).toBeGreaterThanOrEqual(1);
+    scenery.dispose();
+
+    const toy = makeToyRoom(false, 'ultra');
+    let toyAoCount = 0;
+    toy.root.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        const mat = obj.material as THREE.MeshStandardNodeMaterial;
+        if (mat.isMeshStandardNodeMaterial && mat.aoNode) toyAoCount++;
+      }
+    });
+    expect(toyAoCount).toBeGreaterThanOrEqual(1);
+    toy.dispose();
+
+    const palette = new PlasticPalette();
+    const instBase = palette.createInstancedBase();
+    expect(instBase.aoNode).toBeTruthy();
+    expect(instBase.colorNode).toBeTruthy();
+    instBase.dispose();
+    palette.dispose();
+
+    const dummyRenderer = {} as unknown as THREE.WebGPURenderer;
+    const dummyScene = new THREE.Scene();
+    const dummyCam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 400);
+    const fx = new PostFXPipeline(dummyRenderer, dummyScene, dummyCam, dummyScene, dummyCam);
+    fx.setQuality('low');
+    expect(fx.getQuality()).toBe('low');
+    fx.setQuality('high');
+    expect(fx.getQuality()).toBe('high');
+    fx.setAdaptiveAoReduced(true);
+    fx.setQuality('ultra');
+    expect(fx.getQuality()).toBe('ultra');
+    fx.setAdaptiveAoReduced(false);
+    fx.dispose();
   });
 });

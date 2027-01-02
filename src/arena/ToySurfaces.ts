@@ -89,6 +89,7 @@ export function surface(kind: string, low: boolean) {
       for (let j = 0; j < 8; j++) {
         const x = i * 64 + 32,
           y = j * 64 + 32;
+        dot(x, y, 22.8, '#3f4047');
         dot(x - 2, y + 4, 22, '#535358');
         dot(x + 1, y - 2, 21, '#adacae');
         dot(x, y, 20, '#72747c');
@@ -109,11 +110,21 @@ export function surface(kind: string, low: boolean) {
       }
   } else if (kind === 'wall') {
     const grad = g.createLinearGradient(0, 0, 0, 512);
-    ['#b89f8b', '#eadac4', '#f3e7d6', '#e6d3bd', '#b59c82'].forEach((col, i) =>
+    ['#a78d79', '#eadac4', '#f3e7d6', '#e6d3bd', '#a3896f'].forEach((col, i) =>
       grad.addColorStop(i / 4, col),
     );
     g.fillStyle = grad;
     g.fillRect(0, 0, 512, 512);
+    const leftCorner = g.createLinearGradient(0, 0, 42, 0);
+    leftCorner.addColorStop(0, 'rgba(66, 46, 30, 0.24)');
+    leftCorner.addColorStop(1, 'rgba(66, 46, 30, 0)');
+    g.fillStyle = leftCorner;
+    g.fillRect(0, 0, 42, 512);
+    const rightCorner = g.createLinearGradient(470, 0, 512, 0);
+    rightCorner.addColorStop(0, 'rgba(66, 46, 30, 0)');
+    rightCorner.addColorStop(1, 'rgba(66, 46, 30, 0.24)');
+    g.fillStyle = rightCorner;
+    g.fillRect(470, 0, 42, 512);
     for (let i = 0; i < 17000; i++) rect(r() * 512, r() * 512, 0.83, 0.83, '#8259340f');
   } else if (kind === 'space' || kind === 'robot') {
     rect(0, 0, 512, 512, kind === 'space' ? '#243452' : '#458b99');
