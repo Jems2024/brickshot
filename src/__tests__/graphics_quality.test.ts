@@ -905,4 +905,38 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
       geom.dispose();
     }
   });
+
+  it('Phase 6 LOOK DE CINE: configures per-map cinema color grading, soft glow, and light vignette across all 3 maps', () => {
+    const dummyRenderer = {} as unknown as THREE.WebGPURenderer;
+    const dummyScene = new THREE.Scene();
+    const dummyCam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 400);
+    const fx = new PostFXPipeline(dummyRenderer, dummyScene, dummyCam, dummyScene, dummyCam);
+
+    fx.setAtmospherePreset('neonBlocks');
+    const neon = fx.getCinemaGradePreset();
+    fx.setAtmospherePreset('cargoShip');
+    const ship = fx.getCinemaGradePreset();
+    fx.setAtmospherePreset('brickHouse');
+    const house = fx.getCinemaGradePreset();
+
+    for (const p of [neon, ship, house]) {
+      expect(p.contrast).toBeGreaterThanOrEqual(1.02);
+      expect(p.contrast).toBeLessThanOrEqual(1.15);
+      expect(p.saturation).toBeGreaterThanOrEqual(1.04);
+      expect(p.saturation).toBeLessThanOrEqual(1.2);
+      expect(p.softGlowStrength).toBeGreaterThanOrEqual(0.04);
+      expect(p.softGlowStrength).toBeLessThanOrEqual(0.14);
+      expect(p.vignetteStrength).toBeGreaterThanOrEqual(0.1);
+      expect(p.vignetteStrength).toBeLessThanOrEqual(0.28);
+    }
+    expect(ship.contrast).toBeGreaterThan(house.contrast);
+    expect(ship.vignetteStrength).toBeGreaterThan(house.vignetteStrength);
+
+    fx.setBloomEnabled(false);
+    fx.setQuality('high');
+    fx.setBloomEnabled(true);
+    fx.setQuality('ultra');
+    fx.setQuality('low');
+    fx.dispose();
+  });
 });
