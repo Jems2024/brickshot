@@ -64,7 +64,35 @@ export function makeOutdoorScenery(map: ArenaBlueprint, low: boolean) {
     depthWrite: false,
     fog: false,
   });
-  const shadow = new T.MeshBasicMaterial({ map: radial, transparent: true, opacity: 0.84, depthWrite: false });
+  const contactBoxTex = texture(128, 128, (c) => {
+    const img = c.createImageData(128, 128);
+    const d = img.data;
+    for (let y = 0; y < 128; y++) {
+      const dy = Math.abs((y - 63.5) / 63.5);
+      for (let x = 0; x < 128; x++) {
+        const dx = Math.abs((x - 63.5) / 63.5);
+        const boxDist = Math.max(dx, dy);
+        const cornerDist = Math.hypot(Math.max(0, dx - 0.54), Math.max(0, dy - 0.54)) / 0.46;
+        const edge = Math.max(0, Math.min(1, 1 - Math.max((boxDist - 0.66) / 0.34, cornerDist)));
+        const a = edge * edge * (3 - 2 * edge);
+        const i = (y * 128 + x) * 4;
+        d[i] = 10;
+        d[i + 1] = 12;
+        d[i + 2] = 18;
+        d[i + 3] = Math.round(a * 255);
+      }
+    }
+    c.putImageData(img, 0, 0);
+  });
+  const shadow = new T.MeshBasicMaterial({
+    map: contactBoxTex,
+    transparent: true,
+    opacity: ship ? 0.80 : 0.72,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
   // A 44-triangle chamfer instead of a tessellated rounded box.
   const corners: T.Vector3[] = [];
   if (!low)
@@ -269,7 +297,7 @@ export function makeOutdoorScenery(map: ArenaBlueprint, low: boolean) {
       s = p > 0 ? 1 : -1,
       accent = s === 1 ? gold : ice,
       paint = plastic;
-    if (!y && tag !== 'border') pool(x, 0.024, z, w + 2.6, d + 2.6, 0, shadow);
+    if (!y && tag !== 'border') pool(x, 0.024, z, w + 1.1, d + 1.1, 0, shadow);
     if (tag === 'pylon') {
       body(x, Y - h * 0.5, z, w, h, d, 0x542a9a);
       for (let j of [-1, 1]) {

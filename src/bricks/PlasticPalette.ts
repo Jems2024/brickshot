@@ -137,13 +137,13 @@ export function createCyberSunsetEnvTexture(): THREE.DataTexture {
         g = THREE.MathUtils.lerp(hG, 0.14, elevT);
         b = THREE.MathUtils.lerp(hB, 0.38, elevT);
 
-        // Broad golden Mie glow + tight corona + blazing HDR sun disk.
+        // Broad golden Mie glow + tight corona + controlled HDR sun disk (avoid second-sun fill flooding shadows).
         const mieBroad = Math.pow(sunDot, 5);
         const mieCorona = sunDot > 0.7 ? Math.pow(sunDot, 48) : 0;
         const sunDisk = sunDot > 0.92 ? Math.pow(sunDot, 600) : 0;
-        r += mieBroad * 0.9 + mieCorona * 1.8 + sunDisk * 6.2;
-        g += mieBroad * 0.45 + mieCorona * 1.05 + sunDisk * 4.1;
-        b += mieBroad * 0.12 + mieCorona * 0.35 + sunDisk * 1.85;
+        r += mieBroad * 0.42 + mieCorona * 0.82 + sunDisk * 2.15;
+        g += mieBroad * 0.24 + mieCorona * 0.48 + sunDisk * 1.48;
+        b += mieBroad * 0.08 + mieCorona * 0.18 + sunDisk * 0.68;
 
         // Subtle sunlit warm cloud bands across mid-sky reflections.
         if (dy > 0.12 && dy < 0.55) {
@@ -184,11 +184,11 @@ export function createCyberSunsetEnvTexture(): THREE.DataTexture {
           }
         }
       } else {
-        // Warm dusk urban asphalt/brick ground bounce below horizon.
+        // Cool-balanced dusk urban asphalt bounce below horizon so shadows stay clean slate, not muddy orange.
         const gndT = Math.min(1, Math.abs(dy));
-        r = THREE.MathUtils.lerp(0.42, 0.14, gndT);
-        g = THREE.MathUtils.lerp(0.26, 0.10, gndT);
-        b = THREE.MathUtils.lerp(0.16, 0.08, gndT);
+        r = THREE.MathUtils.lerp(0.24, 0.08, gndT);
+        g = THREE.MathUtils.lerp(0.19, 0.08, gndT);
+        b = THREE.MathUtils.lerp(0.18, 0.10, gndT);
       }
 
       const idx = (y * w + x) * 4;

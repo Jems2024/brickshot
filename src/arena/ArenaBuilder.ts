@@ -97,6 +97,9 @@ export class ArenaBuilder {
   private arenaGeometryGroup = new THREE.Group();
   private backdropOnly = false;
   private destructibleMesh: THREE.InstancedMesh | null = null;
+  private destructibleShadowMesh: THREE.InstancedMesh | null = null;
+  private destructibleShadowMap = new Map<number, number>();
+  private destructibleShadowSpecs: Array<{ brickId: number; x: number; z: number; size: number }> = [];
   private floorMesh: THREE.Mesh | null = null;
   private floorLowMat: THREE.MeshStandardMaterial | null = null;
   private floorStandardMat: THREE.MeshPhysicalNodeMaterial | null = null;
@@ -106,8 +109,8 @@ export class ArenaBuilder {
   private currentQuality: GraphicsQuality = 'high';
   private sunLight: THREE.DirectionalLight | null = null;
   private stormHemiLight: THREE.HemisphereLight | null = null;
-  private moonBaseIntensity = 1.85;
-  private hemiBaseIntensity = 0.72;
+  private moonBaseIntensity = 1.55;
+  private hemiBaseIntensity = 0.26;
   private goldenHourSky: GoldenHourSky | null = null;
   private stormSkyMesh: THREE.Mesh | null = null;
   private citySkyline: CitySkylineBuilder | null = null;
@@ -285,16 +288,47 @@ export class ArenaBuilder {
   // Quality changes replace only the scenery, preserving destroyed bricks and physics.
   private buildToyScenery(): void {
     const low = this.currentQuality === 'low';
-    if (this.toyRoom?.low === low) return;
+    if (this.toyRoom?.low === low) {
+      this.toyRoom.setShadowQuality(this.currentQuality);
+      return;
+    }
     this.toyRoom?.root.removeFromParent();
     this.toyRoom?.dispose();
-    this.toyRoom = makeToyRoom(low);
+    this.toyRoom = makeToyRoom(low, this.currentQuality);
     this.arenaGeometryGroup.add(this.toyRoom.root);
+  }
+
+  private createContactShadowTexture(size = 64): THREE.DataTexture {
+    const data = new Uint8Array(size * size * 4);
+    const half = (size - 1) * 0.5;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = Math.abs(x - half) / half;
+        const dy = Math.abs(y - half) / half;
+        const boxDist = Math.max(dx, dy);
+        const cornerDist = Math.hypot(Math.max(0, dx - 0.52), Math.max(0, dy - 0.52)) / 0.48;
+        const edge = Math.max(0, Math.min(1, 1 - Math.max((boxDist - 0.58) / 0.42, cornerDist)));
+        const alpha = edge * edge * (3 - 2 * edge);
+        const idx = (y * size + x) * 4;
+        data[idx] = 8;
+        data[idx + 1] = 10;
+        data[idx + 2] = 16;
+        data[idx + 3] = Math.round(alpha * 255);
+      }
+    }
+    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    return tex;
   }
 
   private addBreakableCover(blueprint: ArenaBlueprint, world: WorldCollider): void {
     // Destructible toy-brick cover barricades (molded plastic gloss matching static bricks).
     const dBlocks = blueprint.destructibleBlocks;
+    this.destructibleShadowMap.clear();
+    this.destructibleShadowSpecs = [];
+    this.destructibleShadowMesh = null;
     if (dBlocks.length > 0) {
       const unitGeom = this.geomFactory.getUnitBrickWithStudGeometry();
       const dMat = this.palette.createInstancedBase(0.32, 0.65);
@@ -313,6 +347,11 @@ export class ArenaBuilder {
         this.dummy.updateMatrix();
         dMesh.setMatrixAt(idx, this.dummy.matrix);
         dMesh.setColorAt(idx, tmpColor.setHex(PLASTIC_HEX[b.color]));
+
+        if (b.y < 0.05) {
+          this.destructibleShadowMap.set(idx, this.destructibleShadowSpecs.length);
+          this.destructibleShadowSpecs.push({ brickId: idx, x: b.x, z: b.z, size: b.size });
+        }
 
         world.addDestructibleBrick(
           idx,
@@ -334,6 +373,38 @@ export class ArenaBuilder {
       this.destructibleMesh = dMesh;
       this.arenaGeometryGroup.add(dMesh);
       this.ownedResources.push(dMesh);
+
+      if (this.destructibleShadowSpecs.length > 0) {
+        const sTex = this.createContactShadowTexture(64);
+        const sGeom = new THREE.PlaneGeometry(1, 1);
+        sGeom.rotateX(-Math.PI / 2);
+        const sMat = new THREE.MeshBasicMaterial({
+          map: sTex,
+          transparent: true,
+          opacity: 0.54,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        });
+        const sMesh = new THREE.InstancedMesh(sGeom, sMat, this.destructibleShadowSpecs.length);
+        sMesh.name = 'destructible_contact_shadows';
+        sMesh.castShadow = false;
+        sMesh.receiveShadow = false;
+        sMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        this.destructibleShadowSpecs.forEach((spec, sIdx) => {
+          this.dummy.position.set(spec.x, 0.024, spec.z);
+          this.dummy.rotation.set(0, 0, 0);
+          const pad = spec.size * 1.48;
+          this.dummy.scale.set(pad, 1, pad);
+          this.dummy.updateMatrix();
+          sMesh.setMatrixAt(sIdx, this.dummy.matrix);
+        });
+        sMesh.instanceMatrix.needsUpdate = true;
+        this.ownedResources.push(sTex, sGeom, sMat, sMesh);
+        this.destructibleShadowMesh = sMesh;
+        this.arenaGeometryGroup.add(sMesh);
+      }
     }
   }
 
@@ -382,11 +453,11 @@ export class ArenaBuilder {
         roughnessMap: roughTex,
         normalMap: normalTex ?? undefined,
         normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: nightRain ? 0.50 : 0.94,
-        metalness: nightRain ? 0.36 : 0.12,
-        clearcoat: nightRain ? 0.92 : 0.38,
-        clearcoatRoughness: nightRain ? 0.08 : 0.24,
-        envMapIntensity: nightRain ? 0.85 : 1.15,
+        roughness: nightRain ? 0.44 : 0.90,
+        metalness: nightRain ? 0.38 : 0.08,
+        clearcoat: nightRain ? 0.88 : 0.22,
+        clearcoatRoughness: nightRain ? 0.09 : 0.28,
+        envMapIntensity: nightRain ? 0.48 : 0.38,
       });
 
       // Ultra floor uses zero-extra-pass TSL HDRI Fresnel wet-puddle shading
@@ -397,11 +468,11 @@ export class ArenaBuilder {
         roughnessMap: roughTex,
         normalMap: normalTex ?? undefined,
         normalScale: new THREE.Vector2(0.55, 0.55),
-        roughness: nightRain ? 0.42 : 0.92,
-        metalness: nightRain ? 0.40 : 0.14,
-        clearcoat: nightRain ? 0.98 : 0.92,
-        clearcoatRoughness: nightRain ? 0.04 : 0.06,
-        envMapIntensity: nightRain ? 1.15 : 1.65,
+        roughness: nightRain ? 0.36 : 0.88,
+        metalness: nightRain ? 0.42 : 0.10,
+        clearcoat: nightRain ? 0.96 : 0.42,
+        clearcoatRoughness: nightRain ? 0.05 : 0.12,
+        envMapIntensity: nightRain ? 0.62 : 0.52,
       });
       const puddleMask = smoothstep(float(0.52), float(0.12), materialRoughness);
       const fresnel = clamp(
@@ -410,8 +481,8 @@ export class ArenaBuilder {
         0.92,
       );
       ultraMat.colorNode = materialColor
-        .mul(float(1.0).sub(puddleMask.mul(0.28)))
-        .add((nightRain ? vec3(0.22, 0.42, 0.68) : vec3(0.52, 0.34, 0.22)).mul(puddleMask).mul(fresnel).mul(0.38));
+        .mul(float(1.0).sub(puddleMask.mul(nightRain ? 0.34 : 0.26)))
+        .add((nightRain ? vec3(0.12, 0.24, 0.42) : vec3(0.36, 0.24, 0.16)).mul(puddleMask).mul(fresnel).mul(nightRain ? 0.32 : 0.26));
     } else {
       stdMat = new THREE.MeshPhysicalNodeMaterial({
         color: nightRain ? 0x162235 : 0x242f3e,
@@ -427,8 +498,8 @@ export class ArenaBuilder {
         mat.map = pendingFloorTex.map;
         mat.roughnessMap = pendingFloorTex.roughnessMap;
         mat.normalMap = pendingFloorTex.normalMap;
-        mat.normalScale.set(0.45, 0.45);
-        mat.color.setHex(0x9c958b);
+        mat.normalScale.set(0.48, 0.48);
+        mat.color.setHex(0x6c665f);
         mat.needsUpdate = true;
       }
     }
@@ -476,7 +547,9 @@ export class ArenaBuilder {
       const cast = quality !== 'low';
       this.sunLight.castShadow = cast;
       if (cast) {
-        const targetSize = quality === 'ultra' ? 1024 : 768;
+        const targetSize = quality === 'ultra' ? 2048 : 1024;
+        this.sunLight.shadow.radius = quality === 'ultra' ? (this.isNightRain ? 3.8 : 4.0) : (this.isNightRain ? 3.2 : 3.4);
+        this.sunLight.shadow.normalBias = quality === 'ultra' ? 0.024 : 0.036;
         if (this.sunLight.shadow.mapSize.width !== targetSize) {
           this.sunLight.shadow.mapSize.set(targetSize, targetSize);
           this.sunLight.shadow.map?.dispose();
@@ -501,6 +574,17 @@ export class ArenaBuilder {
       this.destructibleMesh.setMatrixAt(idx, this.dummy.matrix);
     }
     this.destructibleMesh.instanceMatrix.needsUpdate = true;
+    if (this.destructibleShadowMesh && this.destructibleShadowSpecs.length > 0) {
+      this.destructibleShadowSpecs.forEach((spec, sIdx) => {
+        this.dummy.position.set(spec.x, 0.024, spec.z);
+        this.dummy.rotation.set(0, 0, 0);
+        const pad = spec.size * 1.48;
+        this.dummy.scale.set(pad, 1, pad);
+        this.dummy.updateMatrix();
+        this.destructibleShadowMesh!.setMatrixAt(sIdx, this.dummy.matrix);
+      });
+      this.destructibleShadowMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   /** Apply surface maps only. The outdoor set pieces are built from the collision layout. */
@@ -520,8 +604,8 @@ export class ArenaBuilder {
           mat.map = floorTex.map;
           mat.roughnessMap = floorTex.roughnessMap;
           mat.normalMap = floorTex.normalMap;
-          mat.normalScale.set(0.45, 0.45);
-          mat.color.setHex(0x9c958b);
+          mat.normalScale.set(0.48, 0.48);
+          mat.color.setHex(0x6c665f);
           mat.needsUpdate = true;
         }
       }
@@ -544,6 +628,9 @@ export class ArenaBuilder {
     this.arenaGeometryGroup.clear();
     this.root.clear();
     this.destructibleMesh = null;
+    this.destructibleShadowMesh = null;
+    this.destructibleShadowMap.clear();
+    this.destructibleShadowSpecs = [];
     this.floorMesh = null;
     this.floorLowMat = null;
     this.floorStandardMat = null;
@@ -1007,9 +1094,9 @@ export class ArenaBuilder {
     }
 
     // Cool-white deck PointLights (detached on mobile low quality to cut shader light loops)
-    const deckPlA = new THREE.PointLight(0xd9ecff, 16, 26, 1.4);
+    const deckPlA = new THREE.PointLight(0xd9ecff, 18, 22, 1.55);
     deckPlA.position.set(-6, 9.2, 0);
-    const deckPlB = new THREE.PointLight(0xd9ecff, 16, 26, 1.4);
+    const deckPlB = new THREE.PointLight(0xd9ecff, 18, 22, 1.55);
     deckPlB.position.set(6, 9.2, 0);
     for (const pl of [deckPlA, deckPlB]) {
       this.shipPointLights.push(pl);
@@ -1061,9 +1148,9 @@ export class ArenaBuilder {
       this.arenaGeometryGroup.add(sprite);
     }
 
-    const warmPlCorridor = new THREE.PointLight(0xffae52, 11, 14, 1.5);
+    const warmPlCorridor = new THREE.PointLight(0xffa842, 18, 15, 1.5);
     warmPlCorridor.position.set(0, 2.35, 0);
-    const warmPlStern = new THREE.PointLight(0xffae52, 11, 14, 1.5);
+    const warmPlStern = new THREE.PointLight(0xffa842, 18, 15, 1.5);
     warmPlStern.position.set(0, 3.2, -19.5);
     for (const pl of [warmPlCorridor, warmPlStern]) {
       this.shipPointLights.push(pl);
@@ -1173,6 +1260,11 @@ export class ArenaBuilder {
     this.dummy.updateMatrix();
     this.destructibleMesh.setMatrixAt(brickId, this.dummy.matrix);
     this.destructibleMesh.instanceMatrix.needsUpdate = true;
+    const shadowIdx = this.destructibleShadowMap.get(brickId);
+    if (shadowIdx !== undefined && this.destructibleShadowMesh) {
+      this.destructibleShadowMesh.setMatrixAt(shadowIdx, this.dummy.matrix);
+      this.destructibleShadowMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   private addDustMotes(): void {
@@ -1611,60 +1703,68 @@ export class ArenaBuilder {
   private addSkyAndLighting(nightRain = false): void {
     if (nightRain) {
       this.addNightStormSky();
-      const hemi = new THREE.HemisphereLight(0xb6d5f1, 0x898695, this.hemiBaseIntensity);
+      const hemi = new THREE.HemisphereLight(0x4c6e96, 0x162234, this.hemiBaseIntensity);
       this.stormHemiLight = hemi;
       this.root.add(hemi);
 
-      const moon = new THREE.DirectionalLight(0xb6d5ff, this.moonBaseIntensity);
-      moon.position.set(28, 38, -26);
+      const moon = new THREE.DirectionalLight(0x9bc4f5, this.moonBaseIntensity);
+      moon.position.set(28, 36, -26);
       moon.castShadow = this.currentQuality !== 'low';
-      moon.shadow.mapSize.width = 1024;
-      moon.shadow.mapSize.height = 1024;
-      moon.shadow.camera.near = 8;
-      moon.shadow.camera.far = 120;
+      const isUltra = this.currentQuality === 'ultra';
+      moon.shadow.mapSize.width = isUltra ? 2048 : 1024;
+      moon.shadow.mapSize.height = isUltra ? 2048 : 1024;
+      moon.shadow.camera.near = 10;
+      moon.shadow.camera.far = 98;
       moon.shadow.camera.left = -26;
       moon.shadow.camera.right = 26;
       moon.shadow.camera.top = 26;
       moon.shadow.camera.bottom = -26;
-      moon.shadow.bias = -0.0005;
-      moon.shadow.normalBias = 0.032;
+      moon.shadow.radius = isUltra ? 3.8 : 3.2;
+      moon.shadow.bias = -0.0003;
+      moon.shadow.normalBias = isUltra ? 0.024 : 0.036;
       this.sunLight = moon;
       this.root.add(moon);
 
-      // Cool marine fill light (zero Golden Hour orange!)
-      const marineFill = new THREE.DirectionalLight(0xffdebc, 0.98);
-      marineFill.position.set(-22, 18, 24);
+      // Cool marine sky fill + upward wet-deck sea bounce GI (zero Golden Hour orange!)
+      const marineFill = new THREE.DirectionalLight(0x2f588a, 0.26);
+      marineFill.position.set(-22, 16, 24);
       marineFill.castShadow = false;
       this.root.add(marineFill);
+
+      const seaBounce = new THREE.DirectionalLight(0x1e3c60, 0.16);
+      seaBounce.position.set(0, -16, 0);
+      seaBounce.castShadow = false;
+      this.root.add(seaBounce);
       return;
     }
 
     this.goldenHourSky = new GoldenHourSky();
     this.root.add(this.goldenHourSky.mesh);
 
-    // Warm-key / cool blue-gray shadow Golden Hour illumination rig (~12.7 deg sun).
-    const hemi = new THREE.HemisphereLight(0x6e88ab, 0x4b4037, 0.72);
+    // Warm low-sun key / cool slate sky fill / upward sunlit-floor bounce GI (~12.7 deg sun).
+    const hemi = new THREE.HemisphereLight(0x5c7ca8, 0x4d3a2c, 0.32);
     this.root.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffb56b, 3.7);
-    sun.position.copy(GOLDEN_HOUR_SUN_DIR).multiplyScalar(58);
+    const sun = new THREE.DirectionalLight(0xffb05c, 4.3);
+    sun.position.copy(GOLDEN_HOUR_SUN_DIR).multiplyScalar(56);
     sun.castShadow = this.currentQuality !== 'low';
-    sun.shadow.mapSize.width = this.currentQuality === 'ultra' ? 1024 : 768;
-    sun.shadow.mapSize.height = this.currentQuality === 'ultra' ? 1024 : 768;
-    sun.shadow.camera.near = 8;
-    sun.shadow.camera.far = 130;
+    const isUltra = this.currentQuality === 'ultra';
+    sun.shadow.mapSize.width = isUltra ? 2048 : 1024;
+    sun.shadow.mapSize.height = isUltra ? 2048 : 1024;
+    sun.shadow.camera.near = 14;
+    sun.shadow.camera.far = 96;
     sun.shadow.camera.left = -24;
     sun.shadow.camera.right = 24;
     sun.shadow.camera.top = 24;
     sun.shadow.camera.bottom = -24;
-    sun.shadow.radius = 2.6;
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.032;
+    sun.shadow.radius = isUltra ? 4.0 : 3.4;
+    sun.shadow.bias = -0.00025;
+    sun.shadow.normalBias = isUltra ? 0.024 : 0.036;
     this.sunLight = sun;
     this.root.add(sun);
 
     // Anti-solar cool blue-gray sky fill so shadowed planes stay crisp slate blue-gray.
-    const skyFill = new THREE.DirectionalLight(0x9fc8f5, 0.84);
+    const skyFill = new THREE.DirectionalLight(0x6e9bd4, 0.34);
     skyFill.position.set(
       -GOLDEN_HOUR_SUN_DIR.x * 36,
       22,
@@ -1672,5 +1772,15 @@ export class ArenaBuilder {
     );
     skyFill.castShadow = false;
     this.root.add(skyFill);
+
+    // Lightweight upward warm bounce GI simulating sunlit rooftop irradiance onto soffits & undersides.
+    const floorBounce = new THREE.DirectionalLight(0xd99254, 0.24);
+    floorBounce.position.set(
+      GOLDEN_HOUR_SUN_DIR.x * 16,
+      -18,
+      GOLDEN_HOUR_SUN_DIR.z * 16,
+    );
+    floorBounce.castShadow = false;
+    this.root.add(floorBounce);
   }
 }

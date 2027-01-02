@@ -62,6 +62,37 @@ function getStudGeom(): THREE.CylinderGeometry {
   return sharedStudGeom;
 }
 
+let sharedContactShadowGeom: THREE.PlaneGeometry | null = null;
+let sharedContactShadowTex: THREE.DataTexture | null = null;
+function getContactShadowResources(): { geom: THREE.PlaneGeometry; tex: THREE.DataTexture } {
+  if (!sharedContactShadowGeom) {
+    sharedContactShadowGeom = new THREE.PlaneGeometry(1.24, 1.24);
+    sharedContactShadowGeom.rotateX(-Math.PI / 2);
+  }
+  if (!sharedContactShadowTex) {
+    const size = 64;
+    const data = new Uint8Array(size * size * 4);
+    const half = (size - 1) * 0.5;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const d = Math.hypot((x - half) / half, (y - half) / half);
+        const a = Math.exp(-d * d * 3.1) * Math.max(0, 1 - Math.max(0, d - 0.72) / 0.28);
+        const idx = (y * size + x) * 4;
+        data[idx] = 8;
+        data[idx + 1] = 10;
+        data[idx + 2] = 16;
+        data[idx + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
+      }
+    }
+    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    sharedContactShadowTex = tex;
+  }
+  return { geom: sharedContactShadowGeom, tex: sharedContactShadowTex };
+}
+
 const rayHeadCenter = new THREE.Vector3();
 const rayOc = new THREE.Vector3();
 const rayHitMiss = new THREE.Vector3();
@@ -309,6 +340,10 @@ export class BlockCharacterMesh {
   private flashMaterials: FlashableMaterial[] = [];
   private baseColors = new Map<THREE.MeshStandardMaterial, THREE.Color>();
   private ownedMaterials: THREE.Material[] = [];
+  private contactShadow: THREE.Mesh;
+  private contactShadowMat: THREE.MeshBasicMaterial;
+  private lastGroundY = 0;
+  private hasGroundY = false;
   private visorMat: THREE.MeshStandardMaterial;
   private sharedArmor = false;
   private stageDim = 0;
@@ -415,10 +450,28 @@ export class BlockCharacterMesh {
     const shared = getSharedTrooperMats();
     this.visorMat = shared.visor[team];
 
+    const csRes = getContactShadowResources();
+    this.contactShadowMat = new THREE.MeshBasicMaterial({
+      map: csRes.tex,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    this.contactShadow = new THREE.Mesh(csRes.geom, this.contactShadowMat);
+    this.contactShadow.name = 'trooper_contact_shadow';
+    this.contactShadow.castShadow = false;
+    this.contactShadow.receiveShadow = false;
+    this.contactShadow.renderOrder = 1;
+    this.contactShadow.position.set(0, 0.022, 0);
+
     // Primary character path: user-owned rigged Meshy+Mixamo soldiers (red & blue).
     const meshy = !preferSkeletal ? assets?.cloneMeshyCharacter?.(team, sharedArmor) : null;
     if (meshy) {
       this.buildMeshyTrooper(meshy, weaponId, brickBuilder);
+      this.root.add(this.contactShadow);
       return;
     }
 
@@ -426,10 +479,12 @@ export class BlockCharacterMesh {
     const ual = preferSkeletal ? assets?.cloneAnimatedCharacter(team) : null;
     if (ual) {
       this.buildSkeletalTrooper(ual, weaponId, brickBuilder, palette);
+      this.root.add(this.contactShadow);
       return;
     }
 
     this.buildModularBrickTrooper(weaponId, brickBuilder);
+    this.root.add(this.contactShadow);
   }
 
   private buildMeshyTrooper(
@@ -449,6 +504,8 @@ export class BlockCharacterMesh {
     charRoot.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (mesh.isMesh && mesh.material && !Array.isArray(mesh.material)) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
         const mat = mesh.material as THREE.MeshStandardMaterial;
         if (!seenMats.has(mat)) {
           seenMats.add(mat);
@@ -950,6 +1007,8 @@ export class BlockCharacterMesh {
     charRoot.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (mesh.isMesh && mesh.material && !Array.isArray(mesh.material)) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
         const mat = mesh.material as THREE.MeshStandardMaterial;
         if (!this.flashMaterials.some((entry) => entry.mat === mat)) {
           this.flashMaterials.push({
@@ -1754,6 +1813,7 @@ export class BlockCharacterMesh {
 
     // Showcase poses for rigged Meshy soldiers (Menu JUGAR lobby & EQUIPO spotlight)
     if (this.isMeshy && this.mixer && this.showcasePose !== 'combat') {
+      this.updateContactShadow(pos, true, false);
       this.animState = 'idle';
       this.smoothedAimPitch = 0;
       this.locoHoldTimer = 0;
@@ -1845,6 +1905,7 @@ export class BlockCharacterMesh {
 
     // Showcase poses (Menu JUGAR lobby & EQUIPO spotlight)
     if (!this.isSkeletal && this.showcasePose !== 'combat') {
+      this.updateContactShadow(pos, true, false);
       const breath = Math.sin(this.idleTime * 1.9);
       this.animState = 'idle';
       this.root.position.set(pos.x, pos.y, pos.z);
@@ -2136,6 +2197,40 @@ export class BlockCharacterMesh {
         this.applyBaseMaterialState();
       }
     }
+
+    this.updateContactShadow(pos, grounded, crouching);
+  }
+
+  private updateContactShadow(
+    pos: { x: number; y: number; z: number },
+    grounded: boolean,
+    crouching: boolean,
+  ): void {
+    if (this.showcasePose === 'team') {
+      this.contactShadow.visible = this.stageDim < 0.25;
+      this.contactShadow.position.set(0, 0.022 - (this.root.position.y - pos.y), 0);
+      this.contactShadow.scale.setScalar(1.0);
+      this.contactShadowMat.opacity = 0.35;
+      return;
+    }
+    if (this.showcasePose === 'lobby') {
+      this.contactShadow.visible = true;
+      this.contactShadow.position.set(0, 0.022 - (this.root.position.y - pos.y), 0);
+      this.contactShadow.scale.setScalar(1.0);
+      this.contactShadowMat.opacity = 0.48;
+      return;
+    }
+    if (grounded || !this.hasGroundY) {
+      this.lastGroundY = pos.y;
+      this.hasGroundY = true;
+    }
+    const elev = Math.max(0, pos.y - this.lastGroundY);
+    const fade = grounded ? 1.0 : Math.max(0.0, 1.0 - elev * 0.45);
+    this.contactShadow.visible = fade > 0.02;
+    this.contactShadow.position.set(0, 0.022 - (this.root.position.y - this.lastGroundY), 0);
+    const scale = this.isDead ? 1.28 : crouching ? 1.14 : grounded ? 1.0 : 0.78 + fade * 0.22;
+    this.contactShadow.scale.set(scale, 1, scale);
+    this.contactShadowMat.opacity = (this.isDead ? 0.56 : 0.62) * fade;
   }
 
   getMuzzleWorldPos(): THREE.Vector3 {
@@ -2155,6 +2250,7 @@ export class BlockCharacterMesh {
     this.clips.clear();
     this.activeOverlay = null;
     this.flashMaterials.length = 0;
+    this.contactShadowMat.dispose();
     for (const m of this.ownedMaterials) m.dispose();
     this.ownedMaterials.length = 0;
   }

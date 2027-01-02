@@ -43,7 +43,7 @@ import type {
   WeaponId,
   WorldNameplate,
 } from '../core/Types.ts';
-import { raycastCharacter } from '../entities/BlockCharacterMesh.ts';
+import { BlockCharacterMesh, raycastCharacter } from '../entities/BlockCharacterMesh.ts';
 import { EntityManager } from '../entities/EntityManager.ts';
 import { ClientPrediction } from '../net/ClientPrediction.ts';
 import { NetworkClient } from '../net/NetworkClient.ts';
@@ -244,6 +244,11 @@ export class GameEngine {
   private autoFireHoldTimer = 0;
   private autoFireLocked = false;
   private debugEl: HTMLDivElement | null = null;
+  private lookdevActive = false;
+  private lookdevFrames = 0;
+  private lookdevGroup: THREE.Group | null = null;
+  private lookdevTroopers: BlockCharacterMesh[] = [];
+  private lookdevMapId: MapId = 'neonBlocks';
   private firstGestureUnlockHandler: (() => void) | null = null;
   private lastPhysSteps = 0;
   private lastFrameMs = 0;
@@ -551,6 +556,94 @@ export class GameEngine {
       void charPromise.then(() => applyChars());
     }
 
+    const urlParams = new URLSearchParams(window.location.search);
+    const lookdevParam = urlParams.get('lookdev');
+    if (lookdevParam === 'neonBlocks' || lookdevParam === 'cargoShip' || lookdevParam === 'brickHouse') {
+      const qParam = urlParams.get('q');
+      const targetQ: GraphicsQuality =
+        qParam === 'low' || qParam === 'high' || qParam === 'ultra' ? qParam : 'ultra';
+      this.lookdevActive = true;
+      this.lookdevMapId = lookdevParam;
+      this.lookdevFrames = 0;
+      for (const id of ['hud-root', 'mobile-controls-root', 'menu-root', 'loading-root']) {
+        const node = document.getElementById(id);
+        if (node) node.style.display = 'none';
+      }
+      this.loading.hide(true);
+      this.currentQuality = targetQ;
+      if (targetQ !== 'low') {
+        await this.loadDesktopEnvironmentIfNeeded();
+      }
+      this.applyGraphicsQuality(targetQ);
+      this.menuStage.setVisible(false);
+      this.debris.group.visible = false;
+      this.vfx.root.visible = false;
+      this.entities.botRoot.visible = false;
+      this.remotes.root.visible = false;
+      this.weapons.viewModelRoot.visible = false;
+      this.buildWorld(lookdevParam);
+      this.arenaBuilder.setBackdropOnly(false);
+
+      const presets: Record<
+        MapId,
+        {
+          cam: [number, number, number];
+          target: [number, number, number];
+          fov: number;
+          red: { pos: [number, number, number]; yaw: number };
+          blue: { pos: [number, number, number]; yaw: number };
+        }
+      > = {
+        neonBlocks: {
+          cam: [8.5, 4.4, 15.5],
+          target: [-1.0, 2.0, -3.5],
+          fov: 54,
+          red: { pos: [-2.2, 0, 5.2], yaw: 2.76 },
+          blue: { pos: [2.4, 0, 6.4], yaw: 3.55 },
+        },
+        cargoShip: {
+          cam: [8.2, 4.2, 14.5],
+          target: [-1.2, 2.4, -4.5],
+          fov: 54,
+          red: { pos: [-1.6, 0, 5.4], yaw: 2.82 },
+          blue: { pos: [2.2, 0, 6.6], yaw: 3.55 },
+        },
+        brickHouse: {
+          cam: [-10.5, 6.4, 17.5],
+          target: [2.5, 3.2, -3.5],
+          fov: 60,
+          red: { pos: [-2.5, 0, 7.6], yaw: 2.67 },
+          blue: { pos: [2.2, 0, 6.8], yaw: 3.50 },
+        },
+      };
+      const preset = presets[lookdevParam];
+      this.camera.fov = preset.fov;
+      this.camera.updateProjectionMatrix();
+      this.camera.position.set(preset.cam[0], preset.cam[1], preset.cam[2]);
+      this.camera.lookAt(preset.target[0], preset.target[1], preset.target[2]);
+
+      const group = new THREE.Group();
+      group.name = 'lookdev_reference_troopers';
+      const rimOn = lookdevParam === 'cargoShip' || lookdevParam === 'brickHouse';
+      const redT = new BlockCharacterMesh('red', 'brick8Rail', this.brickBuilder, this.palette, this.assets);
+      redT.setShowcasePose('combat');
+      redT.setNightRimBoost(rimOn);
+      redT.updateVisual(0.016, { x: preset.red.pos[0], y: preset.red.pos[1], z: preset.red.pos[2] }, preset.red.yaw, 0, { grounded: true });
+      const blueT = new BlockCharacterMesh('blue', 'brick8Rail', this.brickBuilder, this.palette, this.assets);
+      blueT.setShowcasePose('combat');
+      blueT.setNightRimBoost(rimOn);
+      blueT.updateVisual(0.016, { x: preset.blue.pos[0], y: preset.blue.pos[1], z: preset.blue.pos[2] }, preset.blue.yaw, 0, { grounded: true });
+      group.add(redT.root, blueT.root);
+      this.lookdevGroup = group;
+      this.lookdevTroopers = [redT, blueT];
+      this.scene.add(group);
+
+      this.arenaBuilder.update(0.016, 4.2, this.camera.position);
+      this.lastTimeMs = performance.now();
+      this.rafId = requestAnimationFrame(this.loop);
+      return;
+    }
+
     this.arenaBuilder.setBackdropOnly(true);
     this.debris.group.visible = false;
     this.vfx.root.visible = false;
@@ -558,7 +651,7 @@ export class GameEngine {
     this.remotes.root.visible = false;
     this.menuStage.setVisible(true);
     this.menuStage.snapCamera(this.camera);
-    const previewSummary = new URLSearchParams(window.location.search).get('previewSummary');
+    const previewSummary = urlParams.get('previewSummary');
     if (previewSummary === 'win' || previewSummary === 'loss' || previewSummary === 'draw') {
       const isWin = previewSummary === 'win';
       const isDraw = previewSummary === 'draw';
@@ -612,6 +705,12 @@ export class GameEngine {
     }
   }
 
+  private getKeyLightAzimuth(mapId: MapId): number {
+    if (mapId === 'brickHouse') return Math.atan2(-(-31), 44);
+    if (mapId === 'cargoShip') return Math.atan2(-(-26), 28);
+    return Math.atan2(-GOLDEN_HOUR_SUN_DIR.z, GOLDEN_HOUR_SUN_DIR.x);
+  }
+
   private async loadDesktopEnvironmentIfNeeded(): Promise<void> {
     if (this.isMobileRenderer || this.currentQuality === 'low' || this.desktopEnvLoaded) return;
     this.desktopEnvLoaded = true;
@@ -622,9 +721,9 @@ export class GameEngine {
     if (hdri) {
       this.scene.environment = hdri;
       this.vmScene.environment = hdri;
-      const envYaw = Math.atan2(-GOLDEN_HOUR_SUN_DIR.z, GOLDEN_HOUR_SUN_DIR.x);
+      const envYaw = this.getKeyLightAzimuth(this.arenaBlueprint.id);
       this.scene.environmentRotation.set(0, envYaw, 0);
-      this.vmScene.environmentRotation.set(0, envYaw, 0);
+      this.vmScene.environmentRotation.set(0, Math.atan2(-GOLDEN_HOUR_SUN_DIR.z, GOLDEN_HOUR_SUN_DIR.x), 0);
     }
     this.palette.applyExternalPbrMaps({
       concreteWall: this.assets.getPbrTexture('concreteWall'),
@@ -669,7 +768,8 @@ export class GameEngine {
 
   private setupSceneGraph(): void {
     this.scene.environment = this.palette.getEnvironmentTexture();
-    this.scene.environmentIntensity = 0.62;
+    this.scene.environmentIntensity = 0.22;
+    this.scene.environmentRotation.set(0, this.getKeyLightAzimuth('neonBlocks'), 0);
     this.scene.fog = new THREE.FogExp2(0xd6a57c, 0.0042);
     this.scene.add(this.arenaBuilder.root);
     this.scene.add(this.debris.group);
@@ -834,13 +934,14 @@ export class GameEngine {
       this.entities.setArena(this.arenaBlueprint);
     }
     const isNightRain = this.arenaBlueprint.environment === 'nightRain';
+    this.scene.environmentRotation.set(0, this.getKeyLightAzimuth(targetId), 0);
     if (isNightRain) {
-      this.scene.fog = new THREE.FogExp2(0x06101e, 0.0115);
-      this.scene.environmentIntensity = 0.14;
-      this.vmScene.environmentIntensity = 0.24;
+      this.scene.fog = new THREE.FogExp2(0x050d1a, 0.0115);
+      this.scene.environmentIntensity = 0.08;
+      this.vmScene.environmentIntensity = 0.22;
     } else {
       this.scene.fog = new THREE.FogExp2(0xd6a57c, 0.0042);
-      this.scene.environmentIntensity = targetId === 'brickHouse' ? 0.15 : 0.62;
+      this.scene.environmentIntensity = targetId === 'brickHouse' ? 0.20 : 0.22;
       this.vmScene.environmentIntensity = 0.78;
     }
     if (this.vmKeyLight) {
@@ -1814,6 +1915,26 @@ export class GameEngine {
   }
 
   private loop = (nowMs: number): void => {
+    if (this.lookdevActive) {
+      if (this.lookdevFrames === 0) {
+        this.arenaBuilder.update(0.016, 4.2, this.camera.position);
+      }
+      if (this.renderer) {
+        this.renderCurrentFrame(false, false);
+      }
+      this.lookdevFrames++;
+      if (this.lookdevFrames >= 8) {
+        const w = window as unknown as Record<string, unknown>;
+        w.__brickshotLookdevInfo = {
+          mapId: this.lookdevMapId,
+          quality: this.currentQuality,
+          backend: this.backend,
+        };
+        w.__brickshotLookdevReady = true;
+      }
+      this.rafId = requestAnimationFrame(this.loop);
+      return;
+    }
     if (this.isTransitioning) {
       this.lastTimeMs = nowMs;
       this.rafId = requestAnimationFrame(this.loop);
@@ -2724,6 +2845,10 @@ export class GameEngine {
       this.firstGestureUnlockHandler = null;
     }
     this.debugEl?.remove();
+    for (const t of this.lookdevTroopers) t.dispose();
+    this.lookdevTroopers.length = 0;
+    this.lookdevGroup?.removeFromParent();
+    this.lookdevGroup = null;
     this.mobileControls?.dispose();
     this.menu.dispose();
     this.menuStage.dispose();

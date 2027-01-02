@@ -587,4 +587,69 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
       }
     }
   });
+
+  it('Phase 1 LUZ: scales shadow maps (low/high/ultra), aligns ToyRoom sunset window, keeps marine fill cool, and grounds troopers', () => {
+    const geom = new BrickGeometryFactory();
+    const palette = new PlasticPalette();
+    const world = new WorldCollider();
+    const builder = new ArenaBuilder(geom, palette);
+
+    // neonBlocks: directional shadow sizing + soft radius + bounce GI
+    builder.build(createArenaBlueprint('neonBlocks'), world);
+    const findKeyLight = (root: THREE.Object3D): THREE.DirectionalLight | null => {
+      let found: THREE.DirectionalLight | null = null;
+      root.traverse((obj) => {
+        if (!found && obj instanceof THREE.DirectionalLight && obj.castShadow) found = obj;
+      });
+      return found;
+    };
+    builder.setQuality('ultra');
+    const sunUltra = findKeyLight(builder.root);
+    expect(sunUltra).not.toBeNull();
+    expect(sunUltra!.shadow.mapSize.width).toBe(2048);
+    expect(sunUltra!.shadow.radius).toBeGreaterThanOrEqual(3.8);
+    builder.setQuality('high');
+    expect(sunUltra!.shadow.mapSize.width).toBe(1024);
+    builder.setQuality('low');
+    expect(sunUltra!.castShadow).toBe(false);
+
+    // cargoShip: cool marine fill (blue dominant over red, zero warm orange wash)
+    builder.setQuality('ultra');
+    builder.build(createArenaBlueprint('cargoShip'), world);
+    const shipDirLights: THREE.DirectionalLight[] = [];
+    builder.root.traverse((obj) => {
+      if (obj instanceof THREE.DirectionalLight) shipDirLights.push(obj);
+    });
+    expect(shipDirLights.length).toBeGreaterThanOrEqual(3);
+    for (const dl of shipDirLights) {
+      expect(dl.color.b).toBeGreaterThanOrEqual(dl.color.r);
+    }
+
+    // brickHouse: window-aligned sunset sun + live dynamic shadows + 2048 ultra map
+    builder.build(createArenaBlueprint('brickHouse'), world);
+    const houseSun = findKeyLight(builder.root);
+    expect(houseSun).not.toBeNull();
+    expect(houseSun!.position.x).toBeGreaterThan(30);
+    expect(houseSun!.position.z).toBeLessThan(-20);
+    expect(houseSun!.shadow.autoUpdate).toBe(true);
+    expect(houseSun!.shadow.mapSize.width).toBe(2048);
+    builder.setQuality('high');
+    expect(houseSun!.shadow.mapSize.width).toBe(1024);
+    builder.setQuality('low');
+    expect(findKeyLight(builder.root)).toBeNull();
+
+    // Trooper contact shadow exists and scales/fades across stances
+    const brickBuilder = new BrickBuilder(geom, palette);
+    const trooper = new BlockCharacterMesh('blue', 'brick8Rail', brickBuilder, palette);
+    const contactShadow = trooper.root.getObjectByName('trooper_contact_shadow') as THREE.Mesh | undefined;
+    expect(contactShadow).toBeDefined();
+    expect(contactShadow!.castShadow).toBe(false);
+    trooper.updateVisual(0.016, { x: 0, y: 0, z: 0 }, 0, 0, { grounded: true, crouching: true });
+    expect(contactShadow!.scale.x).toBeCloseTo(1.14, 2);
+
+    trooper.dispose();
+    builder.dispose();
+    palette.dispose();
+    geom.dispose();
+  });
 });

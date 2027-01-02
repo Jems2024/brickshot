@@ -754,9 +754,9 @@ export class MenuController {
         <div class="cm-set-row">
           <span>CALIDAD GRÁFICA</span>
           <div class="cm-seg-inline">
-            <button type="button" class="cm-chip ${s.graphicsQuality === 'low' ? 'active' : ''}" data-set-gfx="low">${s.graphicsQuality === 'low' ? '✓ ' : ''}BAJO</button>
-            <button type="button" class="cm-chip ${s.graphicsQuality === 'high' ? 'active' : ''}" data-set-gfx="high">${s.graphicsQuality === 'high' ? '✓ ' : ''}MEDIO</button>
-            <button type="button" class="cm-chip ${s.graphicsQuality === 'ultra' ? 'active' : ''}" data-set-gfx="ultra">${s.graphicsQuality === 'ultra' ? '✓ ' : ''}ALTO</button>
+            <button type="button" class="cm-chip ${s.graphicsQuality === 'low' ? 'active' : ''}" data-set-gfx="low">${s.graphicsQuality === 'low' ? '✓ ' : ''}BAJA</button>
+            <button type="button" class="cm-chip ${s.graphicsQuality === 'high' ? 'active' : ''}" data-set-gfx="high">${s.graphicsQuality === 'high' ? '✓ ' : ''}MEDIA</button>
+            <button type="button" class="cm-chip ${s.graphicsQuality === 'ultra' ? 'active' : ''}" data-set-gfx="ultra">${s.graphicsQuality === 'ultra' ? '✓ ' : ''}ALTA</button>
           </div>
         </div>
         <div class="cm-set-row">
@@ -1416,9 +1416,9 @@ export class MenuController {
           <div class="cm-set-row">
             <span>CALIDAD</span>
             <div class="cm-seg-inline">
-              <button type="button" class="cm-chip ${this.settings.graphicsQuality === 'low' ? 'active' : ''}" data-gfx="low">BAJO</button>
-              <button type="button" class="cm-chip ${this.settings.graphicsQuality === 'high' ? 'active' : ''}" data-gfx="high">MEDIO</button>
-              <button type="button" class="cm-chip ${this.settings.graphicsQuality === 'ultra' ? 'active' : ''}" data-gfx="ultra">ALTO</button>
+              <button type="button" class="cm-chip ${this.settings.graphicsQuality === 'low' ? 'active' : ''}" data-gfx="low">BAJA</button>
+              <button type="button" class="cm-chip ${this.settings.graphicsQuality === 'high' ? 'active' : ''}" data-gfx="high">MEDIA</button>
+              <button type="button" class="cm-chip ${this.settings.graphicsQuality === 'ultra' ? 'active' : ''}" data-gfx="ultra">ALTA</button>
             </div>
           </div>
           <div class="cm-set-row">

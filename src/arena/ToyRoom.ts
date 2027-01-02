@@ -1,10 +1,11 @@
 import * as T from 'three/webgpu';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
+import type { GraphicsQuality } from '../core/Types.ts';
 import { surface } from './ToySurfaces.ts';
 import { kit } from './RoomKit.ts';
 import { homes, covers } from './ToyLayout.ts';
 
-export function makeToyRoom(low: boolean) {
+export function makeToyRoom(low: boolean, quality: GraphicsQuality = low ? 'low' : 'high') {
   const root = new T.Group(),
     room = new T.Group(),
     board = new T.Group(),
@@ -116,7 +117,7 @@ export function makeToyRoom(low: boolean) {
         map: tex,
         toneMapped: false,
         transparent: name === 'glow' || name === 'shade',
-        opacity: name === 'glow' ? 0.55 : name === 'shade' ? 0.56 : 1,
+        opacity: name === 'glow' ? 0.55 : name === 'shade' ? 0.62 : 1,
         depthWrite: name !== 'glow' && name !== 'shade',
         blending: name === 'glow' ? T.AdditiveBlending : T.NormalBlending,
       });
@@ -183,7 +184,7 @@ export function makeToyRoom(low: boolean) {
     put('plane', style, c, x, y, z, w, d, 1, -pi / 2, rot);
   }
   function shadow(x: number, z: number, w: number, d: number, y = -0.7) {
-    flat(x, y, z, w, d, 0x231610, 'shade');
+    flat(x, y, z, w, d, 0x1b100c, 'shade');
   }
   function model(name: string, x: number, y: number, z: number, w: number, h: number, d: number, yaw = 0) {
     const palette: Record<string, number> = {
@@ -586,13 +587,13 @@ export function makeToyRoom(low: boolean) {
           pick(),
           i + 1 >= h / 0.7 - 0.01,
         );
-    shadow(x, z, w + 2, d + 2, 0.018);
+    shadow(x, z, w + 1.25, d + 1.25, 0.018);
   }
   cover(0, 15, 4.6, 1, 1.4);
   for (const s of [-1, 1]) for (const [x, z, w, d, h] of covers) cover(s * x, s * z, w, d, h);
   for (const [x, z, col, light, n] of homes) {
     into = board;
-    shadow(x, z, 12, 11, 0.016);
+    shadow(x, z, 10.2, 9.4, 0.016);
     const paint = () => (rand() < 0.84 ? col : pick());
     for (let j = 0; j < n; j++) {
       into = j === 0 ? board : upper;
@@ -642,7 +643,7 @@ export function makeToyRoom(low: boolean) {
   }
   // Two-level fort and accessible side stairs.
   into = board;
-  shadow(0, 0, 15, 15, 0.019);
+  shadow(0, 0, 11.2, 11.2, 0.019);
   for (const s of [-1, 1]) shadow(8.5 * s, 4 * s, 5, 12, 0.02);
   brick(0, 0, 0, 2.55, 1.35, 1.7, violet, true);
   for (const s of [-1, 1]) {
@@ -674,18 +675,39 @@ export function makeToyRoom(low: boolean) {
     mesh.computeBoundingSphere();
     group.add(mesh);
   }
-  const sun = new T.DirectionalLight(0xffe6c1, 2.33);
-  sun.position.set(38, 33, 8);
-  sun.castShadow = !low;
-  Object.assign(sun.shadow.camera, { left: -33, right: 33, bottom: -33, top: 33, near: 0.1, far: 96 });
+  const sun = new T.DirectionalLight(0xffad5c, 3.45);
+  sun.position.set(44, 24, -31);
+  Object.assign(sun.shadow.camera, { left: -29, right: 29, bottom: -29, top: 29, near: 14, far: 108 });
   sun.shadow.camera.updateProjectionMatrix();
-  sun.shadow.mapSize.set(1536, 1536);
-  sun.shadow.bias = -0.0002;
-  sun.shadow.normalBias = 0.023;
-  sun.shadow.radius = 3;
-  sun.shadow.autoUpdate = false;
-  sun.shadow.needsUpdate = true;
-  root.add(sun, new T.HemisphereLight(0xfff6ec, 0xf7dece, 1.46));
+  sun.shadow.bias = -0.00025;
+  sun.shadow.autoUpdate = true;
+
+  function setShadowQuality(q: GraphicsQuality): void {
+    const cast = q !== 'low';
+    sun.castShadow = cast;
+    if (!cast) return;
+    const isUltra = q === 'ultra';
+    const targetSize = isUltra ? 2048 : 1024;
+    sun.shadow.radius = isUltra ? 4.2 : 3.4;
+    sun.shadow.normalBias = isUltra ? 0.024 : 0.036;
+    if (sun.shadow.mapSize.width !== targetSize) {
+      sun.shadow.mapSize.set(targetSize, targetSize);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+    }
+    sun.shadow.needsUpdate = true;
+  }
+  setShadowQuality(quality);
+
+  const hemi = new T.HemisphereLight(0x9fb8db, 0x8f5b3a, 0.56);
+  const floorBounce = new T.DirectionalLight(0xffb56b, 0.42);
+  floorBounce.position.set(14, -18, -12);
+  floorBounce.castShadow = false;
+  const wallFill = new T.DirectionalLight(0x88a8d8, 0.34);
+  wallFill.position.set(-34, 16, 26);
+  wallFill.castShadow = false;
+
+  root.add(sun, hemi, floorBounce, wallFill);
   if (!low) {
     const lamp = new T.PointLight(0xffb051, 160, 29, 1.84);
     lamp.position.set(-27, 27, -15);
@@ -703,5 +725,5 @@ export function makeToyRoom(low: boolean) {
     sun.shadow.dispose();
   }
   root.name = 'toy-room';
-  return { root, low, dispose };
+  return { root, low, setShadowQuality, dispose };
 }
