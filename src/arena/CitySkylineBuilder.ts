@@ -622,7 +622,7 @@ export class CitySkylineBuilder {
     mat.colorNode = mix(colorSample.mul(heightAo), roofTint, isRoof);
     mat.roughnessNode = mix(roughSample, float(0.28), isRoof);
     mat.metalnessNode = mix(float(0.08), float(0.06), isRoof);
-    mat.emissiveNode = mix(emissiveSample.mul(float(1.15)), vec3(0.0, 0.0, 0.0), isRoof);
+    mat.emissiveNode = mix(emissiveSample.mul(float(1.95)), vec3(0.0, 0.0, 0.0), isRoof);
     return mat;
   }
 

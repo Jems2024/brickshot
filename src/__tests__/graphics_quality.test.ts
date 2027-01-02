@@ -28,6 +28,7 @@ import {
 } from '../physics/CharacterPhysics.ts';
 import { WorldCollider } from '../physics/WorldCollider.ts';
 import { FirstPersonHands } from '../weapons/FirstPersonHands.ts';
+import { CombatVFX } from '../vfx/CombatVFX.ts';
 import { ALL_WEAPON_IDS, WEAPON_BLUEPRINTS } from '../weapons/WeaponBlueprints.ts';
 
 describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality Tiers)', () => {
@@ -779,5 +780,54 @@ describe('Ultra Browser Graphics Upgrade (TSL, HDRI, Rounded Geometry & Quality 
     builder.dispose();
     palette.dispose();
     geom.dispose();
+  });
+
+  it('Phase 4 LUCES EMISIVAS: routes only lamps, neons, windows, and gunfire into MRT emissive while keeping bricks non-emissive', () => {
+    const bp = createArenaBlueprint('cargoShip');
+    const scenery = makeOutdoorScenery(bp, false);
+    let emissiveLedFound = false;
+    let nonEmissiveBrickFound = false;
+    scenery.root.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        const mat = obj.material as THREE.MeshStandardNodeMaterial;
+        if (mat.isMeshStandardNodeMaterial) {
+          if (mat.emissiveNode) emissiveLedFound = true;
+          else if (mat.normalMap) nonEmissiveBrickFound = true;
+        }
+      }
+    });
+    expect(emissiveLedFound).toBe(true);
+    expect(nonEmissiveBrickFound).toBe(true);
+    scenery.dispose();
+
+    const toy = makeToyRoom(false, 'ultra');
+    let toyEmissiveCount = 0;
+    let toyPlasticNonEmissive = false;
+    toy.root.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        const mat = obj.material as THREE.MeshStandardNodeMaterial;
+        if (mat.isMeshStandardNodeMaterial) {
+          if (mat.emissiveNode) toyEmissiveCount++;
+          else if (mat.normalMap) toyPlasticNonEmissive = true;
+        }
+      }
+    });
+    expect(toyEmissiveCount).toBeGreaterThanOrEqual(2);
+    expect(toyPlasticNonEmissive).toBe(true);
+    toy.dispose();
+
+    const vfx = new CombatVFX();
+    let emissiveGunfireCount = 0;
+    let nonEmissiveDebrisCount = 0;
+    vfx.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && !(obj instanceof THREE.InstancedMesh)) {
+        const m = obj.material as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
+        if ('emissiveIntensity' in m && m.emissiveIntensity > 1.5) emissiveGunfireCount++;
+        else nonEmissiveDebrisCount++;
+      }
+    });
+    expect(emissiveGunfireCount).toBeGreaterThan(20);
+    expect(nonEmissiveDebrisCount).toBeGreaterThan(20);
+    vfx.dispose();
   });
 });

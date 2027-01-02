@@ -3,6 +3,7 @@ import {
   abs,
   clamp,
   float,
+  instanceColor,
   materialAO,
   materialColor,
   materialRoughness,
@@ -13,8 +14,10 @@ import {
   normalWorld,
   positionLocal,
   positionWorld,
+  pow,
   smoothstep,
   step,
+  vec3,
 } from 'three/tsl';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import type { GraphicsQuality } from '../core/Types.ts';
@@ -131,15 +134,34 @@ export function makeToyRoom(low: boolean, quality: GraphicsQuality = low ? 'low'
     ].includes(name)
       ? surface(name, low)
       : null;
-    if (bright)
-      m = new T.MeshBasicMaterial({
-        map: tex,
-        toneMapped: false,
-        transparent: name === 'glow' || name === 'shade',
-        opacity: name === 'glow' ? 0.55 : name === 'shade' ? 0.62 : 1,
-        depthWrite: name !== 'glow' && name !== 'shade',
-        blending: name === 'glow' ? T.AdditiveBlending : T.NormalBlending,
-      });
+    if (bright) {
+      if (!low && name === 'led') {
+        const ledMat = new T.MeshStandardNodeMaterial({ roughness: 0.18, metalness: 0.0 });
+        // Read per-instance color explicitly so pink/mint/violet/amber LEDs keep their hue in MRT bloom.
+        const vivid = pow(instanceColor.max(vec3(0.0001)), vec3(1.25));
+        ledMat.colorNode = materialColor.mul(float(0.30));
+        ledMat.emissiveNode = vivid.mul(float(1.55));
+        m = ledMat;
+      } else if (!low && name === 'window') {
+        const winMat = new T.MeshStandardNodeMaterial({
+          ...(tex ? { map: tex } : {}),
+          roughness: 0.2,
+          metalness: 0.0,
+        });
+        winMat.colorNode = materialColor.mul(float(0.28));
+        winMat.emissiveNode = materialColor.mul(vec3(1.38, 1.18, 0.88));
+        m = winMat;
+      } else {
+        m = new T.MeshBasicMaterial({
+          map: tex,
+          toneMapped: false,
+          transparent: name === 'glow' || name === 'shade',
+          opacity: name === 'glow' ? 0.55 : name === 'shade' ? 0.62 : 1,
+          depthWrite: name !== 'glow' && name !== 'shade',
+          blending: name === 'glow' ? T.AdditiveBlending : T.NormalBlending,
+        });
+      }
+    }
     else if (name === 'plastic' && !low) {
       const toyMaps = getToyPlasticMaps();
       const plasticMat = new T.MeshStandardNodeMaterial({

@@ -3,6 +3,7 @@ import {
   abs,
   clamp,
   float,
+  instanceColor,
   materialAO,
   materialColor,
   materialRoughness,
@@ -13,8 +14,10 @@ import {
   normalWorld,
   positionLocal,
   positionWorld,
+  pow,
   smoothstep,
   step,
+  vec3,
 } from 'three/tsl';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { PLASTIC_HEX } from '../bricks/PlasticPalette.ts';
@@ -115,8 +118,17 @@ export function makeOutdoorScenery(map: ArenaBlueprint, low: boolean) {
         mat.aoNode = materialAO.mul(seamAo).mul(bottomAo).mul(baseAo);
         return mat;
       })();
-  const plain = low ? standard : new T.MeshLambertMaterial(),
-    led = new T.MeshBasicMaterial();
+  const plain = low ? standard : new T.MeshLambertMaterial();
+  const led = low
+    ? new T.MeshBasicMaterial()
+    : (() => {
+        const m = new T.MeshStandardNodeMaterial({ roughness: 0.16, metalness: 0.0 });
+        // Read per-instance color explicitly so emissiveNode keeps cyan/gold/amber hues in MRT bloom.
+        const vivid = pow(instanceColor.max(vec3(0.0001)), vec3(1.18));
+        m.colorNode = materialColor.mul(float(0.28));
+        m.emissiveNode = vivid.mul(float(ship ? 1.85 : 1.75));
+        return m;
+      })();
   const glow = new T.MeshBasicMaterial({
     map: radial,
     blending: T.AdditiveBlending,
@@ -590,7 +602,13 @@ export function makeOutdoorScenery(map: ArenaBlueprint, low: boolean) {
     }
     const gem = new T.Mesh(
       new T.OctahedronGeometry(1.33),
-      new T.MeshStandardMaterial({ color: 0x078a9b, metalness: 0.48, roughness: 0.27, emissive: 0x035864 }),
+      new T.MeshStandardMaterial({
+        color: 0x078a9b,
+        metalness: 0.48,
+        roughness: 0.27,
+        emissive: 0x0cc9de,
+        emissiveIntensity: 1.35,
+      }),
     );
     gem.add(new T.LineSegments(new T.EdgesGeometry(gem.geometry), new T.LineBasicMaterial({ color: 0x92ffff })));
     core.add(gem);

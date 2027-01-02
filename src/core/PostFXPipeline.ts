@@ -112,8 +112,8 @@ export class PostFXPipeline {
         float(1.0),
         smoothstep(0.9, 0.24, length(screenUV.sub(vec2(0.5, 0.5)))),
       );
-      const hdrHighlights = wc.rgb.mul(smoothstep(1.25, 2.15, luminance(wc.rgb)));
-      const bloomNode = bloom(vec4(we.rgb.add(hdrHighlights), 1.0), 0.2, 0.34, 0.08);
+      // Selective bloom strictly from the dedicated MRT emissive channel (lamps, neons, windows, gunfire).
+      const bloomNode = bloom(vec4(we.rgb, 1.0), 0.22, 0.32, 0.46);
       pipeline.outputNode = vec4(wc.rgb.add(bloomNode.rgb).mul(vig), 1.0);
 
       this.menuPipeline = pipeline;
@@ -155,8 +155,8 @@ export class PostFXPipeline {
         );
 
         if (this.bloomEnabled) {
-          const hdrHighlights = combinedRgb.mul(smoothstep(1.25, 2.15, luminance(combinedRgb)));
-          const bloomNode = bloom(vec4(combinedEmissive.add(hdrHighlights), 1.0), 0.22, 0.38, 0.08);
+          // Strict MRT emissive-only bloom: threshold 0.46 excludes subtle soldier rim & all non-emissives.
+          const bloomNode = bloom(vec4(combinedEmissive, 1.0), 0.24, 0.34, 0.46);
           pipeline.outputNode = vec4(combinedRgb.add(bloomNode.rgb).mul(vig), 1.0);
         } else {
           pipeline.outputNode = vec4(combinedRgb.mul(vig), 1.0);
@@ -215,12 +215,12 @@ export class PostFXPipeline {
         );
 
         if (this.bloomEnabled) {
-          const hdrHighlights = combinedRgb.mul(smoothstep(1.25, 2.15, luminance(combinedRgb)));
+          // Strict MRT emissive-only bloom: ONLY lamps, neons, windows, and gunfire bloom.
           const bloomNode = bloom(
-            vec4(combinedEmissive.add(hdrHighlights), 1.0),
-            isUltra ? 0.24 : 0.22,
-            0.38,
-            0.08,
+            vec4(combinedEmissive, 1.0),
+            isUltra ? 0.28 : 0.24,
+            isUltra ? 0.38 : 0.34,
+            0.46,
           );
           pipeline.outputNode = vec4(combinedRgb.add(bloomNode.rgb).mul(vig), 1.0);
         } else {

@@ -9,7 +9,7 @@ export type MuzzleFlashSize = 'compact' | 'standard' | 'heavy';
 interface TracerSlot {
   active: boolean;
   mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
+  mat: THREE.MeshStandardMaterial;
   start: THREE.Vector3;
   dir: THREE.Vector3;
   totalDist: number;
@@ -23,8 +23,8 @@ interface TracerSlot {
 interface FlashSlot {
   active: boolean;
   group: THREE.Group;
-  outerMat: THREE.MeshBasicMaterial;
-  coreMat: THREE.MeshBasicMaterial;
+  outerMat: THREE.MeshStandardMaterial;
+  coreMat: THREE.MeshStandardMaterial;
   age: number;
   life: number;
   baseScale: number;
@@ -33,7 +33,7 @@ interface FlashSlot {
 interface SparkSlot {
   active: boolean;
   mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
+  mat: THREE.MeshBasicMaterial | THREE.MeshStandardMaterial;
   vel: THREE.Vector3;
   age: number;
   life: number;
@@ -204,11 +204,16 @@ export class CombatVFX {
 
     this.root.add(this.muzzleLight);
 
-    // 1) Kinetic traveling tracer pool
+    // 1) Kinetic traveling tracer pool (writes to MRT emissive for selective gunfire bloom)
     for (let i = 0; i < TRACER_POOL_SIZE; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0xe6b468,
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0x000000,
+        emissive: 0xe6b468,
+        emissiveIntensity: 2.6,
+        emissiveMap: this.textures.tracerStreak,
         map: this.textures.tracerStreak,
+        roughness: 1.0,
+        metalness: 0.0,
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
@@ -234,20 +239,29 @@ export class CombatVFX {
       });
     }
 
-    // 2) Layered 3D muzzle flash pool (inner cone + crossed textured plumes + front star)
+    // 2) Layered 3D muzzle flash pool (writes to MRT emissive for selective gunfire bloom)
     for (let i = 0; i < FLASH_POOL_SIZE; i++) {
       const group = new THREE.Group();
-      const outerMat = new THREE.MeshBasicMaterial({
-        color: 0xe59c46,
+      const outerMat = new THREE.MeshStandardMaterial({
+        color: 0x000000,
+        emissive: 0xe59c46,
+        emissiveIntensity: 2.9,
+        emissiveMap: this.textures.muzzleStar,
         map: this.textures.muzzleStar,
+        roughness: 1.0,
+        metalness: 0.0,
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
       });
-      const coreMat = new THREE.MeshBasicMaterial({
-        color: 0xfff4d6,
+      const coreMat = new THREE.MeshStandardMaterial({
+        color: 0x000000,
+        emissive: 0xfff4d6,
+        emissiveIntensity: 3.6,
+        roughness: 1.0,
+        metalness: 0.0,
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
@@ -268,16 +282,28 @@ export class CombatVFX {
       this.flashes.push({ active: false, group, outerMat, coreMat, age: 0, life: 0.052, baseScale: 1 });
     }
 
-    // 3) Directional spark streaks & bouncing micro-chips pool
+    // 3) Directional spark streaks (emissive bloom) & bouncing micro-chips (non-emissive solid debris)
     for (let i = 0; i < SPARK_POOL_SIZE; i++) {
       const isChip = i % 4 === 0;
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0,
-        blending: isChip ? THREE.NormalBlending : THREE.AdditiveBlending,
-        depthWrite: isChip,
-      });
+      const mat = isChip
+        ? new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0,
+            blending: THREE.NormalBlending,
+            depthWrite: true,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: 0x000000,
+            emissive: 0xffffff,
+            emissiveIntensity: 2.4,
+            roughness: 1.0,
+            metalness: 0.0,
+            transparent: true,
+            opacity: 0,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
       const mesh = new THREE.Mesh(isChip ? this.chipGeom : this.sparkGeom, mat);
       mesh.visible = false;
       this.root.add(mesh);
@@ -421,7 +447,7 @@ export class CombatVFX {
     slot.speed = Math.max(125, totalDist / clampedLife);
     slot.travelDist = Math.min(totalDist, slot.streakLen * 0.45);
     slot.maxAge = (totalDist + slot.streakLen) / slot.speed + 0.04;
-    slot.mat.color.setHex(color);
+    slot.mat.emissive.setHex(color);
     slot.mat.opacity = 0.92;
 
     const head = Math.min(slot.totalDist, slot.travelDist);
@@ -461,7 +487,7 @@ export class CombatVFX {
     slot.age = 0;
     slot.life = spec.life;
     slot.baseScale = spec.scale * (0.9 + this.rand() * 0.28);
-    slot.outerMat.color.setHex(outerHex);
+    slot.outerMat.emissive.setHex(outerHex);
     slot.outerMat.opacity = 0.95;
     slot.coreMat.opacity = 1.0;
     slot.group.position.copy(worldPos);
@@ -691,7 +717,12 @@ export class CombatVFX {
       } else {
         s.life = 0.16 + this.rand() * 0.14;
         s.baseScale = 0.75 + this.rand() * 0.55;
-        s.mat.color.setHex(isSecondary ? secondaryColor : sparkColor);
+        const hex = isSecondary ? secondaryColor : sparkColor;
+        if ('emissive' in s.mat) {
+          s.mat.emissive.setHex(hex);
+        } else {
+          s.mat.color.setHex(hex);
+        }
         const speed = 3.5 + this.rand() * 5.0;
         s.vel
           .copy(normal)
